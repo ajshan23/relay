@@ -12,6 +12,7 @@ import {
   ItemActions,
   ItemContent,
   ItemDescription,
+  ItemFooter,
   ItemGroup,
   ItemMedia,
   ItemSeparator,
@@ -230,7 +231,7 @@ export function ChannelsSettings() {
                       ) : null}
                       <CoexistenceProgress meta={meta} />
                     </ItemContent>
-                    <ItemActions className="basis-full flex-wrap justify-end sm:basis-auto">
+                    <ItemActions className="ml-auto">
                       {canManageOrg && ch.status === "setting_up" ? (
                         <Button size="sm" onClick={() => void finishSetup(ch)} disabled={saving === ch.id}>
                           Finish setup
@@ -249,9 +250,22 @@ export function ChannelsSettings() {
                           Reconnect
                         </Button>
                       ) : null}
-                      {ch.status === "active" ? (
-                        <label className="flex max-w-sm items-start gap-3">
-                          <span className="min-w-0 text-right">
+                      {canManageOrg && ch.status !== "disconnected" ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-muted-foreground"
+                          onClick={() => void disconnect(ch)}
+                          aria-label={`Disconnect ${ch.displayName}`}
+                        >
+                          Disconnect
+                        </Button>
+                      ) : null}
+                    </ItemActions>
+                    {ch.status === "active" ? (
+                      <ItemFooter className="sm:pl-12">
+                        <label className="flex w-full items-center justify-between gap-4">
+                          <span className="min-w-0">
                             <span className="block text-sm font-medium">
                               Show customers when you've read and are typing
                             </span>
@@ -270,19 +284,8 @@ export function ChannelsSettings() {
                             aria-label={`Read receipts and typing on ${ch.displayName}`}
                           />
                         </label>
-                      ) : null}
-                      {canManageOrg && ch.status !== "disconnected" ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-muted-foreground"
-                          onClick={() => void disconnect(ch)}
-                          aria-label={`Disconnect ${ch.displayName}`}
-                        >
-                          Disconnect
-                        </Button>
-                      ) : null}
-                    </ItemActions>
+                      </ItemFooter>
+                    ) : null}
                   </Item>
                 </Fragment>
               );
