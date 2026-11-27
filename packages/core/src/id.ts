@@ -63,6 +63,7 @@ export const idPrefixes = {
   catalogVariant: "ctv",
   catalogMedia: "ctm",
   catalogImport: "cim",
+  call: "call",
 } as const;
 
 export type IdKind = keyof typeof idPrefixes;

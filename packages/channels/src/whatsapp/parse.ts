@@ -436,6 +436,90 @@ function echoEvents(base: Base, value: Json, scope: string): NormalizedEvent[] {
   return out;
 }
 
+/**
+ * calls: a call started (connect, with the customer's SDP offer or the answer to ours), ended
+ * (terminate), or progressed (statuses of a call we placed). The customer is whichever side isn't the
+ * business number; Meta's samples swap from/to between call directions.
+ */
+function callEvents(base: Base, value: Json, scope: string): NormalizedEvent[] {
+  const contacts = asArray(value.contacts);
+  const business = digits(str(asObject(value.metadata).display_phone_number));
+  const out: NormalizedEvent[] = [];
+
+  for (const call of asArray(value.calls)) {
+    const callId = str(call.id);
+    const event = str(call.event);
+    if (!callId || !event) continue;
+    const direction = str(call.direction) === "BUSINESS_INITIATED" ? "outbound" : "inbound";
+    const from = digits(str(call.from));
+    const to = digits(str(call.to));
+    const phone = from && from !== business ? from : to && to !== business ? to : null;
+    const userId = str(call.from_user_id) ?? str(call.to_user_id) ?? str(call.recipient_user_id);
+    const known =
+      contacts.find(
+        (c) => (userId && str(c.user_id) === userId) || (phone && digits(str(c.wa_id)) === phone),
+      ) ?? (contacts.length === 1 ? contacts[0] : undefined);
+    const customer = customerOf(
+      scope,
+      userId ?? str(known?.user_id),
+      phone ?? digits(str(known?.wa_id)),
+      str(asObject(known?.profile).username),
+      str(asObject(known?.profile).name),
+    );
+    const at = seconds(call.timestamp);
+
+    if (event === "connect") {
+      if (!customer) continue;
+      const s = asObject(call.session);
+      const type = str(s.sdp_type);
+      const sdp = str(s.sdp);
+      out.push({
+        ...base,
+        kind: "call.connect",
+        callId,
+        direction,
+        at,
+        customer,
+        session: sdp && (type === "offer" || type === "answer") ? { type, sdp } : null,
+        payload: str(call.deeplink_payload) ?? str(call.cta_payload),
+      });
+    } else if (event === "terminate") {
+      const start = num(call.start_time);
+      const end = num(call.end_time);
+      const errors = errorsOf(call.errors ?? value.errors);
+      out.push({
+        ...base,
+        kind: "call.terminate",
+        callId,
+        direction,
+        at,
+        customer,
+        outcome: str(call.status)?.toUpperCase() === "FAILED" || errors.length ? "failed" : "completed",
+        startedAt: start ? new Date(start * 1000) : null,
+        endedAt: end ? new Date(end * 1000) : null,
+        durationSec: start ? num(call.duration) : null,
+        errors,
+      });
+    }
+  }
+
+  for (const s of asArray(value.statuses)) {
+    if (str(s.type) !== "call") continue;
+    const status = str(s.status)?.toLowerCase();
+    const callId = str(s.id);
+    if (!callId || (status !== "ringing" && status !== "accepted" && status !== "rejected")) continue;
+    out.push({
+      ...base,
+      kind: "call.status",
+      callId,
+      at: seconds(s.timestamp),
+      status,
+      ourCallId: str(s.biz_opaque_callback_data),
+    });
+  }
+  return out;
+}
+
 export function parseWhatsAppWebhook(payload: unknown): NormalizedEvent[] {
   const body = asObject(payload);
   if (body.object !== "whatsapp_business_account") return [];
@@ -522,6 +606,10 @@ export function parseWhatsAppWebhook(payload: unknown): NormalizedEvent[] {
       }
       if (field === "smb_message_echoes") {
         events.push(...echoEvents(base, value, scope));
+        continue;
+      }
+      if (field === "calls") {
+        events.push(...callEvents(base, value, scope));
         continue;
       }
       if (field !== "messages") {

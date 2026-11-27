@@ -1,5 +1,6 @@
 "use client";
 
+import { callLabel } from "@relay/core/inbox";
 import { Icon } from "@relay/ui/components/icon";
 import { Person } from "@relay/ui/components/person";
 import { Button } from "@relay/ui/ui/button";
@@ -124,6 +125,39 @@ function NoteCard({ message: m, onDelete }: { message: Msg; onDelete?: (m: Msg) 
   );
 }
 
+/** A voice call in the chat: a small centred line saying how it went. */
+function CallCard({ message: m }: { message: Msg }) {
+  const status = str(m.content.status) ?? "ended";
+  const out = m.direction === "outbound";
+  const sec = typeof m.content.durationSec === "number" ? m.content.durationSec : null;
+  const by = (m.content.answeredBy as { name?: string | null } | null | undefined)?.name ?? null;
+  const missed = status === "missed" || status === "rejected" || status === "failed";
+  const label = callLabel(m.content);
+  const detail = [
+    status === "ended" && sec !== null
+      ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`
+      : null,
+    by && (status === "ended" || status === "active") ? `answered by ${by}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="px-1 py-1" data-message-id={m.id}>
+      <div
+        className={cn(
+          "mx-auto flex w-fit max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-sm",
+          missed ? "border-destructive/30 text-destructive" : "bg-muted/50 text-foreground",
+        )}
+      >
+        <Icon name={missed ? "phoneMissed" : out ? "phone" : "phoneIncoming"} size="xs" />
+        <span className="font-medium">{label}</span>
+        {detail ? <span className="text-muted-foreground">· {detail}</span> : null}
+        <span className="text-xs text-muted-foreground tabular-nums">{clockTime(m.sentAt)}</span>
+      </div>
+    </div>
+  );
+}
+
 export function MessageBubble({
   message: m,
   first,
@@ -135,6 +169,7 @@ export function MessageBubble({
   onDeleteNote,
 }: Props) {
   if (m.type === "note") return <NoteCard message={m} onDelete={onDeleteNote} />;
+  if (m.type === "call") return <CallCard message={m} />;
   const out = m.direction === "outbound";
   const failed = m.status === "failed";
   const memberName = isGroup && !out ? (m.sender.name ?? "Member") : null;

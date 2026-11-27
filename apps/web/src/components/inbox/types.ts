@@ -181,9 +181,11 @@ export type ChannelSummary = {
   branchId: string;
   statusReason?: string | null;
   /** Choices made per channel. readReceipts: missing means on. */
-  settings?: { readReceipts?: boolean };
+  settings?: { readReceipts?: boolean; calling?: boolean };
   /** Whether this kind of channel can show customers read receipts and "typing…". */
   canShowRead?: boolean;
+  /** Whether customers can call this number (WhatsApp Calling), once switched on. */
+  canCall?: boolean;
   /** What Relay knows about the number (not secret): account, quality, limit, onboarding, coexistence sync. */
   providerMeta?: ChannelMeta;
 };

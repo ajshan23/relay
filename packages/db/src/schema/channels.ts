@@ -31,6 +31,8 @@ export const channelStatus = pgEnum("channel_status", ["active", "disconnected",
 export type ChannelSettings = {
   /** Show customers when the team has read their message and is typing. Missing means on. */
   readReceipts?: boolean;
+  /** Customers can call this number on WhatsApp and the team answers in Relay. Missing means off. */
+  calling?: boolean;
 };
 
 /** One coexistence sync (phone-app contacts or chat history) and how far it got. */

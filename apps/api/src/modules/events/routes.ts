@@ -119,6 +119,12 @@ export function eventRoutes(ctx: AppContext) {
         // Only chats they may see: their branches and numbers, and (by role) only their own or unassigned.
         const info = await chat(event.conversationId);
         if (!info || info.orgId !== access.orgId) return false;
+        // A call rings for whoever may answer it: they see the chat and may reply on that number.
+        if (event.type === "call.updated")
+          return (
+            canSeeChat(now, info) &&
+            can(now, "chats.reply", { branchId: info.branchId, channelId: info.channelId })
+          );
         return canSeeChat(now, info);
       };
 

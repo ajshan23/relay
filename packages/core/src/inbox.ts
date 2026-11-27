@@ -43,8 +43,33 @@ export function previewText(content: Record<string, unknown>): string | null {
       return str(content.text);
     case "template":
       return str(content.body);
+    case "call":
+      return callLabel(content);
     default:
       return media ? (str(media.caption) ?? str(media.fileName)) : str(content.caption);
+  }
+}
+
+export type CallStatus = "ringing" | "connecting" | "active" | "ended" | "missed" | "rejected" | "failed";
+
+/** How a call reads in the chat list and in history: "Voice call", "Missed voice call"... */
+export function callLabel(content: Record<string, unknown>): string {
+  const status = content.status as CallStatus | undefined;
+  const outbound = content.direction === "outbound";
+  switch (status) {
+    case "ringing":
+    case "connecting":
+      return outbound ? "Calling…" : "Incoming voice call";
+    case "active":
+      return "Voice call in progress";
+    case "missed":
+      return outbound ? "No answer" : "Missed voice call";
+    case "rejected":
+      return outbound ? "Call declined" : "Declined voice call";
+    case "failed":
+      return "Call failed";
+    default:
+      return "Voice call";
   }
 }
 
@@ -84,6 +109,18 @@ export type InboxEvent =
       userId: string;
       byName: string;
       messageId: string;
+    }
+  /**
+   * A voice call started ringing, was picked up, or ended. Told to everyone who can reply in the chat;
+   * the browser rings on "ringing" and stops on anything else.
+   */
+  | {
+      type: "call.updated";
+      conversationId: string;
+      branchId: string | null;
+      channelId: string;
+      callId: string;
+      status: CallStatus;
     }
   /** A template or its review state on a channel changed. Templates are organization-wide. */
   | { type: "template.updated"; templateId: string };

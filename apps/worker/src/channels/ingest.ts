@@ -1,6 +1,8 @@
 import {
   type AccountEvent,
   type AccountHealthEvent,
+  type CallConnectEvent,
+  type CallTerminateEvent,
   type ChannelIdentity,
   type ChannelRegistry,
   type ContactChangedEvent,
@@ -42,6 +44,9 @@ type Identity = typeof schema.contactIdentity.$inferSelect;
  * The later of a timestamp column and a time. Timestamps are stored as UTC without a zone, the way
  * Drizzle writes them, so the time is passed as a UTC string and cast.
  */
+/** How long a customer's call rings before it can no longer be answered (Meta: about 30–60 s). */
+const CALL_ANSWER_MS = 60_000;
+
 function latest(column: AnyColumn, at: Date) {
   return sql`greatest(${column}, ${at.toISOString()}::timestamptz at time zone 'UTC')`;
 }
@@ -1161,6 +1166,183 @@ export function createIngest(
     await messageChanged(row);
   }
 
+  /** Tells open inboxes a call changed (they ring on "ringing" and stop on anything else). */
+  function callChanged(row: typeof schema.call.$inferSelect) {
+    changed.push({
+      organizationId: row.organizationId,
+      event: {
+        type: "call.updated",
+        conversationId: row.conversationId,
+        branchId: row.branchId,
+        channelId: row.channelAccountId,
+        callId: row.id,
+        status: row.status,
+      },
+    });
+  }
+
+  /**
+   * A customer is calling: the call and its entry in the chat are stored together, and every teammate
+   * who can reply in that chat is told it is ringing. A call that reaches us late (a backlog or a
+   * retry) is past answering, so it is stored as missed instead of ringing.
+   */
+  async function callConnect(account: Account, event: CallConnectEvent) {
+    // Our own call was picked up (calls placed from Relay come in a later phase).
+    if (event.direction === "outbound") return;
+    const identity = await upsertIdentity(account, event.customer);
+    const conversation = await upsertDirectConversation(account, identity);
+    const late = Date.now() - event.at.getTime() > CALL_ANSWER_MS;
+    const hours = windowHours(account, "direct");
+    const window = hours === null ? null : windowExpiresAt(event.at, hours);
+    const status = late || !event.session ? ("missed" as const) : ("ringing" as const);
+
+    const row = await db.transaction(async (tx) => {
+      const callId = newId("call");
+      const messageId = newId("message");
+      const content = {
+        type: "call",
+        callId,
+        direction: "inbound",
+        status,
+        durationSec: null,
+        answeredBy: null,
+      };
+      // The chat entry first (the call points at it); its provider id makes a repeat a no-op.
+      const fresh = await tx
+        .insert(schema.message)
+        .values({
+          id: messageId,
+          organizationId: account.organizationId,
+          conversationId: conversation.id,
+          channelAccountId: account.id,
+          direction: "inbound",
+          senderType: "contact",
+          senderIdentityId: identity.id,
+          type: "call",
+          content,
+          externalId: event.callId,
+          status: "received",
+          sentAt: event.at,
+        })
+        .onConflictDoNothing()
+        .returning({ id: schema.message.id });
+      if (!fresh.length) return null; // Already stored: a repeated webhook.
+      const [inserted] = await tx
+        .insert(schema.call)
+        .values({
+          id: callId,
+          organizationId: account.organizationId,
+          branchId: conversation.branchId ?? account.branchId,
+          channelAccountId: account.id,
+          conversationId: conversation.id,
+          contactId: identity.contactId,
+          messageId,
+          externalId: event.callId,
+          direction: "inbound",
+          status,
+          offerSdp: status === "ringing" ? (event.session?.sdp ?? null) : null,
+          ringingAt: event.at,
+          ...(status === "missed" ? { endedAt: event.at } : {}),
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!inserted) return null;
+      await tx
+        .update(schema.contact)
+        .set({ lastMessageAt: latest(schema.contact.lastMessageAt, event.at) })
+        .where(eq(schema.contact.id, identity.contactId));
+      // A call opens (or refreshes) the reply window, picked up or not.
+      await tx
+        .update(schema.conversation)
+        .set({
+          status: "open",
+          snoozedUntil: null,
+          lastMessageAt: latest(schema.conversation.lastMessageAt, event.at),
+          lastInboundAt: latest(schema.conversation.lastInboundAt, event.at),
+          ...(window ? { windowExpiresAt: latest(schema.conversation.windowExpiresAt, window) } : {}),
+          lastMessagePreview: messagePreview("call", content, "inbound"),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.conversation.id, conversation.id));
+      return inserted;
+    });
+    if (!row) return;
+    touched(conversation);
+    callChanged(row);
+    console.info(
+      `[calls] ${row.id} ${status} for ${account.id}, ${Date.now() - event.at.getTime()} ms after the customer called`,
+    );
+  }
+
+  /** A call ended: talked (with its length), missed, declined or failed. Safe to apply twice. */
+  async function callTerminate(account: Account, event: CallTerminateEvent) {
+    const [row] = await db
+      .select()
+      .from(schema.call)
+      .where(and(eq(schema.call.channelAccountId, account.id), eq(schema.call.externalId, event.callId)))
+      .limit(1);
+    if (!row) return; // Its start never reached us (calling switched on mid-call, or another app's call).
+    const talked = event.startedAt !== null || row.status === "active" || row.status === "connecting";
+    // Already settled on our side (declined, or hung up from Relay): keep it, fill in Meta's times.
+    const settled =
+      row.status === "ended" ||
+      row.status === "missed" ||
+      row.status === "rejected" ||
+      row.status === "failed";
+    const status = settled
+      ? row.status
+      : row.status === "rejected" || row.status === "missed"
+        ? row.status
+        : talked
+          ? event.startedAt === null && event.outcome === "failed"
+            ? ("failed" as const)
+            : ("ended" as const)
+          : event.outcome === "failed"
+            ? ("failed" as const)
+            : ("missed" as const);
+    const durationSec =
+      event.durationSec ??
+      (talked && row.answeredAt
+        ? Math.max(0, Math.round((event.at.getTime() - row.answeredAt.getTime()) / 1000))
+        : null);
+    const [updated] = await db
+      .update(schema.call)
+      .set({
+        status,
+        offerSdp: null,
+        startedAt: event.startedAt ?? row.startedAt ?? (talked ? row.answeredAt : null),
+        endedAt: event.endedAt ?? row.endedAt ?? event.at,
+        durationSec: status === "ended" ? (event.durationSec ?? row.durationSec ?? durationSec) : null,
+        ...(event.errors.length ? { error: { errors: event.errors } } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.call.id, row.id))
+      .returning();
+    if (!updated) return;
+    if (row.messageId) {
+      const [msg] = await db
+        .select({ content: schema.message.content, sentAt: schema.message.sentAt })
+        .from(schema.message)
+        .where(eq(schema.message.id, row.messageId))
+        .limit(1);
+      const content = { ...(msg?.content ?? {}), type: "call", status, durationSec: updated.durationSec };
+      await db.update(schema.message).set({ content }).where(eq(schema.message.id, row.messageId));
+      // The chat list shows how the call ended while it is still the newest thing in the chat.
+      if (msg)
+        await db
+          .update(schema.conversation)
+          .set({ lastMessagePreview: messagePreview("call", content, row.direction), updatedAt: new Date() })
+          .where(
+            and(
+              eq(schema.conversation.id, row.conversationId),
+              sql`${schema.conversation.lastMessageAt} <= ${msg.sentAt.toISOString()}::timestamp`,
+            ),
+          );
+      await messageChanged({ id: row.messageId, conversationId: row.conversationId });
+    }
+    callChanged(updated);
+  }
+
   /** Applies every event in one stored webhook. */
   async function ingest(events: NormalizedEvent[]): Promise<IngestResult> {
     changed = [];
@@ -1202,6 +1384,9 @@ export function createIngest(
         result.media.push(...(await phoneAppMessage(account, event)));
       else if (event.kind === "contacts.synced") await contactsSynced(account, event);
       else if (event.kind === "history.progress") await historyProgress(account, event);
+      else if (event.kind === "call.connect") await callConnect(account, event);
+      else if (event.kind === "call.terminate") await callTerminate(account, event);
+      // call.status: progress of calls placed from Relay (a later phase).
       else if (event.kind.startsWith("group.")) await groupEvent(account, event as GroupEvent);
       // account.update with errors only: kept in webhook_event.
     }

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Calls } from "@/components/calls/calls";
 import { DataProvider, LiveUpdates } from "@/components/inbox/live";
 import { AppShell } from "@/components/shell/app-shell";
 import { BranchProvider } from "@/components/shell/branch-context";
@@ -11,6 +12,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
       <DataProvider>
         <BranchProvider>
           <LiveUpdates />
+          <Calls />
           <AppShell>{children}</AppShell>
         </BranchProvider>
       </DataProvider>

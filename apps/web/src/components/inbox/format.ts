@@ -66,13 +66,14 @@ const kindWords: Record<string, string> = {
   button: "Reply",
   unsupported: "Unsupported message",
   template: "Template",
+  call: "Voice call",
 };
 
 /** One line for the conversation list. */
 export function previewLine(p: Preview | null, kind: "direct" | "group") {
   if (!p) return "No messages yet";
   const what =
-    p.type === "text"
+    p.type === "text" || (p.type === "call" && p.text)
       ? (p.text ?? "")
       : p.text
         ? `${kindWords[p.type] ?? "Message"}: ${p.text}`

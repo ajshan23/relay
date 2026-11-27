@@ -127,6 +127,8 @@ export const subscribedFields = [
   "phone_number_name_update",
   "business_capability_update",
   "business_username_updates",
+  // Voice calls (needed only where calling is switched on, harmless elsewhere).
+  "calls",
 ] as const;
 
 /** Extra fields for numbers that stay on the WhatsApp Business app (coexistence). */

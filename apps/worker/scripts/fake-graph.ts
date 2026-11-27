@@ -27,6 +27,13 @@
  *   POST /_limit    { tier: "TIER_2K" | "TIER_UNLIMITED" | ..., quality?: "GREEN" | "RED" }
  *   POST /_webhook  { wabaId, field, value }  sends any signed webhook (template paused, quality, …)
  *   GET  /_stats    messages accepted, the busiest second per number, and the faults hit
+ *
+ * Calls (WhatsApp Calling):
+ *   POST /_call     { phoneId, wabaId?, from?, name?, event?: "connect" | "terminate", callId?, duration? }
+ *                   a customer calls (connect, with a sample SDP offer) or the call ends (terminate;
+ *                   duration > 0 means it was talked). Answers the callId to use for the end.
+ *   /:phone/settings  GET/POST the calling switch; switching on fails below TIER_2K like Meta.
+ *   /:phone/calls     pre_accept / accept / reject / terminate are recorded (see /_requests).
  */
 import { serve } from "@hono/node-server";
 import { signMetaPayload } from "@relay/channels";
@@ -305,11 +312,9 @@ app.get("/_media/:id", () => {
 
 const record = async (c: { req: { path: string; method: string; text: () => Promise<string> } }) => {
   const raw = await c.req.text();
-  received.push({
-    at: new Date().toISOString(),
-    path: `${c.req.method} ${c.req.path}`,
-    body: raw ? JSON.parse(raw) : null,
-  });
+  const body: unknown = raw ? JSON.parse(raw) : null;
+  received.push({ at: new Date().toISOString(), path: `${c.req.method} ${c.req.path}`, body });
+  return body;
 };
 let requestCounter = 0;
 const requestId = () => `REQ.fake.${Date.now()}.${++requestCounter}`;
@@ -682,6 +687,110 @@ app.get("/:version/:id", (c) => {
     sha256: "FAKE",
   });
 });
+/* ------------------------------------------------------------------ calls */
+
+const calling = new Map<string, "ENABLED" | "DISABLED">();
+const SAMPLE_OFFER = [
+  "v=0",
+  "o=- 4611731400430051336 2 IN IP4 127.0.0.1",
+  "s=-",
+  "t=0 0",
+  "a=group:BUNDLE audio",
+  "a=ice-lite",
+  "m=audio 3480 UDP/TLS/RTP/SAVPF 111 126",
+  "c=IN IP4 157.240.0.1",
+  "a=rtcp:9 IN IP4 0.0.0.0",
+  "a=candidate:1 1 udp 2122260223 157.240.0.1 3480 typ host generation 0",
+  "a=ice-ufrag:FAKEufrag",
+  "a=ice-pwd:FAKEpasswordFAKEpasswordFAKE",
+  "a=fingerprint:sha-256 7B:8B:F0:65:5F:78:E2:51:3B:AC:6F:F3:3F:46:1B:35:DC:B8:5F:64:1A:24:C2:43:F0:A1:58:D0:A1:2C:19:08",
+  "a=setup:actpass",
+  "a=mid:audio",
+  "a=sendrecv",
+  "a=rtcp-mux",
+  "a=rtpmap:111 opus/48000/2",
+  "a=fmtp:111 minptime=10;useinbandfec=1",
+  "a=rtpmap:126 telephone-event/8000",
+  "",
+].join("\r\n");
+
+app.post("/_call", async (c) => {
+  const b = (await c.req.json()) as {
+    phoneId: string;
+    wabaId?: string;
+    from?: string;
+    name?: string;
+    event?: "connect" | "terminate";
+    callId?: string;
+    duration?: number;
+  };
+  const callId = b.callId ?? `wacid.FAKE${Date.now()}`;
+  const from = b.from ?? "971500000777";
+  const now = Math.floor(Date.now() / 1000);
+  const call =
+    (b.event ?? "connect") === "connect"
+      ? { event: "connect", session: { sdp_type: "offer", sdp: SAMPLE_OFFER } }
+      : {
+          event: "terminate",
+          status: "COMPLETED",
+          ...(b.duration
+            ? { start_time: String(now - b.duration), end_time: String(now), duration: b.duration }
+            : {}),
+        };
+  const res = await deliver({
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        id: b.wabaId ?? "FAKE_WABA",
+        time: now,
+        changes: [
+          {
+            field: "calls",
+            value: {
+              messaging_product: "whatsapp",
+              metadata: { display_phone_number: "15550009999", phone_number_id: b.phoneId },
+              contacts: [{ profile: { name: b.name ?? "Fake Caller" }, wa_id: from }],
+              calls: [
+                {
+                  id: callId,
+                  from,
+                  to: "15550009999",
+                  timestamp: String(now),
+                  direction: "USER_INITIATED",
+                  ...call,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
+  return c.json({ callId, delivered: res ? res.status : 0 });
+});
+app.get("/:version/:phoneId/settings", (c) =>
+  c.json({
+    calling: { status: calling.get(c.req.param("phoneId")) ?? "DISABLED", call_icon_visibility: "DEFAULT" },
+  }),
+);
+app.post("/:version/:phoneId/settings", async (c) => {
+  const body = (await record(c)) as { calling?: { status?: "ENABLED" | "DISABLED" } } | undefined;
+  const status = body?.calling?.status;
+  if (status === "ENABLED" && !["TIER_2K", "TIER_10K", "TIER_100K", "TIER_UNLIMITED"].includes(tier))
+    return graphError(
+      138018,
+      "Calling is not available: the business needs a messaging limit of at least 2000.",
+    );
+  if (status) calling.set(c.req.param("phoneId"), status);
+  return c.json({ success: true });
+});
+app.post("/:version/:phoneId/calls", async (c) => {
+  const body = (await record(c)) as { action?: string; session?: { sdp?: string } } | undefined;
+  if ((body?.action === "pre_accept" || body?.action === "accept") && !body.session?.sdp)
+    return graphError(138003, "Missing SDP answer");
+  return c.json({ messaging_product: "whatsapp", success: true });
+});
+
 app.post("/:version/:wabaId/subscribed_apps", async (c) => {
   await record(c);
   const s = signupWabas.get(c.req.param("wabaId"));

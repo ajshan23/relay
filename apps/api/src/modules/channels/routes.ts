@@ -1,7 +1,8 @@
+import { GraphError, GraphUncertainError, setCalling, subscribeApp } from "@relay/channels";
 import { and, asc, eq, isNull, schema, sql } from "@relay/db";
 import { Hono } from "hono";
 import { z } from "zod";
-import { providerFailure, channels as registry } from "../../channels";
+import { accountRef, metaGraph, providerFailure, channels as registry } from "../../channels";
 import type { AppContext } from "../../context";
 import { requireSession } from "../auth/session";
 import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
@@ -66,6 +67,8 @@ export function channelRoutes(ctx: AppContext) {
           branchIds: [ch.branchId],
           /** Whether this kind of channel can show customers read receipts and "typing…". */
           canShowRead: !!registry().get(ch.type)?.capabilities.readReceipts,
+          /** Whether customers can call this number (WhatsApp Calling), once switched on. */
+          canCall: ch.type === "whatsapp" && ch.status === "active",
         })),
     });
   });
@@ -90,6 +93,77 @@ export function channelRoutes(ctx: AppContext) {
       .where(and(eq(ca.id, c.req.param("id")), eq(ca.organizationId, access.orgId)))
       .returning(publicColumns);
     if (!row) return fail(c, 404, "not_found");
+    return c.json({ channel: row });
+  });
+
+  /**
+   * Lets customers call this number on WhatsApp (or stops it). Switching on also makes sure our app
+   * hears the number's call webhooks. Meta decides whether the number may take calls (for example a
+   * daily messaging limit of 2,000 or more); its answer is passed on in plain words.
+   */
+  app.patch("/:id/calling", async (c) => {
+    const access = c.var.access;
+    const parsed = await parseBody(c, z.object({ enabled: z.boolean() }));
+    if ("error" in parsed) return parsed.error;
+    const ca = schema.channelAccount;
+    const [account] = await ctx.db
+      .select()
+      .from(ca)
+      .where(and(eq(ca.id, c.req.param("id")), eq(ca.organizationId, access.orgId)))
+      .limit(1);
+    if (!account) return fail(c, 404, "not_found");
+    if (!can(access, "numbers.manage", { branchId: account.branchId, channelId: account.id }))
+      return fail(c, 403, "forbidden", "You don't have access to change numbers.");
+    if (account.type !== "whatsapp" || account.status !== "active")
+      return fail(c, 422, "not_supported", "Calls work on connected WhatsApp numbers only.");
+
+    const meta = account.providerMeta as {
+      wabaId?: string;
+      onboarding?: { coexistence?: boolean; subscribedFields?: string[] };
+    };
+    const token = accountRef(account).credentials.accessToken;
+    const enabled = parsed.data.enabled;
+    let subscribedFields = meta.onboarding?.subscribedFields;
+    try {
+      if (enabled && meta.wabaId)
+        subscribedFields = await subscribeApp(
+          metaGraph(),
+          meta.wabaId,
+          token,
+          !!meta.onboarding?.coexistence,
+        );
+      await setCalling(metaGraph(), account.externalId, token, enabled);
+    } catch (err) {
+      if (err instanceof GraphError) {
+        const said = String(err.details?.error_user_msg ?? err.message);
+        const limit = /2,?000|messaging limit|tier/i.test(said);
+        return fail(
+          c,
+          422,
+          "calling_refused",
+          limit
+            ? `WhatsApp only allows calls on numbers that can message at least 2,000 people a day. ${said}`
+            : `WhatsApp didn't allow it: ${said}`,
+        );
+      }
+      if (err instanceof GraphUncertainError)
+        return fail(c, 504, "channel_unreachable", "WhatsApp didn't answer. Try again in a moment.");
+      throw err;
+    }
+
+    const [row] = await ctx.db
+      .update(ca)
+      .set({
+        settings: sql`${ca.settings} || ${JSON.stringify({ calling: enabled })}::jsonb`,
+        ...(subscribedFields
+          ? {
+              providerMeta: sql`jsonb_set(${ca.providerMeta}, '{onboarding,subscribedFields}', ${JSON.stringify(subscribedFields)}::jsonb, true)`,
+            }
+          : {}),
+        updatedAt: new Date(),
+      } as never)
+      .where(eq(ca.id, account.id))
+      .returning(publicColumns);
     return c.json({ channel: row });
   });
 

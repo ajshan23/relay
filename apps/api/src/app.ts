@@ -12,6 +12,7 @@ import { googleCallbackRoutes } from "./modules/bookings/google";
 import { bookingRoutes } from "./modules/bookings/routes";
 import { branchRoutes } from "./modules/branches/routes";
 import { broadcastRoutes } from "./modules/broadcasts/routes";
+import { callRoutes } from "./modules/calls/routes";
 import { catalogRoutes } from "./modules/catalog/routes";
 import { channelRoutes } from "./modules/channels/routes";
 import { contactImportRoutes } from "./modules/contacts/imports";
@@ -52,6 +53,7 @@ export function createApp(ctx: AppContext) {
   app.route("/api/roles", roleRoutes(ctx));
   app.route("/api/conversations", conversationRoutes(ctx));
   app.route("/api/channels", channelRoutes(ctx));
+  app.route("/api/calls", callRoutes(ctx));
   app.route("/api/groups", groupRoutes(ctx));
   app.route("/api/templates", templateRoutes(ctx));
   app.route("/api/quick-replies", quickReplyRoutes(ctx));

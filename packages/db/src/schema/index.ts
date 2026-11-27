@@ -6,6 +6,7 @@ export * from "./automations";
 export * from "./bookings";
 export * from "./branches";
 export * from "./broadcasts";
+export * from "./calls";
 export * from "./catalog";
 export * from "./channels";
 export * from "./contacts";

@@ -54,12 +54,26 @@ export function metaWebhookRoutes(ctx: AppContext) {
       .returning({ id: schema.webhookEvent.id });
 
     if (inserted.length) {
-      await enqueue(ctx.queues.webhooks, "meta", { eventId: id }, { jobId: id, ...webhookJobOptions });
+      // A ringing call is only worth something for a minute: it jumps the queue (to the front of the
+      // waiting list) so a backlog of messages never delays the ring.
+      const call = isCallWebhook(payload);
+      await enqueue(
+        ctx.queues.webhooks,
+        "meta",
+        { eventId: id },
+        { jobId: id, ...webhookJobOptions, ...(call ? { lifo: true } : {}) },
+      );
     }
     return c.text("OK", 200);
   });
 
   return app;
+}
+
+/** A WhatsApp webhook about voice calls. */
+function isCallWebhook(payload: Record<string, unknown>) {
+  const entries = Array.isArray(payload.entry) ? (payload.entry as { changes?: { field?: string }[] }[]) : [];
+  return entries.some((e) => Array.isArray(e.changes) && e.changes.some((ch) => ch?.field === "calls"));
 }
 
 /** Processing retries with backoff; the raw event stays in webhook_event either way, for replay. */

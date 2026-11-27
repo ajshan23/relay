@@ -20,6 +20,7 @@ import { createVoiceListener } from "./agent/voice";
 import { createAutomations } from "./automations/runtime";
 import { createBookingReminders } from "./bookings/reminders";
 import { createBroadcastEngine, outboxJobOptions } from "./broadcasts/engine";
+import { createCallSweep } from "./calls/sweep";
 import { type EmbedJob as CatalogEmbedJob, createCatalogEmbedder } from "./catalog/embed";
 import { type ImportJob as CatalogImportJob, createCatalogImporter } from "./catalog/import";
 import { type MediaJob as CatalogMediaJob, createCatalogMediaProcessor } from "./catalog/media";
@@ -249,6 +250,14 @@ void maintenanceQueue
     { name: "requeue-stuck", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
   .catch((err) => console.error("maintenance scheduler", err));
+// Voice calls whose end never arrived are settled (missed, failed, ended) every minute (calls/sweep.ts).
+void maintenanceQueue
+  .upsertJobScheduler(
+    "settle-calls",
+    { every: 60_000 },
+    { name: "settle-calls", opts: { removeOnComplete: 10, removeOnFail: 50 } },
+  )
+  .catch((err) => console.error("maintenance scheduler", err));
 const templatesQueue = new Queue(queues.templates, { connection });
 async function checkTemplateReviews() {
   const rows = await db
@@ -280,6 +289,7 @@ const requeueStuck = createRequeue({
   outboxJobOptions,
 });
 const sweepFiles = createFileSweep({ db, storage: fileStorage() });
+const settleCalls = createCallSweep({ db, redis: connection });
 const maintenance = new Worker(
   queues.maintenance,
   async (job) => {
@@ -287,6 +297,7 @@ const maintenance = new Worker(
     if (job.name === "check-template-reviews") return checkTemplateReviews();
     if (job.name === "sweep-files") return sweepFiles();
     if (job.name === "requeue-stuck") return requeueStuck();
+    if (job.name === "settle-calls") return settleCalls();
   },
   { connection, concurrency: 1 },
 );

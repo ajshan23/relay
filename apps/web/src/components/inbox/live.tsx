@@ -3,6 +3,7 @@
 import { notify } from "@relay/ui/components/toast";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
+import { CALL_EVENT } from "@/components/calls/calls";
 import { useBranch } from "@/components/shell/branch-context";
 import { applyPresence } from "./presence";
 import { keys, refreshNewest } from "./queries";
@@ -99,6 +100,14 @@ export function LiveUpdates() {
               },
             },
           });
+        } catch {
+          // Ignore a malformed hint.
+        }
+      }) as EventListener);
+      // A voice call rang, was picked up or ended: the call overlay (components/calls) takes it.
+      source.addEventListener("call.updated", ((e: MessageEvent<string>) => {
+        try {
+          window.dispatchEvent(new CustomEvent(CALL_EVENT, { detail: JSON.parse(e.data) }));
         } catch {
           // Ignore a malformed hint.
         }

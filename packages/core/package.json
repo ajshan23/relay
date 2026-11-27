@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./inbox": "./src/inbox.ts",
     "./templates": "./src/templates.ts",
     "./template-library": "./src/template-library.ts",
     "./contacts": "./src/contacts.ts",

@@ -16,6 +16,7 @@ export { createGraphClient, type GraphClient, type GraphConfig } from "./meta/gr
 export { signMetaPayload, verifyMetaHandshake, verifyMetaSignature } from "./meta/signature";
 export * from "./status";
 export * from "./types";
+export * from "./whatsapp/calls";
 export { whatsappCapabilities } from "./whatsapp/capabilities";
 export { fetchWhatsAppMedia } from "./whatsapp/media";
 export * from "./whatsapp/onboarding";

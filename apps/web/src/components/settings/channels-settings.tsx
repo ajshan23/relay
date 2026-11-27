@@ -134,6 +134,28 @@ export function ChannelsSettings() {
     }
   };
 
+  const setCalling = async (ch: ChannelSummary, on: boolean) => {
+    setSaving(ch.id);
+    const put = (value: boolean) =>
+      qc.setQueryData<ChannelSummary[]>(keys.channels(), (list) =>
+        list?.map((c) => (c.id === ch.id ? { ...c, settings: { ...c.settings, calling: value } } : c)),
+      );
+    put(on);
+    try {
+      await api(`/channels/${ch.id}/calling`, { method: "PATCH", json: { enabled: on } });
+      notify.success(on ? "Customers can now call this number on WhatsApp" : "WhatsApp calls turned off", {
+        description: on ? `${ch.displayName} · calls ring for everyone who can reply here` : ch.displayName,
+      });
+    } catch (err) {
+      put(!on);
+      notify.error(on ? "Couldn't turn on calls" : "Couldn't turn off calls", {
+        description: err instanceof ApiError ? err.message : undefined,
+      });
+    } finally {
+      setSaving(null);
+    }
+  };
+
   const finishSetup = async (ch: ChannelSummary) => {
     setSaving(ch.id);
     try {
@@ -263,7 +285,7 @@ export function ChannelsSettings() {
                       ) : null}
                     </ItemActions>
                     {ch.status === "active" ? (
-                      <ItemFooter className="sm:pl-12">
+                      <ItemFooter className="flex-col items-stretch gap-3 sm:pl-12">
                         <label className="flex w-full items-center justify-between gap-4">
                           <span className="min-w-0">
                             <span className="block text-sm font-medium">
@@ -284,6 +306,24 @@ export function ChannelsSettings() {
                             aria-label={`Read receipts and typing on ${ch.displayName}`}
                           />
                         </label>
+                        {ch.canCall ? (
+                          <label className="flex w-full items-center justify-between gap-4">
+                            <span className="min-w-0">
+                              <span className="block text-sm font-medium">Take WhatsApp calls</span>
+                              <span className="block text-xs text-muted-foreground">
+                                {ch.settings?.calling
+                                  ? "Customers can call this number. Calls ring in Relay for everyone who can reply here."
+                                  : "Let customers call this number on WhatsApp and answer in Relay. Calls to you are free."}
+                              </span>
+                            </span>
+                            <Switch
+                              checked={!!ch.settings?.calling}
+                              disabled={!canManageOrg || saving === ch.id}
+                              onCheckedChange={(v) => void setCalling(ch, v)}
+                              aria-label={`WhatsApp calls on ${ch.displayName}`}
+                            />
+                          </label>
+                        ) : null}
                       </ItemFooter>
                     ) : null}
                   </Item>

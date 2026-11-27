@@ -296,7 +296,53 @@ export type MessageRevokedEvent = Routed & {
   at: Date;
 };
 
+/*
+ * Voice calls (WhatsApp Cloud API Calling). The browser of whoever answers is the call's audio end;
+ * Relay only passes the connection details (SDP) between it and the channel.
+ */
+export type CallSession = { type: "offer" | "answer"; sdp: string };
+
+/** A call started: the customer is calling us (with their offer), or the customer picked up ours. */
+export type CallConnectEvent = Routed & {
+  kind: "call.connect";
+  /** The provider call id (WhatsApp wacid.…). */
+  callId: string;
+  direction: "inbound" | "outbound";
+  at: Date;
+  customer: ChannelIdentity;
+  session: CallSession | null;
+  /** What the customer tapped to call, when the call came from a link or button carrying one. */
+  payload: string | null;
+};
+
+/** A call ended. `startedAt`/`durationSec` are set only when it was picked up. */
+export type CallTerminateEvent = Routed & {
+  kind: "call.terminate";
+  callId: string;
+  direction: "inbound" | "outbound";
+  at: Date;
+  customer: ChannelIdentity | null;
+  outcome: "completed" | "failed";
+  startedAt: Date | null;
+  endedAt: Date | null;
+  durationSec: number | null;
+  errors: ProviderError[];
+};
+
+/** Progress of a call we placed: the customer's phone rings, they accepted or declined. */
+export type CallStatusEvent = Routed & {
+  kind: "call.status";
+  callId: string;
+  at: Date;
+  status: "ringing" | "accepted" | "rejected";
+  /** Our own call id, echoed back by the provider. */
+  ourCallId: string | null;
+};
+
+export type CallEvent = CallConnectEvent | CallTerminateEvent | CallStatusEvent;
+
 export type NormalizedEvent =
+  | CallEvent
   | MessageEditedEvent
   | MessageRevokedEvent
   | PhoneAppMessageEvent
