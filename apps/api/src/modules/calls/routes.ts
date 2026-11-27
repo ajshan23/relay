@@ -12,7 +12,7 @@ import {
 } from "@relay/channels";
 import { type CallStatus, messagePreview, newId, publishInboxEvent } from "@relay/core";
 import { canSeeChat } from "@relay/core/permissions";
-import { and, desc, eq, gt, inArray, insertOutboundMessage, or, schema, sql } from "@relay/db";
+import { and, desc, eq, gt, inArray, insertOutboundMessage, or, planOf, schema, sql } from "@relay/db";
 import { Hono } from "hono";
 import { z } from "zod";
 import { accountRef, metaGraph } from "../../channels";
@@ -166,7 +166,11 @@ export function callRoutes(ctx: AppContext) {
   }
 
   /** The number's "record and transcribe calls" setting, as WhatsApp takes it (null when off). */
-  function recordingFor(account: typeof schema.channelAccount.$inferSelect): CallRecording | null {
+  function recordingFor(
+    account: typeof schema.channelAccount.$inferSelect,
+    plan?: { features: { callRecording: boolean } },
+  ): CallRecording | null {
+    if (plan && !plan.features.callRecording) return null;
     const r = account.settings.callRecording;
     return r?.enabled
       ? { recording: true, transcription: true, purpose: r.purpose, language: r.language }
@@ -369,12 +373,16 @@ export function callRoutes(ctx: AppContext) {
         to: found.to,
         sdp: parsed.data.sdp,
         ourCallId: call.id,
-        record: recordingFor(account),
+        record: recordingFor(account, await planOf(ctx.db, account.organizationId)),
       });
       // The provider id, unless a webhook already put it there.
       await ctx.db
         .update(schema.call)
-        .set({ externalId: wacid, recordingRequested: !!recordingFor(account), updatedAt: new Date() })
+        .set({
+          externalId: wacid,
+          recordingRequested: !!recordingFor(account, await planOf(ctx.db, account.organizationId)),
+          updatedAt: new Date(),
+        })
         .where(and(eq(schema.call.id, call.id), eq(schema.call.externalId, call.id)));
     } catch (err) {
       const reason = refusal(err) ?? (err as Error).message;
@@ -510,7 +518,7 @@ export function callRoutes(ctx: AppContext) {
     try {
       if (!account) throw new Error("This number is no longer connected.");
       const token = accountRef(account).credentials.accessToken as string;
-      const record = recordingFor(account);
+      const record = recordingFor(account, await planOf(ctx.db, account.organizationId));
       await answerCall(
         metaGraph(),
         account.externalId,

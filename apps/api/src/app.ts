@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import type { AppContext } from "./context";
+import { adminRoutes } from "./modules/admin/routes";
 import { agentRoutes } from "./modules/agents/routes";
 import { auth } from "./modules/auth/auth";
 import { authOptionsRoutes } from "./modules/auth/routes";
@@ -48,6 +49,7 @@ export function createApp(ctx: AppContext) {
   app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
   app.route("/api/auth-options", authOptionsRoutes());
   app.route("/api/me", meRoutes(ctx));
+  app.route("/api/admin", adminRoutes(ctx));
   app.route("/api/branches", branchRoutes(ctx));
   app.route("/api/team", teamRoutes(ctx));
   app.route("/api/roles", roleRoutes(ctx));

@@ -1,6 +1,7 @@
 /** Shapes returned by the API. Keep in step with docs/02-accounts-api.md. */
 
 import type { Permission } from "@relay/core/permissions";
+import type { EffectivePlan } from "@relay/core/plans";
 
 export type { Permission };
 export type OrgRole = "owner" | "admin" | "member";
@@ -17,7 +18,14 @@ export type Me = {
   /** What they may do across the company (numbers, team, roles, settings...). */
   permissions: Permission[];
   branches: BranchSummary[];
+  /** The business's plan as it applies now (limits, features, trial or expired). */
+  plan?: MePlan;
+  /** Relay's own admins (PLATFORM_ADMIN_EMAILS) see /admin. */
+  platformAdmin?: boolean;
 };
+
+/** A plan as the API sends it (dates as ISO strings). */
+export type MePlan = Omit<EffectivePlan, "endsAt"> & { endsAt: string | null };
 
 export type BranchSummary = {
   id: string;

@@ -168,7 +168,10 @@ export function realtimeCostMicros(model: string, t: RealtimeTokens): number {
   );
 }
 
-/** One credit per started minute of a call the agent answered. */
+/** Credits per started minute the agent talks on a call (a minute costs ~$0.037). */
+export const realtimeCreditsPerMinute = 8;
+
+/** Credits for a call the agent answered: 8 per started minute. */
 export function realtimeCredits(seconds: number): number {
-  return Math.max(1, Math.ceil(seconds / 60));
+  return Math.max(1, Math.ceil(seconds / 60)) * realtimeCreditsPerMinute;
 }

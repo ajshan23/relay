@@ -92,6 +92,7 @@ import {
   moveBooking,
   ne,
   openFollowUps,
+  planOf,
   recordAiUsage,
   saveBookingGuests,
   schema,
@@ -1531,6 +1532,8 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     if (!language || !say) return null;
     if ((await aiCredits(db, input.organizationId, defaultMonthlyCredits)).left < voiceReplyLimits.credits)
       return null;
+    // The plan must include voice replies; otherwise the reply goes as text.
+    if (!(await planOf(db, input.organizationId)).features.voiceReplies) return null;
     const started = Date.now();
     const spoken = await v.speak(say, language);
     const note = await (v.encode ?? toVoiceNote)(spoken.audio);

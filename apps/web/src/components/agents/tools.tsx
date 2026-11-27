@@ -26,6 +26,7 @@ import { Button } from "@relay/ui/ui/button";
 import { Skeleton } from "@relay/ui/ui/skeleton";
 import { Switch } from "@relay/ui/ui/switch";
 import { useState } from "react";
+import { PlanLock, usePlanFeature } from "@/components/settings/plan";
 import { errorText } from "./agents-page";
 import { GoogleTasksBlock } from "./google-tasks";
 import {
@@ -49,6 +50,7 @@ type Editing = { kind: "http" | "mcp"; tool?: AgentToolRow } | null;
 export function ToolsView({ agent }: { agent: Agent }) {
   const q = useTools(agent.id);
   const [editing, setEditing] = useState<Editing>(null);
+  const toolsPlan = usePlanFeature("ownTools");
   if (q.isPending) return <Skeleton className="h-48 w-full" />;
   if (q.isError)
     return (
@@ -62,11 +64,16 @@ export function ToolsView({ agent }: { agent: Agent }) {
   const { tools, calls, limits, ready, canManage } = q.data;
   const full = tools.length >= limits.perAgent;
   const addButtons = canManage ? (
-    <div className="flex flex-wrap gap-2">
-      <Button disabled={!ready || full} onClick={() => setEditing({ kind: "http" })}>
+    <div className="flex flex-wrap items-center gap-2">
+      <PlanLock feature="ownTools" />
+      <Button disabled={!ready || full || !toolsPlan.on} onClick={() => setEditing({ kind: "http" })}>
         <Icon name="add" size="sm" /> Add API call
       </Button>
-      <Button variant="outline" disabled={!ready || full} onClick={() => setEditing({ kind: "mcp" })}>
+      <Button
+        variant="outline"
+        disabled={!ready || full || !toolsPlan.on}
+        onClick={() => setEditing({ kind: "mcp" })}
+      >
         <Icon name="integrations" size="sm" /> Connect MCP server
       </Button>
     </div>

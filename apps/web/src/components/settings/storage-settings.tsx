@@ -94,7 +94,7 @@ export function StorageMeter({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function StorageSettings() {
+export function StorageSettings({ title = "Usage" }: { title?: string }) {
   const q = useStorageUsage();
   if (q.isError)
     return (
@@ -107,7 +107,7 @@ export function StorageSettings() {
     );
   return (
     <Section
-      title="Usage"
+      title={title}
       description="File storage for the whole business, all branches together. Each file counts once, however many places use it."
     >
       <Panel padding="lg">

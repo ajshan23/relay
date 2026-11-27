@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { accountRef, metaGraph, providerFailure, channels as registry } from "../../channels";
 import type { AppContext } from "../../context";
+import { requireFeature } from "../../lib/plan";
 import { requireSession } from "../auth/session";
 import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
@@ -102,6 +103,18 @@ export function channelRoutes(ctx: AppContext) {
     );
     if ("error" in parsed) return parsed.error;
     const ca = schema.channelAccount;
+    // Recording is a plan feature: switching it on needs the plan (a number already recording from
+    // before a downgrade can still change its wording or turn it off).
+    if (parsed.data.settings.callRecording?.enabled) {
+      const [now] = await ctx.db
+        .select({ settings: ca.settings })
+        .from(ca)
+        .where(and(eq(ca.id, c.req.param("id")), eq(ca.organizationId, access.orgId)));
+      if (!now?.settings?.callRecording?.enabled) {
+        const locked = await requireFeature(c, ctx, access.orgId, "callRecording");
+        if (locked) return locked;
+      }
+    }
     const [row] = await ctx.db
       .update(ca)
       .set({

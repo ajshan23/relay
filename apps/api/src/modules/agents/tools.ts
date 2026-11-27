@@ -27,6 +27,7 @@ import { and, desc, eq, type SQL, schema } from "@relay/db";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../context";
+import { requireFeature } from "../../lib/plan";
 import { fail } from "../branches/access";
 import { parseBody } from "../branches/routes";
 import type { BranchEnv } from "../contacts/shared";
@@ -168,6 +169,8 @@ export function registerToolRoutes(app: Hono<BranchEnv>, ctx: AppContext, h: Too
       return fail(c, 422, "not_configured", "Tools need CHANNEL_SECRET_KEY on the server to keep keys safe.");
     const agent = await agentOf(c);
     if (!agent) return fail(c, 404, "not_found");
+    const locked = await requireFeature(c, ctx, c.var.access.orgId, "ownTools");
+    if (locked) return locked;
     const parsed = await parseBody(c, agentToolSaveSchema);
     if ("error" in parsed) return parsed.error;
     const body = parsed.data;
@@ -325,6 +328,8 @@ export function registerToolRoutes(app: Hono<BranchEnv>, ctx: AppContext, h: Too
     if (!(await h.canManage(c))) return fail(c, 403, "forbidden");
     const agent = await agentOf(c);
     if (!agent) return fail(c, 404, "not_found");
+    const locked = await requireFeature(c, ctx, c.var.access.orgId, "ownTools");
+    if (locked) return locked;
     const parsed = await parseBody(c, secretInput.extend({ url: z.string().trim().min(8).max(2000) }));
     if ("error" in parsed) return parsed.error;
     const { url, toolId } = parsed.data;

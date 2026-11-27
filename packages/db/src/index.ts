@@ -35,5 +35,6 @@ export * from "./files";
 export * from "./google-tasks";
 export * from "./links";
 export * from "./outbound";
+export * from "./plans";
 export * as schema from "./schema/index";
 export * from "./storage-usage";

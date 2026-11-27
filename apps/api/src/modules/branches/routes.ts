@@ -4,6 +4,7 @@ import { type Context, Hono } from "hono";
 import sharp from "sharp";
 import { z } from "zod";
 import type { AppContext } from "../../context";
+import { requireRoom } from "../../lib/plan";
 import { requireSession } from "../auth/session";
 import { grantInput, grantsOf, saveGrants } from "../team/grants";
 import { type AccessEnv, branchAccess, can, fail, requireOrg } from "./access";
@@ -56,6 +57,8 @@ export function branchRoutes(ctx: AppContext) {
     if (!can(access, "branches.create")) return fail(c, 403, "forbidden");
     const body = await parseBody(c, createBody);
     if (body.error) return body.error;
+    const room = await requireRoom(c, ctx, access.orgId, "branches");
+    if (room) return room;
     const id = newId("branch");
     await ctx.db.insert(schema.branch).values({
       id,

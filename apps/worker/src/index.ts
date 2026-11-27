@@ -12,7 +12,7 @@ import {
   speechConfigured,
 } from "@relay/agent";
 import { type ExportJob, env, fileStorage, queues, type SignalJob } from "@relay/core";
-import { and, calendarDepsFrom, createDb, eq, schema } from "@relay/db";
+import { and, calendarDepsFrom, createDb, eq, schema, settleCreditOverage } from "@relay/db";
 import { catalogEmbeddingDimensions } from "@relay/db/schema";
 import { createEmailSender, type EmailJob, providerFromEnv } from "@relay/email";
 import { type Job, Queue, Worker } from "bullmq";
@@ -223,6 +223,14 @@ onboarding.on("failed", (job, err) =>
 
 /* Housekeeping on a timer. One scheduler entry per job, so several workers never double up. */
 const maintenanceQueue = new Queue(queues.maintenance, { connection });
+// Bought AI credits: last month's use beyond the allowance comes off the balance, once.
+void maintenanceQueue
+  .upsertJobScheduler(
+    "settle-credits",
+    { every: 60 * 60_000 },
+    { name: "settle-credits", opts: { removeOnComplete: 10, removeOnFail: 50 } },
+  )
+  .catch((err) => console.error("maintenance scheduler", err));
 void maintenanceQueue
   .upsertJobScheduler(
     "wake-snoozed",
@@ -299,6 +307,7 @@ const maintenance = new Worker(
   queues.maintenance,
   async (job) => {
     if (job.name === "wake-snoozed") return wakeSnoozed();
+    if (job.name === "settle-credits") return settleCreditOverage(db);
     if (job.name === "check-template-reviews") return checkTemplateReviews();
     if (job.name === "sweep-files") return sweepFiles();
     if (job.name === "requeue-stuck") return requeueStuck();

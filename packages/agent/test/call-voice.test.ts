@@ -62,7 +62,7 @@ describe("The agent on a call", () => {
       0,
     );
     assert.deepEqual(
-      [realtimeCredits(5), realtimeCredits(60), realtimeCredits(61), realtimeCredits(150)],
+      [realtimeCredits(5), realtimeCredits(60), realtimeCredits(61), realtimeCredits(150)].map((c) => c / 8),
       [1, 1, 2, 3],
     );
   });

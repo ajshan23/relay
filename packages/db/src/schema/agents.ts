@@ -235,6 +235,33 @@ export const aiCreditAllowance = pgTable("ai_credit_allowance", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * AI credits bought on top of the plan's monthly allowance, which never expire: a top-up adds to the
+ * balance, and each month's use beyond the allowance is taken from it once ("overage").
+ */
+export const aiCreditLedger = pgTable(
+  "ai_credit_ledger",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** + credits added, − credits used beyond a month's allowance. */
+    delta: integer("delta").notNull(),
+    kind: text("kind").$type<"topup" | "overage">().notNull(),
+    /** For overage: the month it settles, "2026-11". */
+    month: text("month"),
+    note: text("note"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("ai_credit_ledger_org_idx").on(t.organizationId),
+    uniqueIndex("ai_credit_ledger_overage_uidx")
+      .on(t.organizationId, t.month)
+      .where(sql`${t.kind} = 'overage'`),
+  ],
+);
+
 /** A question the agent could not answer from what it knows; "Improve" turns these into answers. */
 export const aiGap = pgTable(
   "ai_gap",

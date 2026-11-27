@@ -26,6 +26,7 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
@@ -189,6 +190,14 @@ function AccountMenu({ side, showName }: { side: "top" | "right"; showName: bool
             Settings
           </Link>
         </DropdownMenuItem>
+        {me.platformAdmin ? (
+          <DropdownMenuItem asChild>
+            <Link href="/admin">
+              <ShieldCheck className="size-3.5" />
+              Relay admin
+            </Link>
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem onSelect={leave}>
           <LogOut className="size-3.5" />
           Sign out
@@ -461,7 +470,7 @@ const settingsGroups = [
       { label: "Branches", href: "/settings/branches" },
       { label: "Team", href: "/settings/team" },
       { label: "Roles", href: "/settings/roles" },
-      { label: "Usage", href: "/settings/usage" },
+      { label: "Plan & usage", href: "/settings/plan" },
     ],
   },
   {

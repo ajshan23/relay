@@ -8,7 +8,7 @@ const tabs = [
   { href: "/settings/branches", label: "Branches" },
   { href: "/settings/team", label: "Team" },
   { href: "/settings/roles", label: "Roles" },
-  { href: "/settings/usage", label: "Usage" },
+  { href: "/settings/plan", label: "Plan & usage" },
   { href: "/settings/channels", label: "Channels" },
   { href: "/settings/templates", label: "Templates" },
   { href: "/settings/quick-replies", label: "Quick replies" },

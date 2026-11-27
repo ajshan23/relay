@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import { AskRelay } from "./ask-relay";
 import { CommandPalette } from "./command-palette";
 import { MobileNav } from "./mobile-nav";
+import { PlanBanner } from "./plan-banner";
 import { Sidebar } from "./sidebar";
 
 /**
@@ -23,6 +24,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Sidebar onOpenPalette={openPalette} onOpenAsk={openAsk} />
         <div className="flex min-w-0 flex-1 flex-col">
           <MobileNav onOpenPalette={openPalette} />
+          <PlanBanner />
           <main className="scroll-thin min-h-0 flex-1 overflow-y-auto">{children}</main>
         </div>
       </div>

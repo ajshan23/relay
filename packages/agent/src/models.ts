@@ -147,8 +147,8 @@ export function speechCostMicros(characters: number): number {
 export const voiceReplyLimits = {
   /** Longer replies stay as text (a 40-second voice note is harder to follow than a message). */
   maxCharacters: 600,
-  /** Credits for one voice reply, on top of the reply itself. */
-  credits: 1,
+  /** Credits for one voice reply, on top of the reply itself (it costs ~$0.005 to speak). */
+  credits: 2,
 };
 
 /**

@@ -1,8 +1,9 @@
-import { eq, getStorageUsage, schema, sql, storageWarnAt } from "@relay/db";
+import { aiCredits, eq, getStorageUsage, planOf, schema, sql, storageWarnAt } from "@relay/db";
 import { type BroadcastRules, defaultBroadcastRules } from "@relay/db/schema";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../context";
+import { usageOf } from "../../lib/plan";
 import { requireSession } from "../auth/session";
 import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
@@ -13,6 +14,7 @@ import { parseBody } from "../branches/routes";
  *   PUT /api/settings/broadcasts   change them (owners and admins)
  *   GET /api/settings/storage      file storage used and the limit; owners and admins also get the
  *                                  largest files, so they know what to delete
+ *   GET /api/settings/plan         the business's plan, what it uses against each limit, AI credits
  */
 
 const rulesSchema = z.object({
@@ -96,6 +98,30 @@ export function settingsRoutes(ctx: AppContext) {
       });
     }
     return c.json({ ...usage, warnAt: storageWarnAt, largest, canSeeFiles: admin });
+  });
+
+  app.get("/plan", async (c) => {
+    const orgId = c.var.access.orgId;
+    const plan = await planOf(ctx.db, orgId);
+    const [usage, credits, storage, [row]] = await Promise.all([
+      usageOf(ctx, orgId),
+      aiCredits(ctx.db, orgId, plan.limits.aiCredits),
+      getStorageUsage(ctx.db, orgId),
+      ctx.db
+        .select({
+          billingPeriod: schema.organizationPlan.billingPeriod,
+          currency: schema.organizationPlan.currency,
+        })
+        .from(schema.organizationPlan)
+        .where(eq(schema.organizationPlan.organizationId, orgId)),
+    ]);
+    return c.json({
+      plan,
+      billingPeriod: row?.billingPeriod ?? "m",
+      currency: row?.currency ?? "usd",
+      usage: { ...usage, storageBytes: storage.usedBytes },
+      credits,
+    });
   });
 
   return app;

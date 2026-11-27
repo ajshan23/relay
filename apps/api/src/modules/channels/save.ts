@@ -1,6 +1,7 @@
 import { encryptSecret, newId } from "@relay/core";
 import { and, eq, schema } from "@relay/db";
 import type { AppContext } from "../../context";
+import { roomProblem } from "../../lib/plan";
 
 /*
  * Storing a WhatsApp number, shared by the manual connect and Embedded Signup.
@@ -31,7 +32,7 @@ export type SaveWhatsAppInput = {
 
 export type SaveWhatsAppResult =
   | { ok: true; id: string; reconnected: boolean }
-  | { ok: false; status: 404 | 409; code: string; message: string };
+  | { ok: false; status: 403 | 404 | 409; code: string; message: string };
 
 export async function saveWhatsAppChannel(
   ctx: AppContext,
@@ -50,6 +51,11 @@ export async function saveWhatsAppChannel(
     .where(and(eq(ca.type, "whatsapp"), eq(ca.externalId, input.phoneNumberId)))
     .limit(1);
 
+  // A number new to the business (or one coming back after a disconnect) needs room in the plan.
+  if (!existing || existing.status === "disconnected") {
+    const problem = await roomProblem(ctx, input.orgId, "numbers");
+    if (problem) return { ok: false, status: 403, code: "plan_limit", message: problem };
+  }
   if (existing && existing.organizationId !== input.orgId)
     return {
       ok: false,

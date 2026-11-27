@@ -11,7 +11,7 @@ import {
 import { answerCall, type CallRecording, createGraphClient, terminateCall } from "@relay/channels";
 import { messagePreview, newId, type Publisher, publishInboxEvent } from "@relay/core";
 import { withinAgentHours } from "@relay/core/agents";
-import { aiCredits, and, type createDb, eq, recordAiUsage, schema, searchKnowledge } from "@relay/db";
+import { aiCredits, and, type createDb, eq, planOf, recordAiUsage, schema, searchKnowledge } from "@relay/db";
 import type { Job, Queue } from "bullmq";
 import { accountRef } from "../../channels/registry";
 import type { MediaJob } from "../../channels/webhooks";
@@ -132,6 +132,9 @@ export function createVoiceAnswer({
     )
       return;
     if (!withinAgentHours(agent.hours)) return;
+    // The plan must include the agent answering calls (and recording, to record).
+    const plan = await planOf(db, call.organizationId);
+    if (!plan.features.aiCalls) return;
     if ((await aiCredits(db, call.organizationId, monthlyCredits)).left <= 0) return;
 
     // Claim it, exactly like a teammate's Answer.
@@ -173,9 +176,10 @@ export function createVoiceAnswer({
       minute: "2-digit",
     }).format(new Date());
     const settings = account.settings.callRecording;
-    const record: CallRecording | null = settings?.enabled
-      ? { recording: true, transcription: true, purpose: settings.purpose, language: settings.language }
-      : null;
+    const record: CallRecording | null =
+      settings?.enabled && plan.features.callRecording
+        ? { recording: true, transcription: true, purpose: settings.purpose, language: settings.language }
+        : null;
     const token = accountRef(account).credentials.accessToken;
     const answeredBy = { name: agent.name, ai: true };
     let handedOver = false;

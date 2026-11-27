@@ -1,3 +1,4 @@
+import type { PlanExtras, PlanFeatures, PlanKey, PlanLimits } from "@relay/core/plans";
 import { bigint, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import { organization } from "./auth";
 
@@ -40,5 +41,28 @@ export const storageUsage = pgTable("storage_usage", {
   /** Null: the default limit (plans set this later). */
   limitBytes: bigint("limit_bytes", { mode: "number" }),
   recountedAt: timestamp("recounted_at"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+/**
+ * A business's plan (see @relay/core plans.ts). One row per organization; set by the platform admin
+ * until payments are built. New businesses start on the trial.
+ */
+export const organizationPlan = pgTable("organization_plan", {
+  organizationId: text("organization_id")
+    .primaryKey()
+    .references(() => organization.id, { onDelete: "cascade" }),
+  plan: text("plan").$type<PlanKey>().notNull().default("trial"),
+  /** m, q or y: how often they pay (for the plan page; payments come later). */
+  billingPeriod: text("billing_period").$type<"m" | "q" | "y">().notNull().default("m"),
+  currency: text("currency").$type<"usd" | "aed" | "eur" | "gbp">().notNull().default("usd"),
+  trialEndsAt: timestamp("trial_ends_at"),
+  /** What's paid runs out on this day (plus a grace period); null: no end (complimentary). */
+  paidUntil: timestamp("paid_until"),
+  extras: jsonb("extras").$type<PlanExtras>().notNull().default({}),
+  overrides: jsonb("overrides").$type<Partial<PlanLimits & PlanFeatures>>().notNull().default({}),
+  note: text("note"),
+  updatedByUserId: text("updated_by_user_id"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

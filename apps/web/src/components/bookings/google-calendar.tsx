@@ -11,6 +11,7 @@ import { Button } from "@relay/ui/ui/button";
 import { Skeleton } from "@relay/ui/ui/skeleton";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
+import { PlanLock, usePlanFeature } from "@/components/settings/plan";
 import { ApiError } from "@/lib/api";
 import { useGoogleActions, useGoogleCalendar } from "./queries";
 
@@ -41,6 +42,7 @@ export function GoogleCalendarBlock() {
   const q = useGoogleCalendar();
   const { connect, choose, reload, disconnect } = useGoogleActions();
   const [confirm, confirmDialog] = useConfirm();
+  const googlePlan = usePlanFeature("googleIntegrations");
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -78,9 +80,10 @@ export function GoogleCalendarBlock() {
               get a Google Meet link.
             </span>
           </div>
+          {canManage ? <PlanLock feature="googleIntegrations" /> : null}
           {canManage ? (
             <Button
-              disabled={!configured || connect.isPending}
+              disabled={!configured || connect.isPending || !googlePlan.on}
               onClick={() =>
                 connect.mutate(undefined, {
                   onError: (err) => notify.error("Couldn't start", { description: errorText(err) }),

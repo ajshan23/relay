@@ -70,6 +70,8 @@ const schema = z.object({
    * for it, "40000-40100".
    */
   VOICE_PUBLIC_IP: z.string().optional(),
+  /** People who run Relay itself (comma-separated emails): they see /admin and set businesses' plans. */
+  PLATFORM_ADMIN_EMAILS: z.string().optional(),
   VOICE_PORT_RANGE: z
     .string()
     .regex(/^\d+-\d+$/, "VOICE_PORT_RANGE looks like 40000-40100")

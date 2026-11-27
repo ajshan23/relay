@@ -15,6 +15,7 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../context";
+import { requireFeature, requireRoom } from "../../lib/plan";
 import { invitationDays, queueInvitationEmail } from "../auth/auth";
 import { requireSession } from "../auth/session";
 import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
@@ -213,6 +214,8 @@ export function teamRoutes(ctx: AppContext) {
   app.post("/invitations", async (c) => {
     const access = c.var.access;
     if (!can(access, "team.invite")) return fail(c, 403, "forbidden");
+    const room = await requireRoom(c, ctx, access.orgId, "members");
+    if (room) return room;
     const parsed = await parseBody(
       c,
       z.object({
@@ -357,6 +360,8 @@ export function roleRoutes(ctx: AppContext) {
   app.post("/", async (c) => {
     const access = c.var.access;
     if (!can(access, "roles.manage")) return fail(c, 403, "forbidden");
+    const locked = await requireFeature(c, ctx, access.orgId, "customRoles");
+    if (locked) return locked;
     const parsed = await parseBody(c, roleBody);
     if ("error" in parsed) return parsed.error;
     const { perms, extra } = cleanPermissions(access, parsed.data.permissions);

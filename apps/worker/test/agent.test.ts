@@ -1099,7 +1099,7 @@ describe("AI agent in chats", () => {
         .where(
           sql`${schema.aiUsage.conversationId} = ${chat.conversationId} and ${schema.aiUsage.kind} = 'speech'`,
         );
-      assert.deepEqual(speech, [{ credits: 1, model: "sonic-3" }]);
+      assert.deepEqual(speech, [{ credits: 2, model: "sonic-3" }]);
 
       // A typed message gets a typed answer; the agent remembers what it said out loud.
       await until(

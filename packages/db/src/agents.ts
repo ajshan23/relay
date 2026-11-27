@@ -1,8 +1,7 @@
-import { and, eq, gte, sql, sum } from "drizzle-orm";
-import type { Db } from "./client";
+import { sql } from "drizzle-orm";
 import type { DbOrTx } from "./executor";
 import { sqlExecutor } from "./executor";
-import { aiCreditAllowance, aiUsage } from "./schema/agents";
+import { aiUsage } from "./schema/agents";
 
 /*
  * Shared AI-agent data helpers for the API (Try panel) and the worker (live chats): knowledge search,
@@ -66,31 +65,6 @@ export type UsageRow = typeof aiUsage.$inferInsert;
 /** Records one model call. The step key is unique, so a replayed step never counts twice. */
 export async function recordAiUsage(db: DbOrTx, row: UsageRow): Promise<void> {
   await db.insert(aiUsage).values(row).onConflictDoNothing({ target: aiUsage.stepKey });
-}
-
-/** The first moment of the current month, in UTC (allowances reset monthly). */
-export function monthStart(now = new Date()): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-}
-
-/** Credits used this month and the allowance. */
-export async function aiCredits(
-  db: Db,
-  orgId: string,
-  defaultMonthly: number,
-  now = new Date(),
-): Promise<{ used: number; allowance: number; left: number }> {
-  const [used] = await db
-    .select({ n: sum(aiUsage.credits) })
-    .from(aiUsage)
-    .where(and(eq(aiUsage.organizationId, orgId), gte(aiUsage.createdAt, monthStart(now))));
-  const [row] = await db
-    .select({ n: aiCreditAllowance.monthlyCredits })
-    .from(aiCreditAllowance)
-    .where(eq(aiCreditAllowance.organizationId, orgId));
-  const usedN = Number(used?.n ?? 0);
-  const allowance = row?.n ?? defaultMonthly;
-  return { used: usedN, allowance, left: Math.max(0, allowance - usedN) };
 }
 
 /** Embeddings as Postgres vector literals. */

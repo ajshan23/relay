@@ -28,7 +28,7 @@ export function useSectionAccess() {
 export const settingsNeeds: Record<string, Permission[] | undefined> = {
   "/settings/team": ["team.view"],
   "/settings/roles": ["team.view"],
-  "/settings/usage": ["usage.view"],
+  "/settings/plan": ["usage.view"],
   "/settings/channels": ["numbers.view"],
   "/settings/templates": ["templates.view"],
 };

@@ -10,6 +10,7 @@ import { useState } from "react";
 import { keys } from "@/components/inbox/queries";
 import type { ChannelSummary } from "@/components/inbox/types";
 import { ApiError, api } from "@/lib/api";
+import { PlanLock, usePlanFeature } from "./plan";
 
 /** Languages WhatsApp can announce a recording in (kept in step with @relay/channels). */
 const languages = [
@@ -43,6 +44,7 @@ export function CallRecordingRow({ channel, canManage }: { channel: ChannelSumma
   const [purpose, setPurpose] = useState(saved.purpose);
   const [language, setLanguage] = useState(saved.language);
   const [busy, setBusy] = useState(false);
+  const plan = usePlanFeature("callRecording");
   const changed = purpose.trim() !== saved.purpose || language !== saved.language;
 
   const save = async (next: Recording, done: string) => {
@@ -66,7 +68,10 @@ export function CallRecordingRow({ channel, canManage }: { channel: ChannelSumma
     <div className="flex w-full flex-col gap-3">
       <label className="flex w-full items-center justify-between gap-4">
         <span className="min-w-0">
-          <span className="block text-sm font-medium">Record and transcribe calls</span>
+          <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
+            Record and transcribe calls
+            <PlanLock feature="callRecording" />
+          </span>
           <span className="block text-xs text-muted-foreground">
             {saved.enabled
               ? `WhatsApp tells both sides the call is recorded for "${saved.purpose}". The recording, transcript and a summary appear on the call in the chat.`
@@ -75,7 +80,7 @@ export function CallRecordingRow({ channel, canManage }: { channel: ChannelSumma
         </span>
         <Switch
           checked={saved.enabled}
-          disabled={!canManage || busy || !purpose.trim()}
+          disabled={!canManage || busy || !purpose.trim() || (!plan.on && !saved.enabled)}
           onCheckedChange={(v) =>
             void save(
               { enabled: v, purpose: purpose.trim() || fallback.purpose, language },

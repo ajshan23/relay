@@ -14,6 +14,7 @@ import {
   isNull,
   listsById,
   or,
+  planOf,
   schema,
   sql,
 } from "@relay/db";
@@ -28,6 +29,7 @@ import { z } from "zod";
 import { accountRef, channels } from "../../channels";
 import type { AppContext } from "../../context";
 import { enqueue } from "../../lib/enqueue";
+import { requireRoom } from "../../lib/plan";
 import { requireSession } from "../auth/session";
 import { type Access, can, fail, type Permission, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
@@ -737,6 +739,11 @@ export function broadcastRoutes(ctx: AppContext) {
     if ("error" in e) problems.push(e.error ?? "");
     else if (!e.reach) problems.push("Nobody in the audience can be reached.");
     if (problems.length) return fail(c, 422, "cannot_start", problems.join(" "));
+    // The plan's broadcast recipients for this month (this broadcast's reach included).
+    if (!("error" in e)) {
+      const room = await requireRoom(c, ctx, access.orgId, "broadcastRecipients", e.reach);
+      if (room) return room;
+    }
     const [row] = await ctx.db
       .update(b)
       .set({ status: "scheduled", pauseReason: null, pauseDetail: null, updatedAt: new Date() })
@@ -777,6 +784,9 @@ export function broadcastRoutes(ctx: AppContext) {
     const bc = await find(access, c.var.branchId, c.req.param("id"), "broadcasts.send");
     if (!bc) return fail(c, 404, "not_found");
     if (bc.status !== "paused") return fail(c, 409, "not_paused", "Only a paused broadcast can be resumed.");
+    // An expired plan can't send broadcasts (its chats and replies keep working).
+    if ((await planOf(ctx.db, access.orgId)).status === "expired")
+      return fail(c, 403, "plan_limit", "Your plan has ended. Choose a plan to send broadcasts again.");
     // Recipients exist once it started; before that it goes back to waiting for its start.
     const [started] = await ctx.db
       .select({ n: sql<number>`1` })

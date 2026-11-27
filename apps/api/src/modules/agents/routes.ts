@@ -55,6 +55,7 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../context";
 import { enqueue } from "../../lib/enqueue";
+import { requireFeature, requireRoom } from "../../lib/plan";
 import { requireSession } from "../auth/session";
 import { can, fail, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
@@ -226,6 +227,8 @@ export function agentRoutes(ctx: AppContext) {
       z.object({ starter: z.string().optional(), name: z.string().trim().max(40).optional() }),
     );
     if ("error" in parsed) return parsed.error;
+    const room = await requireRoom(c, ctx, c.var.access.orgId, "aiAgents");
+    if (room) return room;
     const starter = agentStarters.find((s) => s.id === parsed.data.starter);
     const settings = agentSettingsSchema.parse({
       name: parsed.data.name || "Mira",
@@ -250,6 +253,27 @@ export function agentRoutes(ctx: AppContext) {
     if (!(await canManage(c))) return fail(c, 403, "forbidden");
     const parsed = await parseBody(c, agentPatchSchema);
     if ("error" in parsed) return parsed.error;
+    // Voice replies and answering calls are plan features: switching one on needs the plan. One that's
+    // already on (from before a downgrade) doesn't block other changes, and can always be turned off.
+    const turningOn = (next: string | undefined, now: string | undefined) =>
+      !!next && next !== "off" && (now ?? "off") === "off";
+    if (
+      (parsed.data.voiceReplies && parsed.data.voiceReplies !== "off") ||
+      (parsed.data.answerCalls && parsed.data.answerCalls !== "off")
+    ) {
+      const [now] = await ctx.db
+        .select({ voiceReplies: A.voiceReplies, answerCalls: A.answerCalls })
+        .from(A)
+        .where(agentIn(c, c.req.param("id")));
+      if (turningOn(parsed.data.voiceReplies, now?.voiceReplies)) {
+        const locked = await requireFeature(c, ctx, c.var.access.orgId, "voiceReplies");
+        if (locked) return locked;
+      }
+      if (turningOn(parsed.data.answerCalls, now?.answerCalls)) {
+        const locked = await requireFeature(c, ctx, c.var.access.orgId, "aiCalls");
+        if (locked) return locked;
+      }
+    }
     // Mira hands chats to someone who can reply in this branch.
     const handTo = parsed.data.handoff?.assignToUserId;
     if (handTo) {

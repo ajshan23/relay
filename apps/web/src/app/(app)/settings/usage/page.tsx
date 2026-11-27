@@ -1,5 +1,6 @@
-import { StorageSettings } from "@/components/settings/storage-settings";
+import { redirect } from "next/navigation";
 
+/** Usage moved into Plan & usage. */
 export default function Page() {
-  return <StorageSettings />;
+  redirect("/settings/plan");
 }

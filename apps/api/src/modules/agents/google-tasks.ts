@@ -14,6 +14,7 @@ import {
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../context";
+import { requireFeature } from "../../lib/plan";
 import { can, fail } from "../branches/access";
 import { parseBody } from "../branches/routes";
 import type { BranchEnv } from "../contacts/shared";
@@ -110,6 +111,8 @@ export function registerTaskRoutes(
 
   app.post("/google-tasks/connect", async (c) => {
     if (!(await opts.canManage(c))) return fail(c, 403, "forbidden");
+    const locked = await requireFeature(c, ctx, c.var.access.orgId, "googleIntegrations");
+    if (locked) return locked;
     if (!deps) return fail(c, 422, "not_configured", "Google isn't set up on this server yet.");
     const state: GoogleState = {
       o: c.var.access.orgId,

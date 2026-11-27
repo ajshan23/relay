@@ -13,6 +13,7 @@ import { Skeleton } from "@relay/ui/ui/skeleton";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
+import { PlanLock, usePlanFeature } from "@/components/settings/plan";
 import { errorText } from "./agents-page";
 import { type FollowUpRow, useGoogleTasks, useGoogleTasksActions } from "./queries";
 
@@ -61,6 +62,7 @@ export function GoogleTasksBlock({ agentName }: { agentName: string }) {
   const q = useGoogleTasks();
   const { connect, update, reload, disconnect } = useGoogleTasksActions();
   const [confirm, confirmDialog] = useConfirm();
+  const googlePlan = usePlanFeature("googleIntegrations");
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -113,9 +115,10 @@ export function GoogleTasksBlock({ agentName }: { agentName: string }) {
         <div className="flex flex-wrap items-start gap-3">
           <Icon name="check" className="mt-0.5 text-muted-foreground" />
           {heading}
+          {canManage ? <PlanLock feature="googleIntegrations" /> : null}
           {canManage ? (
             <Button
-              disabled={!configured || connect.isPending}
+              disabled={!configured || connect.isPending || !googlePlan.on}
               onClick={() =>
                 connect.mutate(undefined, {
                   onError: (err) => notify.error("Couldn't start", { description: errorText(err) }),

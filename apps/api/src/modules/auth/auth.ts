@@ -1,5 +1,16 @@
 import { env, type IdKind, idPrefixes, newId } from "@relay/core";
-import { and, applyInvitationGrants, asc, createDb, ensureBuiltInRoles, eq, schema } from "@relay/db";
+import { trialDays } from "@relay/core/plans";
+import {
+  and,
+  applyInvitationGrants,
+  asc,
+  createDb,
+  ensureBuiltInRoles,
+  eq,
+  planOf,
+  schema,
+  syncStorageLimit,
+} from "@relay/db";
 import { createEmailOutbox } from "@relay/email";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
@@ -184,6 +195,16 @@ export const auth = betterAuth({
       organizationHooks: {
         afterCreateOrganization: async ({ organization }) => {
           await ensureBuiltInRoles(db, organization.id);
+          // A new business starts on the free trial (Growth for 14 days), with its storage limit.
+          await db
+            .insert(schema.organizationPlan)
+            .values({
+              organizationId: organization.id,
+              plan: "trial",
+              trialEndsAt: new Date(Date.now() + trialDays * 86_400_000),
+            })
+            .onConflictDoNothing();
+          await syncStorageLimit(db, organization.id, await planOf(db, organization.id));
         },
         // The access chosen when inviting becomes theirs when they accept.
         afterAcceptInvitation: async ({ invitation, member }) => {

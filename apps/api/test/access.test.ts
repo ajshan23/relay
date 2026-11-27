@@ -67,6 +67,8 @@ before(async () => {
   await db
     .insert(schema.organization)
     .values({ id: org, name: "Access test", slug: `access-${T}`, createdAt: new Date() });
+  // Pro, so custom roles and every limit these checks need are in the plan.
+  await db.insert(schema.organizationPlan).values({ organizationId: org, plan: "pro" });
   await db.insert(schema.branch).values([
     { id: marina, organizationId: org, name: "Marina", slug: `marina-${T}`, timezone: "Asia/Dubai" },
     { id: jbr, organizationId: org, name: "JBR", slug: `jbr-${T}`, timezone: "Asia/Dubai" },

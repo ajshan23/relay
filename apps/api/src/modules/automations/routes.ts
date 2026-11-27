@@ -26,6 +26,7 @@ import type { RunStatus } from "@relay/kairos";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../context";
+import { requireRoom } from "../../lib/plan";
 import { requireSession } from "../auth/session";
 import { type Access, can, fail, type Permission, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
@@ -458,6 +459,11 @@ export function automationRoutes(ctx: AppContext) {
     if (!row) return fail(c, 404, "not_found");
     if (row.status === "archived")
       return fail(c, 409, "archived", "This automation is archived, so it can't be published.");
+    // Publishing a draft makes it live: it needs room in the plan (already live or paused: no change).
+    if (row.status === "draft") {
+      const room = await requireRoom(c, ctx, access.orgId, "liveAutomations");
+      if (room) return room;
+    }
     const def = migrateDefinition(row.draft);
     const opts = await options(access.orgId, c.var.branchId, row.channelAccountId);
     const issues = await check(row, def, opts);
@@ -530,6 +536,10 @@ export function automationRoutes(ctx: AppContext) {
         return fail(c, 409, "never_published", "Publish it first.");
       if (action !== "archive" && row.status === "archived")
         return fail(c, 409, "archived", "This automation is archived.");
+      if (action === "resume" && row.status !== "live") {
+        const room = await requireRoom(c, ctx, access.orgId, "liveAutomations");
+        if (room) return room;
+      }
       if (action === "resume") {
         // The number may have changed while it was paused: check the live version against it again.
         const [live] = await ctx.db

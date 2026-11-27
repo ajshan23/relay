@@ -12,6 +12,7 @@ import { Checkbox } from "@relay/ui/ui/checkbox";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useContactsMeta } from "@/components/contacts/queries";
+import { PlanLock, usePlanFeature } from "@/components/settings/plan";
 import { useBranch } from "@/components/shell/branch-context";
 import { api, type BranchMember } from "@/lib/api";
 import { errorText } from "./agents-page";
@@ -73,6 +74,8 @@ export function TeachView({
   voiceReady?: boolean;
 }) {
   const { update } = useAgentActions();
+  const voicePlan = usePlanFeature("voiceReplies");
+  const callsPlan = usePlanFeature("aiCalls");
   const starters = useAgents().data?.starters ?? [];
   const branch = useBranch().branch;
   const meta = useContactsMeta();
@@ -377,11 +380,12 @@ export function TeachView({
       <Section
         title="Reply with voice"
         description="Let your agent answer with a WhatsApp voice note in your chosen voice, in English, Arabic or Hindi. Cards, buttons and hand-overs stay as they are."
+        actions={<PlanLock feature="voiceReplies" />}
       >
         <Segmented
           aria-label="Reply with voice"
           value={draft.voiceReplies}
-          disabled={!canManage || !voiceReady}
+          disabled={!canManage || !voiceReady || (!voicePlan.on && draft.voiceReplies === "off")}
           onChange={(v) => set("voiceReplies", v)}
           options={[
             { value: "off", label: "Off" },
@@ -396,19 +400,20 @@ export function TeachView({
             : draft.voiceReplies === "off"
               ? "Your agent always replies in text."
               : draft.voiceReplies === "voice_notes"
-                ? "When a customer sends a voice note, your agent answers with one. 1 extra credit per voice reply."
-                : "Your agent answers every message with a voice note, and adds the text when it has a link or a long number. 1 extra credit per voice reply."}
+                ? "When a customer sends a voice note, your agent answers with one. 2 extra credits per voice reply."
+                : "Your agent answers every message with a voice note, and adds the text when it has a link or a long number. 2 extra credits per voice reply."}
         </p>
       </Section>
 
       <Section
         title="Answer WhatsApp calls"
         description="Let your agent pick up customers' WhatsApp calls and talk to them, on numbers that take calls. It answers from what you taught it, and hands over to the team when it should."
+        actions={<PlanLock feature="aiCalls" />}
       >
         <Segmented
           aria-label="Answer WhatsApp calls"
           value={draft.answerCalls}
-          disabled={!canManage}
+          disabled={!canManage || (!callsPlan.on && draft.answerCalls === "off")}
           onChange={(v) => set("answerCalls", v)}
           options={[
             { value: "off", label: "Off" },
@@ -437,8 +442,8 @@ export function TeachView({
           {draft.answerCalls === "off"
             ? "Calls ring for your team only."
             : draft.answerCalls === "no_answer"
-              ? "Calls ring for your team first. If nobody picks up in 20 seconds, your agent answers. 1 credit per minute it talks."
-              : "Your agent picks up every call straight away. 1 credit per minute it talks."}{" "}
+              ? "Calls ring for your team first. If nobody picks up in 20 seconds, your agent answers. 8 credits per minute it talks."
+              : "Your agent picks up every call straight away. 8 credits per minute it talks."}{" "}
           {draft.answerCalls !== "off"
             ? "It answers while it's live and within its hours, whether or not it answers chats. Turn on Take WhatsApp calls for the number in Settings > Channels."
             : ""}

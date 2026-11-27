@@ -17,6 +17,7 @@ import { Button } from "@relay/ui/ui/button";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useMe } from "@/lib/me";
+import { PlanLock, usePlanFeature } from "./plan";
 import { errorText } from "./words";
 
 type Role = {
@@ -50,6 +51,7 @@ export function RolesSettings() {
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirm, confirmElement] = useConfirm();
+  const rolesPlan = usePlanFeature("customRoles");
 
   const load = useCallback(async () => {
     setFailed(false);
@@ -184,10 +186,13 @@ export function RolesSettings() {
         description="A role is a set of things people can do. Give roles to people in Team, for the branches and numbers you pick."
         actions={
           data?.canManage ? (
-            <Button onClick={() => open(null)}>
-              <Icon name="add" />
-              New role
-            </Button>
+            <>
+              <PlanLock feature="customRoles" />
+              <Button disabled={!rolesPlan.on} onClick={() => open(null)}>
+                <Icon name="add" />
+                New role
+              </Button>
+            </>
           ) : null
         }
       >
