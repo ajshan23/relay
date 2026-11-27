@@ -35,6 +35,8 @@ export const agentVoiceNotes = pgEnum("ai_agent_voice_notes", ["off", "accurate"
 export const agentPhotos = pgEnum("ai_agent_photos", ["off", "accurate", "best"]);
 /** Reply with a voice note: never, when the customer sent one, or to every plain reply. */
 export const agentVoiceReplies = pgEnum("ai_agent_voice_replies", ["off", "voice_notes", "always"]);
+/** Answer WhatsApp calls by voice: never, at once, or when nobody on the team picked up in 20 s. */
+export const agentAnswerCalls = pgEnum("ai_agent_answer_calls", ["off", "always", "no_answer"]);
 
 /** Who gets the chat when the agent hands it over. */
 export type AgentHandoff = {
@@ -79,6 +81,9 @@ export const aiAgent = pgTable(
     voiceNotes: agentVoiceNotes("voice_notes").notNull().default("accurate"),
     photos: agentPhotos("photos").notNull().default("accurate"),
     voiceReplies: agentVoiceReplies("voice_replies").notNull().default("off"),
+    answerCalls: agentAnswerCalls("answer_calls").notNull().default("off"),
+    /** The voice it speaks with on calls (OpenAI Realtime voice name). */
+    callVoice: text("call_voice").notNull().default("marin"),
     handoff: jsonb("handoff").$type<AgentHandoff>().notNull(),
     /** Answer chats that no automation took and nobody is assigned to. */
     answerUnclaimed: boolean("answer_unclaimed").notNull().default(false),
@@ -186,6 +191,8 @@ export const aiUsageKind = pgEnum("ai_usage_kind", [
   "speech",
   /** A voice call's AI summary. */
   "summary",
+  /** A voice call the agent answered (realtime speech in and out). */
+  "realtime",
 ]);
 
 /** One model call: tokens, cost and credits. Unique per step so a replayed step is never counted twice. */

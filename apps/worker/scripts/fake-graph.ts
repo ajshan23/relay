@@ -824,6 +824,8 @@ app.post("/_call", async (c) => {
     answerSdp?: string;
     ourCallId?: string;
     status?: "RINGING" | "ACCEPTED" | "REJECTED";
+    /** A real offer (a headless browser playing the customer), instead of the sample one. */
+    offerSdp?: string;
   };
   const callId = b.callId ?? `wacid.FAKE${Date.now()}`;
   const from = b.from ?? "971500000777";
@@ -879,7 +881,7 @@ app.post("/_call", async (c) => {
               event: "connect",
               session: outbound
                 ? { sdp_type: "answer", sdp: b.answerSdp }
-                : { sdp_type: "offer", sdp: SAMPLE_OFFER },
+                : { sdp_type: "offer", sdp: b.offerSdp ?? SAMPLE_OFFER },
             }
           : {
               event: "terminate",

@@ -64,6 +64,16 @@ const schema = z.object({
   CARTESIA_KEY: z.string().optional(),
   CARTESIA_VOICE_ID: z.string().optional(),
   CARTESIA_MODEL: z.string().optional(),
+  /**
+   * The AI agent answering WhatsApp calls: the worker is the call's audio end. VOICE_PUBLIC_IP: the
+   * server's public address when it sits behind 1:1 NAT (EC2); VOICE_PORT_RANGE: the UDP ports opened
+   * for it, "40000-40100".
+   */
+  VOICE_PUBLIC_IP: z.string().optional(),
+  VOICE_PORT_RANGE: z
+    .string()
+    .regex(/^\d+-\d+$/, "VOICE_PORT_RANGE looks like 40000-40100")
+    .optional(),
   // Development and tests only: lets an agent's tools call servers on this machine (127.0.0.1).
   AGENT_TOOLS_ALLOW_PRIVATE: z.enum(["0", "1"]).default("0"),
   AI_VISION_MODEL_BEST: z.string().optional(),

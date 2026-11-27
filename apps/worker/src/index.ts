@@ -25,6 +25,7 @@ import { createBookingReminders } from "./bookings/reminders";
 import { createBroadcastEngine, outboxJobOptions } from "./broadcasts/engine";
 import { createCallFiles } from "./calls/recording";
 import { createCallSweep } from "./calls/sweep";
+import { createVoiceAnswer } from "./calls/voice/answer";
 import { type EmbedJob as CatalogEmbedJob, createCatalogEmbedder } from "./catalog/embed";
 import { type ImportJob as CatalogImportJob, createCatalogImporter } from "./catalog/import";
 import { type MediaJob as CatalogMediaJob, createCatalogMediaProcessor } from "./catalog/media";
@@ -376,14 +377,25 @@ const callFiles = createCallFiles({
   model: modelFor("fast", process.env, "claude"),
   monthlyCredits: defaultMonthlyCredits,
 });
+/* The AI agent answering WhatsApp calls by voice (OpenAI Realtime through the worker's voice bridge). */
+const voiceAnswer = createVoiceAnswer({
+  db,
+  redis: connection,
+  mediaQueue,
+  env: config,
+  embed: config.OPENAI_API_KEY ? createEmbedder(config) : null,
+  monthlyCredits: defaultMonthlyCredits,
+});
 const media = new Worker<MediaJob>(
   queues.media,
   (job) =>
-    job.name === "call-transcript"
-      ? callFiles.transcript(job)
-      : job.name === "call-summary"
-        ? callFiles.summary(job)
-        : downloadMedia(job),
+    job.name === "voice-answer"
+      ? voiceAnswer(job)
+      : job.name === "call-transcript"
+        ? callFiles.transcript(job)
+        : job.name === "call-summary"
+          ? callFiles.summary(job)
+          : downloadMedia(job),
   {
     connection,
     concurrency: 5,

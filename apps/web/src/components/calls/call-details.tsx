@@ -39,12 +39,9 @@ export function CallDetails({
     // WhatsApp sends the files about a minute after the call: look again until both are here.
     refetchInterval: (q) => {
       const d = q.state.data;
-      return d &&
-        d.recording?.status !== "pending" &&
-        d.transcript &&
-        (d.summary || !d.transcript.lines.length)
-        ? false
-        : 15_000;
+      // Done when the audio is in (or was never asked for) and the transcript and summary are here.
+      const audioDone = d && (d.recording ? d.recording.status !== "pending" : !d.recordingRequested);
+      return d && audioDone && d.transcript && (d.summary || !d.transcript.lines.length) ? false : 15_000;
     },
   });
   const d = details.data;
@@ -69,13 +66,15 @@ export function CallDetails({
           className="w-full"
           src={`/api/attachments/${d.recording.attachmentId}`}
         />
-      ) : (
+      ) : d.recording || d.recordingRequested ? (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <Icon name={d.recording?.status === "failed" ? "alert" : "loading"} size="xs" />
           {d.recording?.status === "failed"
             ? "The recording couldn't be downloaded."
             : "Getting the recording from WhatsApp (about a minute after the call)…"}
         </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">This call wasn't recorded.</p>
       )}
       {d.summary ? (
         <div className="flex flex-col gap-1">

@@ -31,6 +31,8 @@ type Draft = Pick<
   | "voiceNotes"
   | "photos"
   | "voiceReplies"
+  | "answerCalls"
+  | "callVoice"
   | "handoff"
   | "editableFields"
 >;
@@ -54,6 +56,8 @@ const draftOf = (a: Agent): Draft => ({
   voiceNotes: a.voiceNotes ?? "accurate",
   photos: a.photos ?? "accurate",
   voiceReplies: a.voiceReplies ?? "off",
+  answerCalls: a.answerCalls ?? "off",
+  callVoice: a.callVoice ?? "marin",
   handoff: a.handoff,
   editableFields: a.editableFields,
 });
@@ -394,6 +398,50 @@ export function TeachView({
               : draft.voiceReplies === "voice_notes"
                 ? "When a customer sends a voice note, your agent answers with one. 1 extra credit per voice reply."
                 : "Your agent answers every message with a voice note, and adds the text when it has a link or a long number. 1 extra credit per voice reply."}
+        </p>
+      </Section>
+
+      <Section
+        title="Answer WhatsApp calls"
+        description="Let your agent pick up customers' WhatsApp calls and talk to them, on numbers that take calls. It answers from what you taught it, and hands over to the team when it should."
+      >
+        <Segmented
+          aria-label="Answer WhatsApp calls"
+          value={draft.answerCalls}
+          disabled={!canManage}
+          onChange={(v) => set("answerCalls", v)}
+          options={[
+            { value: "off", label: "Off" },
+            { value: "no_answer", label: "When nobody answers" },
+            { value: "always", label: "Always" },
+          ]}
+          className="self-start"
+        />
+        {draft.answerCalls !== "off" ? (
+          <Segmented
+            aria-label="Voice on calls"
+            value={draft.callVoice}
+            disabled={!canManage}
+            onChange={(v) => set("callVoice", v)}
+            options={[
+              { value: "marin", label: "Marin" },
+              { value: "cedar", label: "Cedar" },
+              { value: "coral", label: "Coral" },
+              { value: "sage", label: "Sage" },
+              { value: "verse", label: "Verse" },
+            ]}
+            className="self-start"
+          />
+        ) : null}
+        <p className="text-[13px] text-muted-foreground">
+          {draft.answerCalls === "off"
+            ? "Calls ring for your team only."
+            : draft.answerCalls === "no_answer"
+              ? "Calls ring for your team first. If nobody picks up in 20 seconds, your agent answers. 1 credit per minute it talks."
+              : "Your agent picks up every call straight away. 1 credit per minute it talks."}{" "}
+          {draft.answerCalls !== "off"
+            ? "It answers while it's live and taking chats nobody picked up, within its hours. Turn on Take WhatsApp calls for the number in Settings > Channels."
+            : ""}
         </p>
       </Section>
 

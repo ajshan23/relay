@@ -288,6 +288,13 @@
       "when": 1795801478021,
       "tag": "0040_call_recording",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795806138592,
+      "tag": "0041_agent_calls",
+      "breakpoints": true
     }
   ]
 }

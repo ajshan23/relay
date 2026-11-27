@@ -29,7 +29,9 @@ import {
 import { type InboxEvent, messagePreview, newId } from "@relay/core";
 import type { InboundEventPayload } from "@relay/core/automations";
 import { optOutReply } from "@relay/core/contacts";
-import { type AnyColumn, and, type createDb, eq, inArray, or, schema, sql } from "@relay/db";
+import { type AnyColumn, and, type createDb, eq, inArray, ne, or, schema, sql } from "@relay/db";
+import { AGENT_PICKUP_DELAY_MS } from "../calls/voice/answer";
+import { liveBridges } from "../calls/voice/registry";
 
 /*
  * Turns stored webhook events into contacts, conversations, groups and messages, for any channel.
@@ -61,6 +63,8 @@ export type IngestResult = {
   changed: { organizationId: string; event: InboxEvent }[];
   /** Call transcripts to fetch from the channel (WhatsApp keeps them 7 days). */
   transcripts: { callId: string; providerMediaId: string }[];
+  /** Calls the AI agent should pick up (after delayMs). */
+  voiceAnswers: { callId: string; agentId: string; delayMs: number }[];
 };
 
 /** Called inside the transaction that stores a new customer message in a one-to-one chat. */
@@ -80,6 +84,8 @@ export function createIngest(
 ) {
   /** Changes made while ingesting the current webhook; reset per ingest() call. */
   let changed: IngestResult["changed"] = [];
+  /** Calls for the AI agent found while ingesting the current webhook; reset per ingest() call. */
+  let voiceAnswers: IngestResult["voiceAnswers"] = [];
   const touched = (c: { id: string; organizationId: string; branchId: string | null }, messageId?: string) =>
     changed.push({
       organizationId: c.organizationId,
@@ -1273,6 +1279,7 @@ export function createIngest(
     if (!row) return;
     touched(conversation);
     callChanged(row);
+    if (status === "ringing") await agentPicksUp(row);
     console.info(
       `[calls] ${row.id} ${status} for ${account.id}, ${Date.now() - event.at.getTime()} ms after the customer called`,
     );
@@ -1395,9 +1402,39 @@ export function createIngest(
     return [id];
   }
 
+  /**
+   * The branch's AI agent answers calls when it's live, takes unclaimed chats, and its "Answer WhatsApp
+   * calls" isn't off: at once ("always"), or after the team's browsers rang for a while ("no_answer").
+   * Hours and credits are checked again when it picks up.
+   */
+  async function agentPicksUp(call: typeof schema.call.$inferSelect) {
+    const a = schema.aiAgent;
+    const [agent] = await db
+      .select({ id: a.id, answerCalls: a.answerCalls })
+      .from(a)
+      .where(
+        and(
+          eq(a.organizationId, call.organizationId),
+          eq(a.branchId, call.branchId),
+          eq(a.status, "live"),
+          eq(a.answerUnclaimed, true),
+          ne(a.answerCalls, "off"),
+        ),
+      )
+      .limit(1);
+    if (!agent) return;
+    voiceAnswers.push({
+      callId: call.id,
+      agentId: agent.id,
+      delayMs: agent.answerCalls === "always" ? 0 : AGENT_PICKUP_DELAY_MS,
+    });
+  }
+
   /** A call ended: talked (with its length), missed, declined or failed. Safe to apply twice. */
   async function callTerminate(account: Account, event: CallTerminateEvent) {
     const row = await findCall(account, event.callId, event.ourCallId);
+    // The AI agent is on this call: the customer hung up, so its bridge closes (and saves the call).
+    if (row) liveBridges.get(row.id)?.stop("customer_hung_up");
     if (!row) return; // Its start never reached us (calling switched on mid-call, or another app's call).
     const talked = event.startedAt !== null || row.status === "active" || row.status === "connecting";
     // Already settled on our side (declined, or hung up from Relay): keep it, fill in Meta's times.
@@ -1443,7 +1480,15 @@ export function createIngest(
   /** Applies every event in one stored webhook. */
   async function ingest(events: NormalizedEvent[]): Promise<IngestResult> {
     changed = [];
-    const result: IngestResult = { events: events.length, unrouted: 0, media: [], changed, transcripts: [] };
+    voiceAnswers = [];
+    const result: IngestResult = {
+      events: events.length,
+      unrouted: 0,
+      media: [],
+      changed,
+      transcripts: [],
+      voiceAnswers,
+    };
     for (const event of events) {
       if (event.kind === "template.status_changed") {
         await templateReviewed(event);

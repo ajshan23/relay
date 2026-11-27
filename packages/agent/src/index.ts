@@ -13,3 +13,4 @@ export * from "./provider";
 export * from "./tasks";
 export * from "./tools";
 export * from "./types";
+export * from "./voice";

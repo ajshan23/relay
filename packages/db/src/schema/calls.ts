@@ -66,6 +66,8 @@ export const call = pgTable(
     /** Who placed a call to the customer. */
     placedByUserId: text("placed_by_user_id").references(() => user.id, { onDelete: "set null" }),
     answeredByUserId: text("answered_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    /** The AI agent that answered it, when one did. No foreign key: agents.ts imports messaging. */
+    answeredByAgentId: text("answered_by_agent_id"),
     answeredAt: timestamp("answered_at"),
     /** The teammate who declined or hung up, when it was us. */
     endedByUserId: text("ended_by_user_id").references(() => user.id, { onDelete: "set null" }),

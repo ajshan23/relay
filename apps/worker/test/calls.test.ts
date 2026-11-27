@@ -3,6 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { createChannelRegistry, parseWhatsAppWebhook } from "@relay/channels";
 import { createDb, eq, schema } from "@relay/db";
 import { createCallFiles, parseSummary } from "../src/calls/recording";
+import { liveBridges } from "../src/calls/voice/registry";
 import { createIngest } from "../src/channels/ingest";
 
 /*
@@ -483,6 +484,82 @@ describe("WhatsApp calls in the worker", () => {
         nextSteps: [],
       });
       assert.equal(parseSummary("no json"), null);
+    });
+  });
+
+  describe("the AI agent picks up", () => {
+    const agentId = `agt_call_${T}`;
+    const setAgent = (answerCalls: "off" | "always" | "no_answer") =>
+      db.update(schema.aiAgent).set({ answerCalls }).where(eq(schema.aiAgent.id, agentId));
+
+    before(async () => {
+      await db.insert(schema.aiAgent).values({
+        id: agentId,
+        organizationId: ids.org,
+        branchId: ids.branch,
+        name: "Mira",
+        handoff: { when: "", assignToUserId: null, message: "" },
+        status: "live",
+        answerUnclaimed: true,
+        answerCalls: "off",
+      });
+    });
+
+    it("off: the call only rings for the team", async () => {
+      const { ingest } = createIngest(db, registry);
+      const res = await ingest(connect(`wacid.e_${T}`));
+      assert.deepEqual(res.voiceAnswers, []);
+    });
+
+    it("always: picks up at once; when nobody answers: after 20 s", async () => {
+      const { ingest } = createIngest(db, registry);
+      await setAgent("always");
+      const now = await ingest(connect(`wacid.f_${T}`));
+      assert.deepEqual(
+        now.voiceAnswers.map((v) => [v.agentId, v.delayMs]),
+        [[agentId, 0]],
+      );
+      await setAgent("no_answer");
+      const later = await ingest(connect(`wacid.g_${T}`));
+      assert.deepEqual(
+        later.voiceAnswers.map((v) => v.delayMs),
+        [20_000],
+      );
+      await setAgent("off");
+    });
+
+    it("a paused agent, or one not taking unclaimed chats, doesn't pick up", async () => {
+      const { ingest } = createIngest(db, registry);
+      await db
+        .update(schema.aiAgent)
+        .set({ answerCalls: "always", status: "paused" })
+        .where(eq(schema.aiAgent.id, agentId));
+      assert.deepEqual((await ingest(connect(`wacid.h_${T}`))).voiceAnswers, []);
+      await db
+        .update(schema.aiAgent)
+        .set({ status: "live", answerUnclaimed: false })
+        .where(eq(schema.aiAgent.id, agentId));
+      assert.deepEqual((await ingest(connect(`wacid.i_${T}`))).voiceAnswers, []);
+      await db
+        .update(schema.aiAgent)
+        .set({ answerUnclaimed: true, answerCalls: "off" })
+        .where(eq(schema.aiAgent.id, agentId));
+    });
+
+    it("the customer hanging up closes the agent's call", async () => {
+      const { ingest } = createIngest(db, registry);
+      await ingest(connect(`wacid.j_${T}`));
+      const row = await callRow(`wacid.j_${T}`);
+      assert.ok(row);
+      await db
+        .update(schema.call)
+        .set({ status: "active", answeredByAgentId: agentId })
+        .where(eq(schema.call.id, row.id));
+      const stopped: string[] = [];
+      liveBridges.set(row.id, { openaiCallId: "rtc_x", stop: (r) => stopped.push(r ?? "stopped") });
+      await ingest(terminate(`wacid.j_${T}`, 30));
+      assert.deepEqual(stopped, ["customer_hung_up"]);
+      liveBridges.delete(row.id);
     });
   });
 });

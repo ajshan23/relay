@@ -7,7 +7,7 @@ import { channels } from "./registry";
 type Db = ReturnType<typeof createDb>["db"];
 export type WebhookJob = { eventId: string };
 /** download: a customer file ({attachmentId}); call-transcript / call-summary: a recorded call ({callId}). */
-export type MediaJob = { attachmentId?: string; callId?: string; providerMediaId?: string };
+export type MediaJob = { attachmentId?: string; callId?: string; providerMediaId?: string; agentId?: string };
 
 /**
  * Processes one stored webhook: parse, ingest, queue media downloads, and record the outcome on the
@@ -37,6 +37,20 @@ export function createWebhookProcessor({
     if (!event) return;
     try {
       const result = await ingest(channels().parse(event.provider, event.payload));
+      // The AI agent picks up: now, or after the team's browsers rang a while.
+      for (const v of result.voiceAnswers) {
+        await mediaQueue.add(
+          "voice-answer",
+          { callId: v.callId, agentId: v.agentId },
+          {
+            jobId: `voice_${v.callId}`,
+            delay: v.delayMs,
+            attempts: 1,
+            removeOnComplete: true,
+            removeOnFail: 100,
+          },
+        );
+      }
       for (const t of result.transcripts) {
         await mediaQueue.add(
           "call-transcript",

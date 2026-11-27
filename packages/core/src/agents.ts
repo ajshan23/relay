@@ -84,6 +84,10 @@ const agentFields = {
   photos: z.enum(["off", "accurate", "best"]),
   /** Reply with a voice note: never, when the customer sent one, or to every plain reply. */
   voiceReplies: z.enum(["off", "voice_notes", "always"]),
+  /** Answer WhatsApp calls by voice: never, at once, or when nobody on the team picked up in 20 s. */
+  answerCalls: z.enum(["off", "always", "no_answer"]),
+  /** The voice it speaks with on calls. */
+  callVoice: z.enum(["marin", "cedar", "coral", "sage", "verse"]),
   handoff: agentHandoffSchema,
   answerUnclaimed: z.boolean(),
   hours: agentHoursSchema,
@@ -103,6 +107,8 @@ export const agentSettingsSchema = z.object({
   voiceNotes: agentFields.voiceNotes.default("accurate"),
   photos: agentFields.photos.default("accurate"),
   voiceReplies: agentFields.voiceReplies.default("off"),
+  answerCalls: agentFields.answerCalls.default("off"),
+  callVoice: agentFields.callVoice.default("marin"),
   answerUnclaimed: agentFields.answerUnclaimed.default(false),
   hours: agentFields.hours.default(null),
   editableFields: agentFields.editableFields.default([]),
