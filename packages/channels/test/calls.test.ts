@@ -348,6 +348,15 @@ describe("Call recording and transcript", () => {
     assert.equal(tr?.kind, "call.transcript");
     assert.equal(tr?.document.providerMediaId, "MEDIA_TR");
     assert.equal(tr?.ourCallId, "call_1");
+    // The name live webhooks actually use (Meta's docs say "transcription").
+    const [live] = calls({
+      id: "wacid.1",
+      event: "call_transcript_available",
+      timestamp: "1789380300",
+      call_transcript: { document: { id: "MEDIA_TR2", mime_type: "application/json" } },
+    });
+    assert.equal(live?.kind, "call.transcript");
+    assert.equal(live?.document.providerMediaId, "MEDIA_TR2");
   });
 
   it("trims WhatsApp's transcript to speakers, times and text", () => {

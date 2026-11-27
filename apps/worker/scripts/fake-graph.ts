@@ -871,7 +871,7 @@ app.post("/_call", async (c) => {
         }
       : b.event === "transcript"
         ? {
-            event: "call_transcription_available",
+            event: "call_transcript_available",
             call_transcript: { document: { id: `TR_${callId}`, mime_type: "application/json" } },
           }
         : (b.event ?? "connect") === "connect"

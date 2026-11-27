@@ -407,7 +407,7 @@ describe("WhatsApp calls in the worker", () => {
         webhook([
           {
             id: `wacid.a_${T}`,
-            event: "call_transcription_available",
+            event: "call_transcript_available",
             timestamp: String(Math.floor(Date.now() / 1000)),
             call_transcript: { document: { id: `TR_${T}`, mime_type: "application/json" } },
           },

@@ -495,7 +495,8 @@ function callEvents(base: Base, value: Json, scope: string): NormalizedEvent[] {
           ourCallId: str(call.biz_opaque_callback_data),
           media: { providerMediaId: id, sha256: str(audio.sha256), mimeType: str(audio.mime_type) },
         });
-    } else if (event === "call_transcription_available") {
+    } else if (event === "call_transcript_available" || event === "call_transcription_available") {
+      // Live webhooks say "call_transcript_available"; Meta's docs say "call_transcription_available".
       const doc = asObject(asObject(call.call_transcript).document);
       const id = str(doc.id);
       if (id)
