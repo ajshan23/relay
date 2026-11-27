@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { createChannelRegistry, parseWhatsAppWebhook } from "@relay/channels";
 import { createDb, eq, schema } from "@relay/db";
+import { createCallFiles, parseSummary } from "../src/calls/recording";
 import { createIngest } from "../src/channels/ingest";
 
 /*
@@ -80,7 +81,7 @@ const messageOf = async (id: string | null | undefined) => {
     .where(eq(schema.message.id, id ?? ""))
     .limit(1);
   assert.ok(row, "the call has its chat entry");
-  return { ...row, content: row.content as { status?: string; durationSec?: number } };
+  return { ...row, content: row.content as { status?: string; durationSec?: number; summary?: string } };
 };
 const previewOf = async (conversationId: string | undefined) => {
   const [conv] = await db
@@ -367,6 +368,121 @@ describe("WhatsApp calls in the worker", () => {
       );
       assert.equal((await callRow(unanswered.wacid))?.status, "missed");
       assert.equal((await previewOf((await callRow(unanswered.wacid))?.conversationId)).text, "No answer");
+    });
+  });
+
+  describe("recordings, transcripts and summaries", () => {
+    it("WhatsApp's recording becomes one file on the call's chat entry, even when sent twice", async () => {
+      const { ingest } = createIngest(db, registry);
+      const row = await callRow(`wacid.a_${T}`);
+      assert.ok(row?.messageId);
+      const hook = webhook([
+        {
+          id: `wacid.a_${T}`,
+          event: "call_recording_available",
+          timestamp: String(Math.floor(Date.now() / 1000)),
+          call_recording: {
+            type: "audio",
+            audio: { id: `REC_${T}`, sha256: "HASH", mime_type: "audio/ogg; codecs=opus" },
+          },
+        },
+      ]);
+      const first = await ingest(hook);
+      assert.equal(first.media.length, 1, "queued for download");
+      assert.equal((await ingest(hook)).media.length, 0);
+      const files = await db
+        .select()
+        .from(schema.attachment)
+        .where(eq(schema.attachment.messageId, row.messageId));
+      assert.deepEqual(
+        files.map((f) => [f.kind, f.providerMediaId, f.status]),
+        [["audio", `REC_${T}`, "pending"]],
+      );
+    });
+
+    it("a transcript webhook is handed over for fetching", async () => {
+      const { ingest } = createIngest(db, registry);
+      const row = await callRow(`wacid.a_${T}`);
+      const res = await ingest(
+        webhook([
+          {
+            id: `wacid.a_${T}`,
+            event: "call_transcription_available",
+            timestamp: String(Math.floor(Date.now() / 1000)),
+            call_transcript: { document: { id: `TR_${T}`, mime_type: "application/json" } },
+          },
+        ]),
+      );
+      assert.deepEqual(res.transcripts, [{ callId: row?.id, providerMediaId: `TR_${T}` }]);
+    });
+
+    it("summarises the transcript once, with next steps, and counts it", async () => {
+      const row = await callRow(`wacid.a_${T}`);
+      assert.ok(row);
+      await db
+        .update(schema.call)
+        .set({
+          transcript: {
+            text: "",
+            language: "en",
+            durationSec: 42,
+            lines: [
+              { speaker: "customer", start: 0, end: 3, text: "Can I book a cleaning tomorrow at 10?" },
+              {
+                speaker: "business",
+                start: 3,
+                end: 6,
+                text: "Yes, 10 am is free. I'll send the confirmation.",
+              },
+            ],
+          },
+        })
+        .where(eq(schema.call.id, row.id));
+      let asked = 0;
+      const files = createCallFiles({
+        db,
+        redis: { publish: async () => 1 },
+        mediaQueue: { add: async () => undefined } as never,
+        callModel: async () => {
+          asked++;
+          return {
+            text: '```json\n{"summary": "Customer booked a cleaning for tomorrow at 10.", "nextSteps": ["Send the confirmation"]}\n```',
+            toolCalls: [],
+            usage: { inputTokens: 120, cachedTokens: 0, outputTokens: 30 },
+            model: "claude-haiku-5-5",
+            latencyMs: 5,
+            messages: [],
+          };
+        },
+        model: "claude-haiku-5-5",
+        monthlyCredits: 1000,
+      });
+      await files.summary({ data: { callId: row.id } } as never);
+      await files.summary({ data: { callId: row.id } } as never);
+      assert.equal(asked, 1, "a summary is made once");
+      const after = await callRow(`wacid.a_${T}`);
+      assert.deepEqual(
+        [after?.summary?.text, after?.summary?.nextSteps],
+        ["Customer booked a cleaning for tomorrow at 10.", ["Send the confirmation"]],
+      );
+      assert.equal(
+        (await messageOf(after?.messageId)).content.summary,
+        "Customer booked a cleaning for tomorrow at 10.",
+      );
+      const usage = await db
+        .select()
+        .from(schema.aiUsage)
+        .where(eq(schema.aiUsage.stepKey, `summary_${row.id}`));
+      assert.equal(usage.length, 1);
+      assert.equal(usage[0]?.kind, "summary");
+    });
+
+    it("reads the model's JSON even with text around it", () => {
+      assert.deepEqual(parseSummary('Here: {"summary": "Asked about prices.", "nextSteps": []}'), {
+        summary: "Asked about prices.",
+        nextSteps: [],
+      });
+      assert.equal(parseSummary("no json"), null);
     });
   });
 });

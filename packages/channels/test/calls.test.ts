@@ -160,7 +160,14 @@ describe("WhatsApp call webhooks", () => {
 });
 
 import { createGraphClient } from "../src/meta/graph";
-import { callErrorText, getCallPermission, startCall } from "../src/whatsapp/calls";
+import {
+  answerCall,
+  callErrorText,
+  getCallPermission,
+  parseCallTranscript,
+  recordingFields,
+  startCall,
+} from "../src/whatsapp/calls";
 import { buildWhatsAppSendBody } from "../src/whatsapp/send";
 
 /** A Graph client whose answers are scripted, recording what was asked. */
@@ -295,5 +302,82 @@ describe("Calling customers", () => {
     assert.equal(e?.ourCallId, "call_1");
     assert.equal(e?.session.type, "answer");
     assert.equal(e?.customer.phone, CUSTOMER);
+  });
+});
+
+describe("Call recording and transcript", () => {
+  it("asks WhatsApp to record and transcribe, with one announcement", async () => {
+    const { graph, asked } = scripted(() => ({ json: { success: true } }));
+    await answerCall(graph, "PN", "tok", "wacid.1", OFFER, "call_1", {
+      recording: true,
+      transcription: true,
+      purpose: "quality and training",
+      language: "en",
+    });
+    const accept = asked.find((a) => (a.body as Loose)?.action === "accept")?.body as Loose;
+    const on = { status: "ENABLED", purpose: "quality and training", announcement_language: "en" };
+    assert.deepEqual([accept.recording, accept.transcription], [on, on]);
+    // pre_accept never carries it, and off means no fields at all.
+    assert.equal((asked[0]?.body as Loose | undefined)?.recording, undefined);
+    assert.deepEqual(recordingFields(null), {});
+  });
+
+  it("reads the recording and transcript webhooks", () => {
+    const [rec] = calls({
+      id: "wacid.1",
+      event: "call_recording_available",
+      timestamp: "1789380300",
+      call_recording: {
+        type: "audio",
+        audio: { id: "MEDIA_REC", sha256: "HASH", mime_type: "audio/ogg; codecs=opus" },
+      },
+    });
+    assert.equal(rec?.kind, "call.recording");
+    assert.deepEqual(rec?.media, {
+      providerMediaId: "MEDIA_REC",
+      sha256: "HASH",
+      mimeType: "audio/ogg; codecs=opus",
+    });
+    const [tr] = calls({
+      id: "wacid.1",
+      event: "call_transcription_available",
+      timestamp: "1789380300",
+      biz_opaque_callback_data: "call_1",
+      call_transcript: { document: { id: "MEDIA_TR", sha256: "H2", mime_type: "application/json" } },
+    });
+    assert.equal(tr?.kind, "call.transcript");
+    assert.equal(tr?.document.providerMediaId, "MEDIA_TR");
+    assert.equal(tr?.ourCallId, "call_1");
+  });
+
+  it("trims WhatsApp's transcript to speakers, times and text", () => {
+    const t = parseCallTranscript({
+      metadata: { processed_at: "2026-11-27T10:00:00Z" },
+      transcript: {
+        text: "[Business] Hello, Lumen Clinics. [Customer] Hi, can I book tomorrow?",
+        language: "en",
+        duration: 12.4,
+        confidence: 0.93,
+        segments: [
+          {
+            id: 0,
+            speaker: "Business",
+            channel: 0,
+            start: 0.2,
+            end: 2.1,
+            text: "Hello, Lumen Clinics.",
+            words: [{ word: "Hello" }],
+          },
+          { id: 1, speaker: "Customer", channel: 1, start: 2.5, end: 5, text: " Hi, can I book tomorrow? " },
+          { id: 2, speaker: "Customer", channel: 1, start: 6, end: 6.1, text: "" },
+        ],
+      },
+    });
+    assert.equal(t.language, "en");
+    assert.equal(t.durationSec, 12);
+    assert.deepEqual(t.lines, [
+      { speaker: "business", start: 0.2, end: 2.1, text: "Hello, Lumen Clinics." },
+      { speaker: "customer", start: 2.5, end: 5, text: "Hi, can I book tomorrow?" },
+    ]);
   });
 });

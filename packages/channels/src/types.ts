@@ -342,7 +342,28 @@ export type CallStatusEvent = Routed & {
   ourCallId: string | null;
 };
 
-export type CallEvent = CallConnectEvent | CallTerminateEvent | CallStatusEvent;
+/** WhatsApp finished recording a call: the audio file to fetch (kept by WhatsApp for 7 days). */
+export type CallRecordingEvent = Routed & {
+  kind: "call.recording";
+  callId: string;
+  ourCallId: string | null;
+  media: { providerMediaId: string; sha256: string | null; mimeType: string | null };
+};
+
+/** WhatsApp finished transcribing a call: the transcript file (JSON) to fetch. */
+export type CallTranscriptEvent = Routed & {
+  kind: "call.transcript";
+  callId: string;
+  ourCallId: string | null;
+  document: { providerMediaId: string; sha256: string | null };
+};
+
+export type CallEvent =
+  | CallConnectEvent
+  | CallTerminateEvent
+  | CallStatusEvent
+  | CallRecordingEvent
+  | CallTranscriptEvent;
 
 export type NormalizedEvent =
   | CallEvent

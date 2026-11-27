@@ -2,6 +2,7 @@ import {
   type AccountEvent,
   type AccountHealthEvent,
   type CallConnectEvent,
+  type CallRecordingEvent,
   type CallStatusEvent,
   type CallTerminateEvent,
   type ChannelIdentity,
@@ -58,6 +59,8 @@ export type IngestResult = {
   media: string[];
   /** What changed, for live updates in open inboxes. */
   changed: { organizationId: string; event: InboxEvent }[];
+  /** Call transcripts to fetch from the channel (WhatsApp keeps them 7 days). */
+  transcripts: { callId: string; providerMediaId: string }[];
 };
 
 /** Called inside the transaction that stores a new customer message in a one-to-one chat. */
@@ -1363,6 +1366,35 @@ export function createIngest(
     callChanged(updated);
   }
 
+  /**
+   * WhatsApp finished recording a call: the audio becomes a file on the call's chat entry, downloaded
+   * by the usual media job (WhatsApp keeps it 7 days). A repeated webhook adds nothing.
+   */
+  async function callRecording(account: Account, event: CallRecordingEvent): Promise<string[]> {
+    const call = await findCall(account, event.callId, event.ourCallId);
+    if (!call?.messageId) return [];
+    const a = schema.attachment;
+    const [known] = await db
+      .select({ id: a.id })
+      .from(a)
+      .where(and(eq(a.messageId, call.messageId), eq(a.providerMediaId, event.media.providerMediaId)))
+      .limit(1);
+    if (known) return [];
+    const id = newId("attachment");
+    await db.insert(a).values({
+      id,
+      organizationId: call.organizationId,
+      messageId: call.messageId,
+      kind: "audio",
+      mimeType: event.media.mimeType ?? "audio/ogg",
+      fileName: "call-recording.ogg",
+      sha256: event.media.sha256,
+      providerMediaId: event.media.providerMediaId,
+    });
+    await messageChanged({ id: call.messageId, conversationId: call.conversationId });
+    return [id];
+  }
+
   /** A call ended: talked (with its length), missed, declined or failed. Safe to apply twice. */
   async function callTerminate(account: Account, event: CallTerminateEvent) {
     const row = await findCall(account, event.callId, event.ourCallId);
@@ -1411,7 +1443,7 @@ export function createIngest(
   /** Applies every event in one stored webhook. */
   async function ingest(events: NormalizedEvent[]): Promise<IngestResult> {
     changed = [];
-    const result: IngestResult = { events: events.length, unrouted: 0, media: [], changed };
+    const result: IngestResult = { events: events.length, unrouted: 0, media: [], changed, transcripts: [] };
     for (const event of events) {
       if (event.kind === "template.status_changed") {
         await templateReviewed(event);
@@ -1452,7 +1484,12 @@ export function createIngest(
       else if (event.kind === "call.connect") await callConnect(account, event);
       else if (event.kind === "call.terminate") await callTerminate(account, event);
       else if (event.kind === "call.status") await callStatus(account, event);
-      else if (event.kind.startsWith("group.")) await groupEvent(account, event as GroupEvent);
+      else if (event.kind === "call.recording") result.media.push(...(await callRecording(account, event)));
+      else if (event.kind === "call.transcript") {
+        const call = await findCall(account, event.callId, event.ourCallId);
+        if (call)
+          result.transcripts.push({ callId: call.id, providerMediaId: event.document.providerMediaId });
+      } else if (event.kind.startsWith("group.")) await groupEvent(account, event as GroupEvent);
       // account.update with errors only: kept in webhook_event.
     }
     return result;

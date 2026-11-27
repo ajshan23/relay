@@ -6,7 +6,8 @@ import { channels } from "./registry";
 
 type Db = ReturnType<typeof createDb>["db"];
 export type WebhookJob = { eventId: string };
-export type MediaJob = { attachmentId: string };
+/** download: a customer file ({attachmentId}); call-transcript / call-summary: a recorded call ({callId}). */
+export type MediaJob = { attachmentId?: string; callId?: string; providerMediaId?: string };
 
 /**
  * Processes one stored webhook: parse, ingest, queue media downloads, and record the outcome on the
@@ -36,6 +37,19 @@ export function createWebhookProcessor({
     if (!event) return;
     try {
       const result = await ingest(channels().parse(event.provider, event.payload));
+      for (const t of result.transcripts) {
+        await mediaQueue.add(
+          "call-transcript",
+          { callId: t.callId, providerMediaId: t.providerMediaId },
+          {
+            jobId: `transcript_${t.callId}`,
+            attempts: 5,
+            backoff: { type: "exponential", delay: 5_000 },
+            removeOnComplete: true,
+            removeOnFail: { age: 7 * 24 * 60 * 60 },
+          },
+        );
+      }
       for (const attachmentId of result.media) {
         await mediaQueue.add(
           "download",

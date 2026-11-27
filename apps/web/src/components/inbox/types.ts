@@ -181,7 +181,11 @@ export type ChannelSummary = {
   branchId: string;
   statusReason?: string | null;
   /** Choices made per channel. readReceipts: missing means on. */
-  settings?: { readReceipts?: boolean; calling?: boolean };
+  settings?: {
+    readReceipts?: boolean;
+    calling?: boolean;
+    callRecording?: { enabled: boolean; purpose: string; language: string };
+  };
   /** Whether this kind of channel can show customers read receipts and "typing…". */
   canShowRead?: boolean;
   /** Whether customers can call this number (WhatsApp Calling), once switched on. */

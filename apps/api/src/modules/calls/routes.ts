@@ -1,6 +1,7 @@
 import {
   answerCall,
   type CallRecipient,
+  type CallRecording,
   callErrorText,
   GraphError,
   GraphUncertainError,
@@ -162,6 +163,14 @@ export function callRoutes(ctx: AppContext) {
       .where(eq(schema.channelAccount.id, call.channelAccountId))
       .limit(1);
     return account?.status === "active" ? account : null;
+  }
+
+  /** The number's "record and transcribe calls" setting, as WhatsApp takes it (null when off). */
+  function recordingFor(account: typeof schema.channelAccount.$inferSelect): CallRecording | null {
+    const r = account.settings.callRecording;
+    return r?.enabled
+      ? { recording: true, transcription: true, purpose: r.purpose, language: r.language }
+      : null;
   }
 
   /** A Meta refusal in plain words. */
@@ -360,11 +369,12 @@ export function callRoutes(ctx: AppContext) {
         to: found.to,
         sdp: parsed.data.sdp,
         ourCallId: call.id,
+        record: recordingFor(account),
       });
       // The provider id, unless a webhook already put it there.
       await ctx.db
         .update(schema.call)
-        .set({ externalId: wacid, updatedAt: new Date() })
+        .set({ externalId: wacid, recordingRequested: !!recordingFor(account), updatedAt: new Date() })
         .where(and(eq(schema.call.id, call.id), eq(schema.call.externalId, call.id)));
     } catch (err) {
       const reason = refusal(err) ?? (err as Error).message;
@@ -430,6 +440,25 @@ export function callRoutes(ctx: AppContext) {
     return c.json({ message }, 201);
   });
 
+  /** What was kept of a call: the recording (a file on its chat entry), the transcript and the summary. */
+  app.get("/:id/details", async (c) => {
+    const call = await load(c.var.access, c.req.param("id"));
+    if (!call) return fail(c, 404, "not_found");
+    const [file] = call.messageId
+      ? await ctx.db
+          .select({ id: schema.attachment.id, status: schema.attachment.status })
+          .from(schema.attachment)
+          .where(eq(schema.attachment.messageId, call.messageId))
+          .limit(1)
+      : [];
+    return c.json({
+      recordingRequested: call.recordingRequested,
+      recording: file ? { attachmentId: file.id, status: file.status } : null,
+      transcript: call.transcript,
+      summary: call.summary,
+    });
+  });
+
   app.get("/:id", async (c) => {
     const call = await load(c.var.access, c.req.param("id"));
     if (!call) return fail(c, 404, "not_found");
@@ -481,6 +510,7 @@ export function callRoutes(ctx: AppContext) {
     try {
       if (!account) throw new Error("This number is no longer connected.");
       const token = accountRef(account).credentials.accessToken as string;
+      const record = recordingFor(account);
       await answerCall(
         metaGraph(),
         account.externalId,
@@ -488,7 +518,13 @@ export function callRoutes(ctx: AppContext) {
         claimed.externalId,
         parsed.data.sdp,
         claimed.id,
+        record,
       );
+      if (record)
+        await ctx.db
+          .update(schema.call)
+          .set({ recordingRequested: true })
+          .where(eq(schema.call.id, claimed.id));
     } catch (err) {
       const reason = refusal(err) ?? (err as Error).message;
       const [failed] = await ctx.db

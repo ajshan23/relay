@@ -484,6 +484,28 @@ function callEvents(base: Base, value: Json, scope: string): NormalizedEvent[] {
         payload: str(call.deeplink_payload) ?? str(call.cta_payload),
         ourCallId: str(call.biz_opaque_callback_data),
       });
+    } else if (event === "call_recording_available") {
+      const audio = asObject(asObject(call.call_recording).audio);
+      const id = str(audio.id);
+      if (id)
+        out.push({
+          ...base,
+          kind: "call.recording",
+          callId,
+          ourCallId: str(call.biz_opaque_callback_data),
+          media: { providerMediaId: id, sha256: str(audio.sha256), mimeType: str(audio.mime_type) },
+        });
+    } else if (event === "call_transcription_available") {
+      const doc = asObject(asObject(call.call_transcript).document);
+      const id = str(doc.id);
+      if (id)
+        out.push({
+          ...base,
+          kind: "call.transcript",
+          callId,
+          ourCallId: str(call.biz_opaque_callback_data),
+          document: { providerMediaId: id, sha256: str(doc.sha256) },
+        });
     } else if (event === "terminate") {
       const start = num(call.start_time);
       const end = num(call.end_time);

@@ -25,6 +25,8 @@ export function createMediaProcessor({
   const storage = fileStorage();
 
   return async function downloadMedia(job: Job<MediaJob>) {
+    const attachmentId = job.data.attachmentId;
+    if (!attachmentId) return;
     const [row] = await db
       .select({
         attachment: schema.attachment,
@@ -35,7 +37,7 @@ export function createMediaProcessor({
       .innerJoin(schema.message, eq(schema.message.id, schema.attachment.messageId))
       .innerJoin(schema.channelAccount, eq(schema.channelAccount.id, schema.message.channelAccountId))
       .innerJoin(schema.conversation, eq(schema.conversation.id, schema.message.conversationId))
-      .where(eq(schema.attachment.id, job.data.attachmentId))
+      .where(eq(schema.attachment.id, attachmentId))
       .limit(1);
     if (!row || row.attachment.status === "stored") return;
     const { attachment, account, conversation } = row;

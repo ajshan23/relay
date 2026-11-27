@@ -1,11 +1,14 @@
 import { createServer } from "node:http";
 import {
   aiConfigured,
+  anthropicKey,
   createEmbedder,
   createModelCaller,
   createPhotoDescriber,
   createSpeaker,
   createTranscriber,
+  defaultMonthlyCredits,
+  modelFor,
   speechConfigured,
 } from "@relay/agent";
 import { type ExportJob, env, fileStorage, queues, type SignalJob } from "@relay/core";
@@ -20,6 +23,7 @@ import { createVoiceListener } from "./agent/voice";
 import { createAutomations } from "./automations/runtime";
 import { createBookingReminders } from "./bookings/reminders";
 import { createBroadcastEngine, outboxJobOptions } from "./broadcasts/engine";
+import { createCallFiles } from "./calls/recording";
 import { createCallSweep } from "./calls/sweep";
 import { type EmbedJob as CatalogEmbedJob, createCatalogEmbedder } from "./catalog/embed";
 import { type ImportJob as CatalogImportJob, createCatalogImporter } from "./catalog/import";
@@ -362,16 +366,33 @@ catalogMedia.on("failed", (job, err) =>
 );
 
 /* Customer media: copied from Meta into our storage soon after arrival. */
+const downloadMedia = createMediaProcessor({ db, redis: connection, previewQueue });
+/* Recorded calls: WhatsApp's transcript is fetched and kept, then summarised by Claude (when a key is set). */
+const callFiles = createCallFiles({
+  db,
+  redis: connection,
+  mediaQueue,
+  callModel: anthropicKey(config) ? createModelCaller(config) : null,
+  model: modelFor("fast", process.env, "claude"),
+  monthlyCredits: defaultMonthlyCredits,
+});
 const media = new Worker<MediaJob>(
   queues.media,
-  createMediaProcessor({ db, redis: connection, previewQueue }),
+  (job) =>
+    job.name === "call-transcript"
+      ? callFiles.transcript(job)
+      : job.name === "call-summary"
+        ? callFiles.summary(job)
+        : downloadMedia(job),
   {
     connection,
     concurrency: 5,
   },
 );
 media.on("failed", (job, err) =>
-  console.error(`media ${job?.data.attachmentId} failed (attempt ${job?.attemptsMade}): ${err.message}`),
+  console.error(
+    `media ${job?.name} ${job?.data.attachmentId ?? job?.data.callId} failed (attempt ${job?.attemptsMade}): ${err.message}`,
+  ),
 );
 
 webhooks.on("failed", (job, err) =>

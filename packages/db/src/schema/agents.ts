@@ -184,6 +184,8 @@ export const aiUsageKind = pgEnum("ai_usage_kind", [
   "transcribe",
   "vision",
   "speech",
+  /** A voice call's AI summary. */
+  "summary",
 ]);
 
 /** One model call: tokens, cost and credits. Unique per step so a replayed step is never counted twice. */

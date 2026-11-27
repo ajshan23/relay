@@ -28,6 +28,7 @@ import type { ChannelMeta, ChannelSummary } from "@/components/inbox/types";
 import { useBranch } from "@/components/shell/branch-context";
 import { ApiError, api } from "@/lib/api";
 import { useMe } from "@/lib/me";
+import { CallRecordingRow } from "./call-recording-row";
 import { useConnectWhatsApp } from "./connect-whatsapp";
 
 /**
@@ -323,6 +324,9 @@ export function ChannelsSettings() {
                               aria-label={`WhatsApp calls on ${ch.displayName}`}
                             />
                           </label>
+                        ) : null}
+                        {ch.canCall && ch.settings?.calling ? (
+                          <CallRecordingRow channel={ch} canManage={canManageOrg} />
                         ) : null}
                       </ItemFooter>
                     ) : null}

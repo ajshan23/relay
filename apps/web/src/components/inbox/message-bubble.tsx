@@ -7,6 +7,7 @@ import { Button } from "@relay/ui/ui/button";
 import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from "@relay/ui/ui/message";
 import { Popover, PopoverContent, PopoverTrigger } from "@relay/ui/ui/popover";
 import { type ReactNode, useState } from "react";
+import { CallDetails } from "@/components/calls/call-details";
 import { useBranch } from "@/components/shell/branch-context";
 import { ChatBubble } from "@/components/ui/whatsapp/chat-bubble";
 import { ContactBubble } from "@/components/ui/whatsapp/contact-bubble";
@@ -137,6 +138,11 @@ function CallCard({ message: m }: { message: Msg }) {
   const by = person?.name ?? null;
   const missed = status === "missed" || status === "rejected" || status === "failed";
   const label = callLabel(m.content);
+  const [open, setOpen] = useState(false);
+  const callId = str(m.content.callId);
+  // Recorded: WhatsApp sent the audio (a file on this entry), the transcript or a summary.
+  const kept =
+    !!callId && (m.attachments.length > 0 || m.content.transcriptReady === true || !!m.content.summary);
   const detail = [
     status === "ended" && sec !== null
       ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`
@@ -157,7 +163,25 @@ function CallCard({ message: m }: { message: Msg }) {
         <span className="font-medium">{label}</span>
         {detail ? <span className="text-muted-foreground">· {detail}</span> : null}
         <span className="text-xs text-muted-foreground tabular-nums">{clockTime(m.sentAt)}</span>
+        {kept ? (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-primary outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <Icon name="play" size="xs" />
+            {open ? "Hide" : "Recording & transcript"}
+          </button>
+        ) : null}
       </div>
+      {open && callId ? (
+        <CallDetails
+          callId={callId}
+          teamName={by ?? "Team"}
+          customerName={(!out ? m.sender.name : null) ?? "Customer"}
+        />
+      ) : null}
     </div>
   );
 }

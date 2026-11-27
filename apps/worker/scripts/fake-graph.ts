@@ -40,6 +40,7 @@
  *   POST /_call       also { direction: "outbound", answerSdp, ourCallId } to pick up a call we placed,
  *                     and { status: "RINGING" | "REJECTED", callId, ourCallId } for its progress.
  */
+import { execFileSync } from "node:child_process";
 import { serve } from "@hono/node-server";
 import { signMetaPayload } from "@relay/channels";
 import { Hono } from "hono";
@@ -305,7 +306,68 @@ app.delete("/:version/:wabaId/message_templates", (c) => {
 app.post("/:version/:appId/uploads", (c) => c.json({ id: `upload:FAKE${Date.now()}` }));
 
 // A 1x1 PNG, for media download tests.
-app.get("/_media/:id", () => {
+/** A recorded call's audio (3 s tone, Ogg/Opus) and WhatsApp's sample transcript, for drills. */
+let callAudio: Buffer | null = null;
+const sampleTranscript = {
+  metadata: { processed_at: new Date().toISOString(), audio: { duration: 42, channels: 2 } },
+  transcript: {
+    text: "[Customer] Hi, can I book a cleaning tomorrow at 10? [Business] Yes, 10 am is free, I'll send you the confirmation.",
+    language: "en",
+    duration: 42,
+    confidence: 0.94,
+    segments: [
+      {
+        id: 0,
+        speaker: "Customer",
+        channel: 1,
+        start: 0.4,
+        end: 3.2,
+        text: "Hi, can I book a cleaning tomorrow at 10?",
+        confidence: 0.95,
+      },
+      {
+        id: 1,
+        speaker: "Business",
+        channel: 0,
+        start: 3.6,
+        end: 7.9,
+        text: "Yes, 10 am is free, I'll send you the confirmation.",
+        confidence: 0.93,
+      },
+      {
+        id: 2,
+        speaker: "Customer",
+        channel: 1,
+        start: 8.2,
+        end: 9.1,
+        text: "Great, thank you.",
+        confidence: 0.96,
+      },
+    ],
+  },
+};
+app.get("/_media/:id", (c) => {
+  const id = c.req.param("id");
+  if (id.startsWith("REC_")) {
+    callAudio ??= execFileSync("ffmpeg", [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=3",
+      "-c:a",
+      "libopus",
+      "-f",
+      "ogg",
+      "-",
+    ]);
+    return new Response(callAudio, {
+      headers: { "content-type": "audio/ogg", "content-length": String(callAudio.length) },
+    });
+  }
+  if (id.startsWith("TR_")) return c.json(sampleTranscript);
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
     "base64",
@@ -688,7 +750,11 @@ app.get("/:version/:id", (c) => {
     quality_rating: quality,
     whatsapp_business_manager_messaging_limit: tier,
     url: `http://localhost:3299/_media/${c.req.param("id")}`,
-    mime_type: "image/png",
+    mime_type: c.req.param("id").startsWith("REC_")
+      ? "audio/ogg"
+      : c.req.param("id").startsWith("TR_")
+        ? "application/json"
+        : "image/png",
     sha256: "FAKE",
   });
 });
@@ -751,7 +817,7 @@ app.post("/_call", async (c) => {
     wabaId?: string;
     from?: string;
     name?: string;
-    event?: "connect" | "terminate";
+    event?: "connect" | "terminate" | "recording" | "transcript";
     callId?: string;
     duration?: number;
     direction?: "inbound" | "outbound";
@@ -795,20 +861,33 @@ app.post("/_call", async (c) => {
     return c.json({ callId, delivered: res ? res.status : 0 });
   }
   const call =
-    (b.event ?? "connect") === "connect"
+    b.event === "recording"
       ? {
-          event: "connect",
-          session: outbound
-            ? { sdp_type: "answer", sdp: b.answerSdp }
-            : { sdp_type: "offer", sdp: SAMPLE_OFFER },
+          event: "call_recording_available",
+          call_recording: {
+            type: "audio",
+            audio: { id: `REC_${callId}`, mime_type: "audio/ogg; codecs=opus" },
+          },
         }
-      : {
-          event: "terminate",
-          status: "COMPLETED",
-          ...(b.duration
-            ? { start_time: String(now - b.duration), end_time: String(now), duration: b.duration }
-            : {}),
-        };
+      : b.event === "transcript"
+        ? {
+            event: "call_transcription_available",
+            call_transcript: { document: { id: `TR_${callId}`, mime_type: "application/json" } },
+          }
+        : (b.event ?? "connect") === "connect"
+          ? {
+              event: "connect",
+              session: outbound
+                ? { sdp_type: "answer", sdp: b.answerSdp }
+                : { sdp_type: "offer", sdp: SAMPLE_OFFER },
+            }
+          : {
+              event: "terminate",
+              status: "COMPLETED",
+              ...(b.duration
+                ? { start_time: String(now - b.duration), end_time: String(now), duration: b.duration }
+                : {}),
+            };
   const res = await deliver({
     object: "whatsapp_business_account",
     entry: [

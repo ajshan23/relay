@@ -1,5 +1,15 @@
 import { sql } from "drizzle-orm";
-import { index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { organization, user } from "./auth";
 import { branch } from "./branches";
 import { channelAccount } from "./channels";
@@ -66,6 +76,17 @@ export const call = pgTable(
     endedAt: timestamp("ended_at"),
     durationSec: integer("duration_sec"),
     error: jsonb("error").$type<Record<string, unknown>>(),
+    /** We asked WhatsApp to record and transcribe it (the number's setting at the time). */
+    recordingRequested: boolean("recording_requested").notNull().default(false),
+    /** WhatsApp's transcript, trimmed (see @relay/channels parseCallTranscript). */
+    transcript: jsonb("transcript").$type<{
+      text: string;
+      language: string | null;
+      durationSec: number | null;
+      lines: { speaker: "business" | "customer"; start: number; end: number; text: string }[];
+    }>(),
+    /** A short AI summary of the call, with next steps. */
+    summary: jsonb("summary").$type<{ text: string; nextSteps: string[]; model: string; at: string }>(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },

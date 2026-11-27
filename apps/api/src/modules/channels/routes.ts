@@ -1,4 +1,10 @@
-import { GraphError, GraphUncertainError, setCalling, subscribeApp } from "@relay/channels";
+import {
+  callAnnouncementLanguages,
+  GraphError,
+  GraphUncertainError,
+  setCalling,
+  subscribeApp,
+} from "@relay/channels";
 import { and, asc, eq, isNull, schema, sql } from "@relay/db";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -80,7 +86,19 @@ export function channelRoutes(ctx: AppContext) {
       return fail(c, 403, "forbidden", "You don't have access to change numbers.");
     const parsed = await parseBody(
       c,
-      z.object({ settings: z.object({ readReceipts: z.boolean().optional() }) }),
+      z.object({
+        settings: z.object({
+          readReceipts: z.boolean().optional(),
+          // WhatsApp records and transcribes calls, after telling both sides why (in this language).
+          callRecording: z
+            .object({
+              enabled: z.boolean(),
+              purpose: z.string().trim().min(1, "Say why calls are recorded").max(250),
+              language: z.enum(callAnnouncementLanguages.map((l) => l.code) as [string, ...string[]]),
+            })
+            .optional(),
+        }),
+      }),
     );
     if ("error" in parsed) return parsed.error;
     const ca = schema.channelAccount;

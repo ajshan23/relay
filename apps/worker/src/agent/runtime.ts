@@ -1361,6 +1361,15 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         text = voiceNoteLine(content, r.direction === "inbound" ? "customer" : "us", hears);
       if (r.type === "image") text = photoLine(content, r.direction === "inbound" ? "customer" : "us", sees);
       if (r.type === "location" && content.latitude) text = `[shared a location: ${text ?? ""}]`.trim();
+      // A voice call: what was said, when the call was summarised.
+      if (r.type === "call") {
+        const sec = typeof content.durationSec === "number" ? content.durationSec : null;
+        const length = sec ? `, ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}` : "";
+        text =
+          typeof content.summary === "string" && content.summary
+            ? `[${text}${length}. Summary: ${content.summary}]`
+            : `[${text}${length}]`;
+      }
       const asked = content.pendingAction as PendingAction | undefined;
       if (r.direction === "outbound" && asked)
         text = `[asked the customer to tap Yes or No: "${asked.question}"${asked.answer ? `; they tapped ${asked.answer === "yes" ? "Yes" : "No"}` : "; waiting for a tap on Yes"}]`;

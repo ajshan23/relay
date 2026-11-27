@@ -50,6 +50,91 @@ export async function setCalling(graph: GraphClient, phoneNumberId: string, toke
     throw new GraphError("Meta did not change the calling setting", "permanent", 200, undefined, undefined);
 }
 
+/*
+ * Recording and transcription, done by WhatsApp itself. WhatsApp first plays an announcement to both
+ * sides ("This call will be recorded for <purpose>"), in the chosen language; the files arrive by
+ * webhook about a minute after the call and are kept by WhatsApp for 7 days only.
+ */
+
+/** Languages WhatsApp can announce a recording in (call-recording / call-transcription docs). */
+export const callAnnouncementLanguages = [
+  { code: "en", label: "English" },
+  { code: "en_IN", label: "English (India)" },
+  { code: "en_GB", label: "English (UK)" },
+  { code: "en_US", label: "English (US)" },
+  { code: "hi", label: "Hindi" },
+  { code: "kn", label: "Kannada" },
+  { code: "te", label: "Telugu" },
+  { code: "fr", label: "French" },
+  { code: "de", label: "German" },
+  { code: "es", label: "Spanish" },
+  { code: "it", label: "Italian" },
+  { code: "pt", label: "Portuguese" },
+  { code: "nl", label: "Dutch" },
+  { code: "vi", label: "Vietnamese" },
+] as const;
+
+export type CallRecording = { recording: boolean; transcription: boolean; purpose: string; language: string };
+
+/** The recording / transcription fields of an accept or connect request (none when off). */
+export function recordingFields(record: CallRecording | null | undefined) {
+  if (!record || (!record.recording && !record.transcription)) return {};
+  const on = {
+    status: "ENABLED",
+    purpose: record.purpose.slice(0, 250),
+    announcement_language: record.language,
+  };
+  return {
+    ...(record.recording ? { recording: on } : {}),
+    ...(record.transcription ? { transcription: on } : {}),
+  };
+}
+
+export type CallTranscriptLine = {
+  speaker: "business" | "customer";
+  start: number;
+  end: number;
+  text: string;
+};
+export type CallTranscript = {
+  text: string;
+  language: string | null;
+  durationSec: number | null;
+  lines: CallTranscriptLine[];
+};
+
+/** WhatsApp's transcript file, trimmed to what Relay shows and summarises (no per-word timings). */
+export function parseCallTranscript(raw: unknown): CallTranscript {
+  const root = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const t = (root.transcript && typeof root.transcript === "object" ? root.transcript : root) as Record<
+    string,
+    unknown
+  >;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
+  const segments = Array.isArray(t.segments) ? (t.segments as Record<string, unknown>[]) : [];
+  const lines = segments
+    .map((s) => ({
+      speaker:
+        String(s.speaker ?? "").toLowerCase() === "business" || s.channel === 0
+          ? ("business" as const)
+          : ("customer" as const),
+      start: num(s.start),
+      end: num(s.end),
+      text: String(s.text ?? "").trim(),
+    }))
+    .filter((l) => l.text);
+  const text =
+    typeof t.text === "string" && t.text.trim()
+      ? t.text.trim()
+      : lines.map((l) => `[${l.speaker === "business" ? "Business" : "Customer"}] ${l.text}`).join("\n");
+  return {
+    text,
+    language: typeof t.language === "string" ? t.language : null,
+    durationSec: t.duration !== undefined ? Math.round(num(t.duration)) : null,
+    lines,
+  };
+}
+
 type CallAction = "pre_accept" | "accept" | "reject" | "terminate";
 
 async function callAction(
@@ -88,12 +173,14 @@ export async function answerCall(
   callId: string,
   sdp: string,
   ourCallId?: string,
+  record?: CallRecording | null,
 ) {
   const session = { sdp_type: "answer", sdp };
   await callAction(graph, phoneNumberId, token, callId, "pre_accept", { session });
   await callAction(graph, phoneNumberId, token, callId, "accept", {
     session,
     ...(ourCallId ? { biz_opaque_callback_data: ourCallId } : {}),
+    ...recordingFields(record),
   });
 }
 
@@ -174,7 +261,7 @@ export async function startCall(
   graph: GraphClient,
   phoneNumberId: string,
   token: string,
-  call: { to: CallRecipient; sdp: string; ourCallId: string },
+  call: { to: CallRecipient; sdp: string; ourCallId: string; record?: CallRecording | null },
 ): Promise<string> {
   const recipient = recipientOf(call.to);
   if (!recipient)
@@ -195,6 +282,7 @@ export async function startCall(
       action: "connect",
       session: { sdp_type: "offer", sdp: call.sdp },
       biz_opaque_callback_data: call.ourCallId,
+      ...recordingFields(call.record),
     },
     { timeoutMs: 15_000 },
   );
