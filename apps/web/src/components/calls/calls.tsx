@@ -25,13 +25,25 @@ export type CallInfo = {
   contactName: string;
   contactPhone: string | null;
   channelName: string | null;
+  direction?: "inbound" | "outbound";
   offerSdp?: string | null;
+  /** A call we placed: the customer's answer once they picked up. */
+  answerSdp?: string | null;
 };
 
-type CallEvent = { callId: string; conversationId: string; status: string };
+type CallEvent = {
+  callId: string;
+  conversationId: string;
+  status: string;
+  direction?: "inbound" | "outbound";
+};
 
 /** The event live.tsx sends when a call changes. */
 export const CALL_EVENT = "relay:call";
+
+/** Sent by the chat's Call button: call this chat's customer. */
+export const CALL_START_EVENT = "relay:call-start";
+export type CallStart = { conversationId: string; contactName: string };
 
 const RING_MS = 60_000;
 const OVER = new Set(["ended", "missed", "rejected", "failed"]);
@@ -118,7 +130,11 @@ type Live = {
   mic: MediaStream;
   startedAt: number;
   muted: boolean;
-  state: "connecting" | "talking";
+  /** calling/ringing: a call we placed, waiting for them to pick up. */
+  state: "calling" | "ringing" | "connecting" | "talking";
+  outbound: boolean;
+  /** A call we placed: their answer was applied (once). */
+  answered?: boolean;
 };
 
 export function Calls() {
@@ -129,6 +145,14 @@ export function Calls() {
   const [now, setNow] = useState(Date.now());
   const liveRef = useRef<Live | null>(null);
   const dismissed = useRef(new Set<string>());
+  /** The newest handlers, for listeners added once. */
+  const latest = useRef<{
+    call: (s: CallStart) => Promise<void>;
+    outboundChanged: (e: CallEvent) => Promise<void>;
+  }>({
+    call: async () => {},
+    outboundChanged: async () => {},
+  });
   const audio = useRef<HTMLAudioElement | null>(null);
   liveRef.current = live;
 
@@ -146,7 +170,7 @@ export function Calls() {
     if (dismissed.current.has(id)) return;
     try {
       const { call } = await api<{ call: CallInfo }>(`/calls/${id}`);
-      if (call.status !== "ringing") return;
+      if (call.status !== "ringing" || call.direction === "outbound") return;
       setRinging((list) => (list.some((c) => c.id === id) ? list : [...list, call]));
     } catch {
       // Not ours to answer (or gone): nothing rings.
@@ -166,6 +190,10 @@ export function Calls() {
   useEffect(() => {
     const onCall = (e: Event) => {
       const ev = (e as CustomEvent<CallEvent>).detail;
+      if (ev.direction === "outbound") {
+        void latest.current.outboundChanged(ev);
+        return;
+      }
       if (ev.status === "ringing") {
         void addRinging(ev.callId);
         return;
@@ -180,6 +208,13 @@ export function Calls() {
     window.addEventListener(CALL_EVENT, onCall);
     return () => window.removeEventListener(CALL_EVENT, onCall);
   }, [addRinging, teardown]);
+
+  // The chat's Call button.
+  useEffect(() => {
+    const onStart = (e: Event) => void latest.current.call((e as CustomEvent<CallStart>).detail);
+    window.addEventListener(CALL_START_EVENT, onStart);
+    return () => window.removeEventListener(CALL_START_EVENT, onStart);
+  }, []);
 
   // A ringing call stops ringing here after a minute, even if the end never reaches us.
   useEffect(() => {
@@ -250,6 +285,7 @@ export function Calls() {
         startedAt: Date.now(),
         muted: false,
         state: "connecting",
+        outbound: false,
       };
       liveRef.current = current;
       setLive(current);
@@ -279,6 +315,131 @@ export function Calls() {
     }
   };
 
+  /** Opens the microphone and a connection, with the audio playing as soon as it arrives. */
+  const openLine = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser can't use a microphone.");
+    let mic: MediaStream;
+    try {
+      mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch {
+      throw new Error("Microphone not available. Allow microphone access for this site and try again.");
+    }
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+    for (const track of mic.getTracks()) pc.addTrack(track, mic);
+    pc.ontrack = (e) => {
+      if (audio.current) {
+        audio.current.srcObject = e.streams[0] ?? new MediaStream([e.track]);
+        void audio.current.play().catch(() => {});
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "connected")
+        setLive((l) => (l && l.pc === pc ? { ...l, state: "talking", startedAt: Date.now() } : l));
+      if (pc.connectionState === "failed" && liveRef.current?.pc === pc) {
+        notify.error("The call's connection failed");
+        void hangup();
+      }
+    };
+    return { mic, pc };
+  };
+
+  /** Calls a chat's customer: our offer goes to WhatsApp, their answer comes back when they pick up. */
+  const call = async ({ conversationId, contactName }: CallStart) => {
+    if (liveRef.current) {
+      notify.error("You're already on a call");
+      return;
+    }
+    let line: Awaited<ReturnType<typeof openLine>> | null = null;
+    try {
+      line = await openLine();
+      const placeholder: CallInfo = {
+        id: "",
+        conversationId,
+        channelId: "",
+        status: "ringing",
+        ringingAt: new Date().toISOString(),
+        answeredAt: null,
+        contactName,
+        contactPhone: null,
+        channelName: null,
+        direction: "outbound",
+      };
+      const current: Live = {
+        call: placeholder,
+        ...line,
+        startedAt: Date.now(),
+        muted: false,
+        state: "calling",
+        outbound: true,
+      };
+      liveRef.current = current;
+      setLive(current);
+      await line.pc.setLocalDescription(await line.pc.createOffer());
+      await gathered(line.pc, 2_000);
+      const sdp = line.pc.localDescription?.sdp;
+      if (!sdp) throw new Error("The browser couldn't prepare the call.");
+      const { call: placed } = await api<{ call: CallInfo }>("/calls", {
+        method: "POST",
+        json: { conversationId, sdp },
+      });
+      if (liveRef.current?.pc !== line.pc) {
+        // Hung up while it was being placed.
+        await api(`/calls/${placed.id}/hangup`, { method: "POST" }).catch(() => {});
+        return;
+      }
+      setLive((l) => (l && l.pc === line?.pc ? { ...l, call: { ...placed, contactName } } : l));
+      liveRef.current = { ...liveRef.current, call: { ...placed, contactName } };
+    } catch (err) {
+      if (line && liveRef.current?.pc === line.pc) teardown();
+      else if (line) {
+        line.pc.close();
+        for (const t of line.mic.getTracks()) t.stop();
+      }
+      notify.error("Couldn't call", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  /** A call we placed changed: their phone rings, they picked up (apply their answer), or it ended. */
+  const outboundChanged = async (ev: CallEvent) => {
+    const current = liveRef.current;
+    if (!current?.outbound || current.call.id !== ev.callId) return;
+    if (ev.status === "ringing") {
+      setLive((l) => (l && l.pc === current.pc && l.state === "calling" ? { ...l, state: "ringing" } : l));
+      return;
+    }
+    if (ev.status === "active" && !current.answered) {
+      liveRef.current = { ...current, answered: true };
+      setLive((l) => (l && l.pc === current.pc ? { ...l, answered: true, state: "connecting" } : l));
+      try {
+        const { call: fresh } = await api<{ call: CallInfo }>(`/calls/${ev.callId}`);
+        if (!fresh.answerSdp) throw new Error("WhatsApp sent no connection details.");
+        await current.pc.setRemoteDescription({ type: "answer", sdp: fresh.answerSdp });
+      } catch (err) {
+        notify.error("Couldn't connect the call", {
+          description: err instanceof Error ? err.message : undefined,
+        });
+        void hangup();
+      }
+      return;
+    }
+    if (OVER.has(ev.status)) {
+      teardown();
+      const words: Record<string, string> = {
+        missed: `${current.call.contactName} didn't answer`,
+        rejected: `${current.call.contactName} declined the call`,
+        failed: "The call didn't go through",
+        ended: "Call ended",
+      };
+      notify.info(words[ev.status] ?? "Call ended");
+    }
+  };
+
+  latest.current = { call, outboundChanged };
+
   const decline = async (call: CallInfo) => {
     setRinging((list) => list.filter((c) => c.id !== call.id));
     dismissed.current.add(call.id);
@@ -295,7 +456,7 @@ export function Calls() {
     const current = liveRef.current;
     if (!current) return;
     teardown();
-    await api(`/calls/${current.call.id}/hangup`, { method: "POST" }).catch(() => {});
+    if (current.call.id) await api(`/calls/${current.call.id}/hangup`, { method: "POST" }).catch(() => {});
   };
 
   const toggleMute = () => {
@@ -388,7 +549,11 @@ export function Calls() {
             <p className="text-xs text-muted-foreground tabular-nums">
               {live.state === "talking"
                 ? duration(Math.max(0, Math.floor((now - live.startedAt) / 1000)))
-                : "Connecting…"}
+                : live.state === "calling"
+                  ? "Calling…"
+                  : live.state === "ringing"
+                    ? "Ringing…"
+                    : "Connecting…"}
               {live.muted ? " · muted" : ""}
             </p>
           </div>

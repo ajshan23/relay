@@ -2,6 +2,7 @@ import {
   type AccountEvent,
   type AccountHealthEvent,
   type CallConnectEvent,
+  type CallStatusEvent,
   type CallTerminateEvent,
   type ChannelIdentity,
   type ChannelRegistry,
@@ -1177,6 +1178,7 @@ export function createIngest(
         channelId: row.channelAccountId,
         callId: row.id,
         status: row.status,
+        direction: row.direction,
       },
     });
   }
@@ -1187,8 +1189,7 @@ export function createIngest(
    * retry) is past answering, so it is stored as missed instead of ringing.
    */
   async function callConnect(account: Account, event: CallConnectEvent) {
-    // Our own call was picked up (calls placed from Relay come in a later phase).
-    if (event.direction === "outbound") return;
+    if (event.direction === "outbound") return outboundAnswered(account, event);
     const identity = await upsertIdentity(account, event.customer);
     const conversation = await upsertDirectConversation(account, identity);
     const late = Date.now() - event.at.getTime() > CALL_ANSWER_MS;
@@ -1274,13 +1275,97 @@ export function createIngest(
     );
   }
 
-  /** A call ended: talked (with its length), missed, declined or failed. Safe to apply twice. */
-  async function callTerminate(account: Account, event: CallTerminateEvent) {
+  /** A call on this channel by the provider's id, or by our own id echoed back (calls we placed). */
+  async function findCall(account: Account, callId: string, ourCallId: string | null) {
+    const c = schema.call;
     const [row] = await db
       .select()
-      .from(schema.call)
-      .where(and(eq(schema.call.channelAccountId, account.id), eq(schema.call.externalId, event.callId)))
+      .from(c)
+      .where(
+        and(
+          eq(c.channelAccountId, account.id),
+          ourCallId ? or(eq(c.externalId, callId), eq(c.id, ourCallId)) : eq(c.externalId, callId),
+        ),
+      )
       .limit(1);
+    return row;
+  }
+
+  /** Writes a call's state into its chat entry (and the chat list, while it is the newest thing). */
+  async function settleCallMessage(row: typeof schema.call.$inferSelect) {
+    if (!row.messageId) return;
+    const [msg] = await db
+      .select({ content: schema.message.content, sentAt: schema.message.sentAt })
+      .from(schema.message)
+      .where(eq(schema.message.id, row.messageId))
+      .limit(1);
+    const content = {
+      ...(msg?.content ?? {}),
+      type: "call",
+      status: row.status,
+      durationSec: row.durationSec,
+    };
+    await db.update(schema.message).set({ content }).where(eq(schema.message.id, row.messageId));
+    if (msg)
+      await db
+        .update(schema.conversation)
+        .set({ lastMessagePreview: messagePreview("call", content, row.direction), updatedAt: new Date() })
+        .where(
+          and(
+            eq(schema.conversation.id, row.conversationId),
+            sql`${schema.conversation.lastMessageAt} <= ${msg.sentAt.toISOString()}::timestamp`,
+          ),
+        );
+    await messageChanged({ id: row.messageId, conversationId: row.conversationId });
+  }
+
+  /**
+   * The customer picked up a call we placed: their answer (SDP) is kept for the caller's browser,
+   * which finishes the connection when it hears the call is active.
+   */
+  async function outboundAnswered(account: Account, event: CallConnectEvent) {
+    const row = await findCall(account, event.callId, event.ourCallId);
+    if (row?.direction !== "outbound") return;
+    if (row.status !== "ringing" && row.status !== "connecting") return; // already settled or repeated
+    const [updated] = await db
+      .update(schema.call)
+      .set({
+        status: "active",
+        externalId: event.callId,
+        answerSdp: event.session?.type === "answer" ? event.session.sdp : null,
+        answeredAt: event.at,
+        startedAt: event.at,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(schema.call.id, row.id), inArray(schema.call.status, ["ringing", "connecting"])))
+      .returning();
+    if (!updated) return;
+    await settleCallMessage(updated);
+    callChanged(updated);
+  }
+
+  /** Progress of a call we placed: their phone rings (told to the caller), or they declined. */
+  async function callStatus(account: Account, event: CallStatusEvent) {
+    const row = await findCall(account, event.callId, event.ourCallId);
+    if (row?.direction !== "outbound") return;
+    if (event.status === "ringing") {
+      if (row.status === "ringing") callChanged(row);
+      return;
+    }
+    if (event.status !== "rejected" || (row.status !== "ringing" && row.status !== "connecting")) return;
+    const [updated] = await db
+      .update(schema.call)
+      .set({ status: "rejected", endedAt: event.at, updatedAt: new Date() })
+      .where(eq(schema.call.id, row.id))
+      .returning();
+    if (!updated) return;
+    await settleCallMessage(updated);
+    callChanged(updated);
+  }
+
+  /** A call ended: talked (with its length), missed, declined or failed. Safe to apply twice. */
+  async function callTerminate(account: Account, event: CallTerminateEvent) {
+    const row = await findCall(account, event.callId, event.ourCallId);
     if (!row) return; // Its start never reached us (calling switched on mid-call, or another app's call).
     const talked = event.startedAt !== null || row.status === "active" || row.status === "connecting";
     // Already settled on our side (declined, or hung up from Relay): keep it, fill in Meta's times.
@@ -1319,27 +1404,7 @@ export function createIngest(
       .where(eq(schema.call.id, row.id))
       .returning();
     if (!updated) return;
-    if (row.messageId) {
-      const [msg] = await db
-        .select({ content: schema.message.content, sentAt: schema.message.sentAt })
-        .from(schema.message)
-        .where(eq(schema.message.id, row.messageId))
-        .limit(1);
-      const content = { ...(msg?.content ?? {}), type: "call", status, durationSec: updated.durationSec };
-      await db.update(schema.message).set({ content }).where(eq(schema.message.id, row.messageId));
-      // The chat list shows how the call ended while it is still the newest thing in the chat.
-      if (msg)
-        await db
-          .update(schema.conversation)
-          .set({ lastMessagePreview: messagePreview("call", content, row.direction), updatedAt: new Date() })
-          .where(
-            and(
-              eq(schema.conversation.id, row.conversationId),
-              sql`${schema.conversation.lastMessageAt} <= ${msg.sentAt.toISOString()}::timestamp`,
-            ),
-          );
-      await messageChanged({ id: row.messageId, conversationId: row.conversationId });
-    }
+    await settleCallMessage(updated);
     callChanged(updated);
   }
 
@@ -1386,7 +1451,7 @@ export function createIngest(
       else if (event.kind === "history.progress") await historyProgress(account, event);
       else if (event.kind === "call.connect") await callConnect(account, event);
       else if (event.kind === "call.terminate") await callTerminate(account, event);
-      // call.status: progress of calls placed from Relay (a later phase).
+      else if (event.kind === "call.status") await callStatus(account, event);
       else if (event.kind.startsWith("group.")) await groupEvent(account, event as GroupEvent);
       // account.update with errors only: kept in webhook_event.
     }

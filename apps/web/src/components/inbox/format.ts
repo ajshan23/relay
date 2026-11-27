@@ -73,7 +73,7 @@ const kindWords: Record<string, string> = {
 export function previewLine(p: Preview | null, kind: "direct" | "group") {
   if (!p) return "No messages yet";
   const what =
-    p.type === "text" || (p.type === "call" && p.text)
+    p.type === "text" || ((p.type === "call" || p.type === "call_permission") && p.text)
       ? (p.text ?? "")
       : p.text
         ? `${kindWords[p.type] ?? "Message"}: ${p.text}`

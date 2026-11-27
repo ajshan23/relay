@@ -38,10 +38,13 @@ export async function getCallingSettings(
   };
 }
 
-/** Switches calling on or off for a number. Only the status is sent, so other call settings stay. */
+/**
+ * Switches calling on or off for a number. Switching on also turns on callback permission: a customer
+ * who calls us lets us call them back for 7 days. Other call settings are left as they are.
+ */
 export async function setCalling(graph: GraphClient, phoneNumberId: string, token: string, enabled: boolean) {
   const res = await graph.request<{ success?: boolean }>("POST", `${phoneNumberId}/settings`, token, {
-    calling: { status: enabled ? "ENABLED" : "DISABLED" },
+    calling: enabled ? { status: "ENABLED", callback_permission_status: "ENABLED" } : { status: "DISABLED" },
   });
   if (res.success === false)
     throw new GraphError("Meta did not change the calling setting", "permanent", 200, undefined, undefined);
@@ -100,3 +103,132 @@ export const rejectCall = (graph: GraphClient, phoneNumberId: string, token: str
 /** Ends a call. Meta wants this even when the audio already dropped, so the call is billed right. */
 export const terminateCall = (graph: GraphClient, phoneNumberId: string, token: string, callId: string) =>
   callAction(graph, phoneNumberId, token, callId, "terminate");
+
+/** Who a business call goes to: their phone, or their WhatsApp user id when we have no phone. */
+export type CallRecipient = { phone: string | null; userId: string | null };
+
+const recipientOf = (to: CallRecipient) =>
+  to.phone ? { to: to.phone } : to.userId ? { recipient: to.userId } : null;
+
+export type CallPermission = {
+  /** none: never allowed (or expired); temporary: allowed for a while; permanent: allowed always. */
+  status: "none" | "temporary" | "permanent";
+  expiresAt: Date | null;
+  canCall: boolean;
+  canAsk: boolean;
+  /** When the next call or request is possible, when a daily or weekly limit is reached. */
+  callAgainAt: Date | null;
+  askAgainAt: Date | null;
+};
+
+type PermissionAction = {
+  action_name?: string;
+  can_perform_action?: boolean;
+  limits?: {
+    time_period?: string;
+    max_allowed?: number;
+    current_usage?: number;
+    limit_expiration_time?: number;
+  }[];
+};
+
+/** Reads whether we may call this customer now, and whether we may ask them. */
+export async function getCallPermission(
+  graph: GraphClient,
+  phoneNumberId: string,
+  token: string,
+  who: CallRecipient,
+): Promise<CallPermission> {
+  const params = new URLSearchParams(
+    who.phone ? { user_wa_id: who.phone } : who.userId ? { recipient: who.userId } : {},
+  );
+  const res = await graph.request<{
+    permission?: { status?: string; expiration_time?: number; expiration?: number };
+    actions?: PermissionAction[];
+  }>("GET", `${phoneNumberId}/call_permissions?${params}`, token);
+  const raw = res.permission?.status;
+  const status = raw === "temporary" || raw === "permanent" ? raw : "none";
+  const expiry = res.permission?.expiration_time ?? res.permission?.expiration ?? null;
+  const action = (name: string) => (res.actions ?? []).find((a) => a.action_name === name);
+  const until = (a: PermissionAction | undefined) => {
+    const t = Math.max(0, ...(a?.limits ?? []).map((l) => l.limit_expiration_time ?? 0));
+    return t ? new Date(t * 1000) : null;
+  };
+  const call = action("start_call");
+  const ask = action("send_call_permission_request");
+  return {
+    status,
+    expiresAt: expiry ? new Date(expiry * 1000) : null,
+    canCall: status !== "none" && call?.can_perform_action !== false,
+    canAsk: ask?.can_perform_action ?? status === "none",
+    callAgainAt: call?.can_perform_action === false ? until(call) : null,
+    askAgainAt: ask?.can_perform_action === false ? until(ask) : null,
+  };
+}
+
+/**
+ * Calls a customer with the browser's SDP offer. Their answer arrives later in a connect webhook
+ * (direction BUSINESS_INITIATED), once they pick up. Returns the provider's call id.
+ */
+export async function startCall(
+  graph: GraphClient,
+  phoneNumberId: string,
+  token: string,
+  call: { to: CallRecipient; sdp: string; ourCallId: string },
+): Promise<string> {
+  const recipient = recipientOf(call.to);
+  if (!recipient)
+    throw new GraphError(
+      "This customer has no WhatsApp number to call",
+      "permanent",
+      0,
+      undefined,
+      undefined,
+    );
+  const res = await graph.request<{ calls?: { id?: string }[] }>(
+    "POST",
+    `${phoneNumberId}/calls`,
+    token,
+    {
+      messaging_product: "whatsapp",
+      ...recipient,
+      action: "connect",
+      session: { sdp_type: "offer", sdp: call.sdp },
+      biz_opaque_callback_data: call.ourCallId,
+    },
+    { timeoutMs: 15_000 },
+  );
+  const id = res.calls?.[0]?.id;
+  if (!id) throw new GraphError("Meta didn't start the call", "permanent", 200, undefined, undefined);
+  return id;
+}
+
+/** Meta's call errors in words a business understands; null when the code isn't a calling one. */
+export function callErrorText(code: number | undefined): string | null {
+  switch (code) {
+    case 138006:
+      return "They haven't allowed calls yet. Ask them first, or wait for them to call you.";
+    case 138009:
+      return "You've already asked them for call permission today (WhatsApp allows once a day, twice a week).";
+    case 138017:
+      return "They've already allowed calls from you.";
+    case 138012:
+      return "WhatsApp allows 100 connected calls a day to one person. Try again tomorrow.";
+    case 138013:
+      return "WhatsApp doesn't allow businesses in this country to call customers.";
+    case 131044:
+      return "WhatsApp needs a payment method on this account before you can make calls. Add one in WhatsApp Manager.";
+    case 138000:
+      return "Calls are switched off for this number. Turn on Take WhatsApp calls in Settings > Channels.";
+    case 138015:
+      return "WhatsApp only allows calls on numbers that can message at least 2,000 people a day.";
+    case 138014:
+      return "WhatsApp has paused calls on this number for a while because of low call quality.";
+    case 138001:
+      return "This person can't receive WhatsApp calls.";
+    case 131030:
+      return "This test number can only call numbers on its allowed list in Meta's API Setup.";
+    default:
+      return null;
+  }
+}

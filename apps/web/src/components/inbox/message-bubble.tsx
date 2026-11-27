@@ -130,14 +130,18 @@ function CallCard({ message: m }: { message: Msg }) {
   const status = str(m.content.status) ?? "ended";
   const out = m.direction === "outbound";
   const sec = typeof m.content.durationSec === "number" ? m.content.durationSec : null;
-  const by = (m.content.answeredBy as { name?: string | null } | null | undefined)?.name ?? null;
+  const person = (out ? m.content.placedBy : m.content.answeredBy) as
+    | { name?: string | null }
+    | null
+    | undefined;
+  const by = person?.name ?? null;
   const missed = status === "missed" || status === "rejected" || status === "failed";
   const label = callLabel(m.content);
   const detail = [
     status === "ended" && sec !== null
       ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`
       : null,
-    by && (status === "ended" || status === "active") ? `answered by ${by}` : null,
+    by && (status === "ended" || status === "active") ? (out ? `by ${by}` : `answered by ${by}`) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -158,6 +162,40 @@ function CallCard({ message: m }: { message: Msg }) {
   );
 }
 
+/** The customer's answer to "May we call you?": a small centred line. */
+function CallPermissionLine({ message: m }: { message: Msg }) {
+  const data = (m.content.data ?? {}) as {
+    is_permanent?: boolean;
+    expiration_timestamp?: string | number;
+    response_source?: string;
+  };
+  const accepted = m.content.response === "accept";
+  const until = Number(data.expiration_timestamp ?? 0);
+  const label = accepted
+    ? data.is_permanent
+      ? "Allowed you to call them"
+      : until
+        ? `Allowed calls until ${new Date(until * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`
+        : "Allowed calls for 7 days"
+    : data.response_source === "automatic"
+      ? "Call permission ended (4 calls in a row weren't answered)"
+      : "Didn't allow calls";
+  return (
+    <div className="px-1 py-1" data-message-id={m.id}>
+      <div
+        className={cn(
+          "mx-auto flex w-fit max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-sm",
+          accepted ? "bg-muted/50" : "border-destructive/30 text-destructive",
+        )}
+      >
+        <Icon name={accepted ? "phone" : "phoneOff"} size="xs" />
+        <span className="font-medium">{label}</span>
+        <span className="text-xs text-muted-foreground tabular-nums">{clockTime(m.sentAt)}</span>
+      </div>
+    </div>
+  );
+}
+
 export function MessageBubble({
   message: m,
   first,
@@ -170,6 +208,8 @@ export function MessageBubble({
 }: Props) {
   if (m.type === "note") return <NoteCard message={m} onDelete={onDeleteNote} />;
   if (m.type === "call") return <CallCard message={m} />;
+  if (m.type === "interactive" && m.content.kind === "call_permission_reply")
+    return <CallPermissionLine message={m} />;
   const out = m.direction === "outbound";
   const failed = m.status === "failed";
   const memberName = isGroup && !out ? (m.sender.name ?? "Member") : null;
@@ -278,6 +318,7 @@ function Body({
   memberName: string | null;
 }) {
   const variant = m.direction === "outbound" ? "outgoing" : "incoming";
+  const branchName = useBranch().branch.name;
   const c = m.content;
   const file = m.attachments[0];
   const ready = file?.status === "stored" ? file.url : undefined;
@@ -525,6 +566,14 @@ function Body({
           />
         );
       }
+      if (c.kind === "call_permission_request")
+        return (
+          <TemplateBubble
+            {...common}
+            body={str(c.body) ?? ""}
+            buttons={[{ type: "call_permission", bizName: branchName || "this business" }]}
+          />
+        );
       if (c.kind === "location_request")
         return (
           <TemplateBubble

@@ -313,6 +313,8 @@ export type CallConnectEvent = Routed & {
   session: CallSession | null;
   /** What the customer tapped to call, when the call came from a link or button carrying one. */
   payload: string | null;
+  /** Our own call id, echoed back on calls we placed. */
+  ourCallId: string | null;
 };
 
 /** A call ended. `startedAt`/`durationSec` are set only when it was picked up. */
@@ -327,6 +329,7 @@ export type CallTerminateEvent = Routed & {
   endedAt: Date | null;
   durationSec: number | null;
   errors: ProviderError[];
+  ourCallId: string | null;
 };
 
 /** Progress of a call we placed: the customer's phone rings, they accepted or declined. */
@@ -434,6 +437,11 @@ export type OutboundMessage = (
     }
   /** Asks the customer to share their location: a "Send location" button under the text. */
   | { type: "interactive"; kind: "location_request"; body: string }
+  /**
+   * Asks the customer for permission to call them (WhatsApp Calling): "Allow" / "Don't allow" under
+   * the text. Their answer comes back as an inbound interactive call_permission_reply.
+   */
+  | { type: "interactive"; kind: "call_permission_request"; body: string }
   /** A map pin. */
   | { type: "location"; latitude: number; longitude: number; name?: string; address?: string }
 ) & {

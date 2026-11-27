@@ -31,6 +31,7 @@ import { Skeleton } from "@relay/ui/ui/skeleton";
 import { Spinner } from "@relay/ui/ui/spinner";
 import { type DragEvent, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AutomationBanner, RunAutomationButton } from "@/components/automations/chat-controls";
+import { CallButton } from "@/components/calls/call-button";
 import { DateSeparator } from "@/components/ui/whatsapp/date-separator";
 import { ApiError } from "@/lib/api";
 import { useMe } from "@/lib/me";
@@ -555,6 +556,9 @@ function ThreadHeader({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+        ) : null}
+        {c.kind === "direct" ? (
+          <CallButton conversationId={c.id} channelId={d.channel.id} contactName={c.title} />
         ) : null}
         {c.kind === "direct" ? <RunAutomationButton conversationId={c.id} /> : null}
         {d.canAssign && c.status === "open" ? (

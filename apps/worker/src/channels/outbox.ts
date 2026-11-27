@@ -560,6 +560,8 @@ function interactiveOutbound(
   };
   if (c.kind === "location_request")
     return { type: "interactive", kind: "location_request", body: c.body ?? "", replyToExternalId };
+  if (c.kind === "call_permission_request")
+    return { type: "interactive", kind: "call_permission_request", body: c.body ?? "", replyToExternalId };
   if (c.kind === "carousel") {
     const cards = (content.cards ?? []) as {
       fileId: string;

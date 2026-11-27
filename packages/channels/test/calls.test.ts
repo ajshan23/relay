@@ -158,3 +158,142 @@ describe("WhatsApp call webhooks", () => {
     assert.deepEqual(calls({ id: "wacid.7", from: CUSTOMER }), []);
   });
 });
+
+import { createGraphClient } from "../src/meta/graph";
+import { callErrorText, getCallPermission, startCall } from "../src/whatsapp/calls";
+import { buildWhatsAppSendBody } from "../src/whatsapp/send";
+
+/** A Graph client whose answers are scripted, recording what was asked. */
+function scripted(answer: (url: string, body: unknown) => { status?: number; json: unknown }) {
+  const asked: { url: string; method: string; body: unknown }[] = [];
+  const graph = createGraphClient({
+    baseUrl: "https://graph.test",
+    version: "v23.0",
+    timeoutMs: 1000,
+    appId: "1",
+    fetch: (async (url: string, init: RequestInit) => {
+      const body = init.body ? JSON.parse(String(init.body)) : null;
+      asked.push({ url: String(url), method: init.method ?? "GET", body });
+      const a = answer(String(url), body);
+      return new Response(JSON.stringify(a.json), { status: a.status ?? 200 });
+    }) as typeof fetch,
+  });
+  return { graph, asked };
+}
+
+describe("Calling customers", () => {
+  it("reads a temporary permission, by phone", async () => {
+    const { graph, asked } = scripted(() => ({
+      json: {
+        permission: { status: "temporary", expiration_time: 1790000000 },
+        actions: [
+          { action_name: "send_call_permission_request", can_perform_action: true, limits: [] },
+          { action_name: "start_call", can_perform_action: true, limits: [] },
+        ],
+      },
+    }));
+    const p = await getCallPermission(graph, "PN", "tok", { phone: "971500000777", userId: null });
+    assert.match(asked[0]?.url ?? "", /PN\/call_permissions\?user_wa_id=971500000777$/);
+    assert.equal(p.status, "temporary");
+    assert.equal(p.canCall, true);
+    assert.equal(p.expiresAt?.getTime(), 1790000000 * 1000);
+  });
+
+  it("no permission: can ask, can't call; asks by BSUID when there is no phone", async () => {
+    const { graph, asked } = scripted(() => ({
+      json: {
+        permission: { status: "no_permission" },
+        actions: [
+          { action_name: "send_call_permission_request", can_perform_action: true },
+          { action_name: "start_call", can_perform_action: false },
+        ],
+      },
+    }));
+    const p = await getCallPermission(graph, "PN", "tok", { phone: null, userId: "US.77" });
+    assert.match(asked[0]?.url ?? "", /recipient=US\.77$/);
+    assert.deepEqual([p.status, p.canCall, p.canAsk], ["none", false, true]);
+  });
+
+  it("a weekly limit says when asking is possible again", async () => {
+    const { graph } = scripted(() => ({
+      json: {
+        permission: { status: "no_permission" },
+        actions: [
+          {
+            action_name: "send_call_permission_request",
+            can_perform_action: false,
+            limits: [
+              { time_period: "P7D", max_allowed: 2, current_usage: 2, limit_expiration_time: 1790000000 },
+            ],
+          },
+        ],
+      },
+    }));
+    const p = await getCallPermission(graph, "PN", "tok", { phone: "1", userId: null });
+    assert.equal(p.canAsk, false);
+    assert.equal(p.askAgainAt?.getTime(), 1790000000 * 1000);
+  });
+
+  it("places a call with our offer and our id, and returns WhatsApp's call id", async () => {
+    const { graph, asked } = scripted(() => ({
+      json: { messaging_product: "whatsapp", calls: [{ id: "wacid.OUT" }] },
+    }));
+    const id = await startCall(graph, "PN", "tok", {
+      to: { phone: "971500000777", userId: "US.77" },
+      sdp: OFFER,
+      ourCallId: "call_1",
+    });
+    assert.equal(id, "wacid.OUT");
+    assert.deepEqual(asked[0]?.body, {
+      messaging_product: "whatsapp",
+      to: "971500000777",
+      action: "connect",
+      session: { sdp_type: "offer", sdp: OFFER },
+      biz_opaque_callback_data: "call_1",
+    });
+  });
+
+  it("explains WhatsApp's call refusals in plain words", async () => {
+    const { graph } = scripted(() => ({
+      status: 401,
+      json: { error: { message: "No approved call permission found", code: 138006 } },
+    }));
+    await assert.rejects(
+      startCall(graph, "PN", "tok", { to: { phone: "1", userId: null }, sdp: OFFER, ourCallId: "c" }),
+      (err: { code?: number }) => {
+        assert.match(callErrorText(err.code) ?? "", /haven't allowed calls/);
+        return true;
+      },
+    );
+  });
+
+  it("builds the ask-to-call message", () => {
+    const body = buildWhatsAppSendBody(
+      { kind: "direct", phone: "971500000777", userId: null },
+      { type: "interactive", kind: "call_permission_request", body: "May we call you?" },
+      "msg_1",
+    ) as Loose;
+    assert.deepEqual(body.interactive, {
+      type: "call_permission_request",
+      action: { name: "call_permission_request" },
+      body: { text: "May we call you?" },
+    });
+  });
+
+  it("reads the customer's answer to a call we placed, with our id", () => {
+    const [e] = calls({
+      id: "wacid.OUT",
+      to: CUSTOMER,
+      from: BUSINESS,
+      event: "connect",
+      timestamp: "1789380000",
+      direction: "BUSINESS_INITIATED",
+      biz_opaque_callback_data: "call_1",
+      session: { sdp_type: "answer", sdp: OFFER },
+    });
+    assert.equal(e?.direction, "outbound");
+    assert.equal(e?.ourCallId, "call_1");
+    assert.equal(e?.session.type, "answer");
+    assert.equal(e?.customer.phone, CUSTOMER);
+  });
+});

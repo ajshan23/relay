@@ -51,6 +51,10 @@ export const call = pgTable(
     status: callStatus("status").notNull(),
     /** The customer's connection details (SDP offer), until the call is answered or over. */
     offerSdp: text("offer_sdp"),
+    /** A call we placed: the customer's answer (SDP) once they pick up, for the caller's browser. */
+    answerSdp: text("answer_sdp"),
+    /** Who placed a call to the customer. */
+    placedByUserId: text("placed_by_user_id").references(() => user.id, { onDelete: "set null" }),
     answeredByUserId: text("answered_by_user_id").references(() => user.id, { onDelete: "set null" }),
     answeredAt: timestamp("answered_at"),
     /** The teammate who declined or hung up, when it was us. */

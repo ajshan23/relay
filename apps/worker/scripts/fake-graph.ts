@@ -33,7 +33,12 @@
  *                   a customer calls (connect, with a sample SDP offer) or the call ends (terminate;
  *                   duration > 0 means it was talked). Answers the callId to use for the end.
  *   /:phone/settings  GET/POST the calling switch; switching on fails below TIER_2K like Meta.
- *   /:phone/calls     pre_accept / accept / reject / terminate are recorded (see /_requests).
+ *   /:phone/calls     pre_accept / accept / reject / terminate are recorded (see /_requests);
+ *                     connect (a call we place) answers a new wacid.
+ *   POST /_permission { status: "no_permission" | "temporary" | "permanent", canAsk?: boolean }
+ *                     what GET /:phone/call_permissions answers (default: temporary).
+ *   POST /_call       also { direction: "outbound", answerSdp, ourCallId } to pick up a call we placed,
+ *                     and { status: "RINGING" | "REJECTED", callId, ourCallId } for its progress.
  */
 import { serve } from "@hono/node-server";
 import { signMetaPayload } from "@relay/channels";
@@ -714,6 +719,32 @@ const SAMPLE_OFFER = [
   "",
 ].join("\r\n");
 
+let permission: { status: string; canAsk: boolean } = { status: "temporary", canAsk: true };
+app.post("/_permission", async (c) => {
+  const b = (await c.req.json()) as { status?: string; canAsk?: boolean };
+  permission = { status: b.status ?? permission.status, canAsk: b.canAsk ?? permission.canAsk };
+  return c.json(permission);
+});
+app.get("/:version/:phoneId/call_permissions", (c) =>
+  c.json({
+    messaging_product: "whatsapp",
+    permission: {
+      status: permission.status,
+      ...(permission.status === "temporary"
+        ? { expiration_time: Math.floor(Date.now() / 1000) + 7 * 86400 }
+        : {}),
+    },
+    actions: [
+      {
+        action_name: "send_call_permission_request",
+        can_perform_action: permission.canAsk,
+        limits: [{ time_period: "P7D", max_allowed: 2, current_usage: permission.canAsk ? 0 : 2 }],
+      },
+      { action_name: "start_call", can_perform_action: permission.status !== "no_permission", limits: [] },
+    ],
+  }),
+);
+
 app.post("/_call", async (c) => {
   const b = (await c.req.json()) as {
     phoneId: string;
@@ -723,13 +754,54 @@ app.post("/_call", async (c) => {
     event?: "connect" | "terminate";
     callId?: string;
     duration?: number;
+    direction?: "inbound" | "outbound";
+    answerSdp?: string;
+    ourCallId?: string;
+    status?: "RINGING" | "ACCEPTED" | "REJECTED";
   };
   const callId = b.callId ?? `wacid.FAKE${Date.now()}`;
   const from = b.from ?? "971500000777";
   const now = Math.floor(Date.now() / 1000);
+  const outbound = b.direction === "outbound";
+  if (b.status) {
+    const res = await deliver({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          id: b.wabaId ?? "FAKE_WABA",
+          time: now,
+          changes: [
+            {
+              field: "calls",
+              value: {
+                messaging_product: "whatsapp",
+                metadata: { display_phone_number: "15550009999", phone_number_id: b.phoneId },
+                statuses: [
+                  {
+                    id: callId,
+                    type: "call",
+                    status: b.status,
+                    timestamp: String(now),
+                    recipient_id: from,
+                    ...(b.ourCallId ? { biz_opaque_callback_data: b.ourCallId } : {}),
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    return c.json({ callId, delivered: res ? res.status : 0 });
+  }
   const call =
     (b.event ?? "connect") === "connect"
-      ? { event: "connect", session: { sdp_type: "offer", sdp: SAMPLE_OFFER } }
+      ? {
+          event: "connect",
+          session: outbound
+            ? { sdp_type: "answer", sdp: b.answerSdp }
+            : { sdp_type: "offer", sdp: SAMPLE_OFFER },
+        }
       : {
           event: "terminate",
           status: "COMPLETED",
@@ -753,10 +825,10 @@ app.post("/_call", async (c) => {
               calls: [
                 {
                   id: callId,
-                  from,
-                  to: "15550009999",
+                  ...(outbound ? { from: "15550009999", to: from } : { from, to: "15550009999" }),
                   timestamp: String(now),
-                  direction: "USER_INITIATED",
+                  direction: outbound ? "BUSINESS_INITIATED" : "USER_INITIATED",
+                  ...(b.ourCallId ? { biz_opaque_callback_data: b.ourCallId } : {}),
                   ...call,
                 },
               ],
@@ -788,6 +860,11 @@ app.post("/:version/:phoneId/calls", async (c) => {
   const body = (await record(c)) as { action?: string; session?: { sdp?: string } } | undefined;
   if ((body?.action === "pre_accept" || body?.action === "accept") && !body.session?.sdp)
     return graphError(138003, "Missing SDP answer");
+  if (body?.action === "connect") {
+    if (permission.status === "no_permission")
+      return graphError(138006, "No approved call permission found", 401);
+    return c.json({ messaging_product: "whatsapp", calls: [{ id: `wacid.OUT${Date.now()}` }] });
+  }
   return c.json({ messaging_product: "whatsapp", success: true });
 });
 

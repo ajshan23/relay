@@ -195,4 +195,178 @@ describe("WhatsApp calls in the worker", () => {
     assert.equal(row?.offerSdp, null);
     assert.ok(!res.changed.some((c) => c.event.type === "call.updated" && c.event.status === "ringing"));
   });
+
+  describe("calls we place", () => {
+    /** What the API stores when a teammate clicks Call (before WhatsApp's call id is known). */
+    const placed = async (key: string) => {
+      const [conv] = await db
+        .select()
+        .from(schema.conversation)
+        .where(eq(schema.conversation.channelAccountId, ids.channel))
+        .limit(1);
+      assert.ok(conv);
+      const id = `call_out_${key}_${T}`;
+      const messageId = `msg_out_${key}_${T}`;
+      await db.insert(schema.message).values({
+        id: messageId,
+        organizationId: ids.org,
+        conversationId: conv.id,
+        channelAccountId: ids.channel,
+        direction: "outbound",
+        senderType: "user",
+        type: "call",
+        content: { type: "call", callId: id, direction: "outbound", status: "ringing" },
+        status: "sent",
+        sentAt: new Date(),
+      });
+      await db.insert(schema.call).values({
+        id,
+        organizationId: ids.org,
+        branchId: ids.branch,
+        channelAccountId: ids.channel,
+        conversationId: conv.id,
+        messageId,
+        externalId: `wacid.out_${key}_${T}`,
+        direction: "outbound",
+        status: "ringing",
+        ringingAt: new Date(),
+      });
+      return { id, wacid: `wacid.out_${key}_${T}` };
+    };
+    const outbound = (call: Record<string, unknown>, statuses?: Record<string, unknown>[]) =>
+      parseWhatsAppWebhook({
+        object: "whatsapp_business_account",
+        entry: [
+          {
+            id: WABA,
+            changes: [
+              {
+                field: "calls",
+                value: {
+                  messaging_product: "whatsapp",
+                  metadata: { display_phone_number: BUSINESS, phone_number_id: PHONE_ID },
+                  ...(statuses ? { statuses } : { calls: [call] }),
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+    it("picked up: the answer is kept for the caller, then it ends with its length", async () => {
+      const { ingest } = createIngest(db, registry);
+      const { id, wacid } = await placed("a");
+      const now = String(Math.floor(Date.now() / 1000));
+      const rang = await ingest(
+        outbound({}, [
+          { id: wacid, type: "call", status: "RINGING", timestamp: now, biz_opaque_callback_data: id },
+        ]),
+      );
+      assert.ok(
+        rang.changed.some((c) => c.event.type === "call.updated" && c.event.direction === "outbound"),
+      );
+      const res = await ingest(
+        outbound({
+          id: wacid,
+          to: "971500000777",
+          from: BUSINESS,
+          event: "connect",
+          timestamp: now,
+          direction: "BUSINESS_INITIATED",
+          biz_opaque_callback_data: id,
+          session: { sdp_type: "answer", sdp: OFFER },
+        }),
+      );
+      const row = await callRow(wacid);
+      assert.equal(row?.status, "active");
+      assert.equal(row?.answerSdp, OFFER);
+      assert.ok(res.changed.some((c) => c.event.type === "call.updated" && c.event.status === "active"));
+      // Repeated: nothing changes.
+      assert.equal(
+        (
+          await ingest(
+            outbound({
+              id: wacid,
+              event: "connect",
+              direction: "BUSINESS_INITIATED",
+              timestamp: now,
+              to: "971500000777",
+              session: { sdp_type: "answer", sdp: OFFER },
+            }),
+          )
+        ).changed.length,
+        0,
+      );
+      await ingest(
+        outbound({
+          id: wacid,
+          to: "971500000777",
+          from: BUSINESS,
+          event: "terminate",
+          direction: "BUSINESS_INITIATED",
+          timestamp: now,
+          status: "COMPLETED",
+          start_time: String(Number(now) - 65),
+          end_time: now,
+          duration: 65,
+        }),
+      );
+      const ended = await callRow(wacid);
+      assert.deepEqual([ended?.status, ended?.durationSec], ["ended", 65]);
+      assert.equal((await messageOf(ended?.messageId)).content.status, "ended");
+    });
+
+    it("found by our own id when WhatsApp's id isn't stored yet", async () => {
+      const { ingest } = createIngest(db, registry);
+      const { id } = await placed("b");
+      await db.update(schema.call).set({ externalId: id }).where(eq(schema.call.id, id));
+      await ingest(
+        outbound({
+          id: `wacid.late_${T}`,
+          to: "971500000777",
+          event: "connect",
+          timestamp: String(Math.floor(Date.now() / 1000)),
+          direction: "BUSINESS_INITIATED",
+          biz_opaque_callback_data: id,
+          session: { sdp_type: "answer", sdp: OFFER },
+        }),
+      );
+      const [row] = await db.select().from(schema.call).where(eq(schema.call.id, id));
+      assert.equal(row?.status, "active");
+      assert.equal(row?.externalId, `wacid.late_${T}`);
+    });
+
+    it("declined, and not picked up", async () => {
+      const { ingest } = createIngest(db, registry);
+      const now = String(Math.floor(Date.now() / 1000));
+      const declined = await placed("c");
+      await ingest(outbound({}, [{ id: declined.wacid, type: "call", status: "REJECTED", timestamp: now }]));
+      await ingest(
+        outbound({
+          id: declined.wacid,
+          to: "971500000777",
+          event: "terminate",
+          direction: "BUSINESS_INITIATED",
+          timestamp: now,
+          status: "COMPLETED",
+        }),
+      );
+      assert.equal((await callRow(declined.wacid))?.status, "rejected");
+      assert.equal((await previewOf((await callRow(declined.wacid))?.conversationId)).text, "Call declined");
+
+      const unanswered = await placed("d");
+      await ingest(
+        outbound({
+          id: unanswered.wacid,
+          to: "971500000777",
+          event: "terminate",
+          direction: "BUSINESS_INITIATED",
+          timestamp: now,
+          status: "COMPLETED",
+        }),
+      );
+      assert.equal((await callRow(unanswered.wacid))?.status, "missed");
+      assert.equal((await previewOf((await callRow(unanswered.wacid))?.conversationId)).text, "No answer");
+    });
+  });
 });

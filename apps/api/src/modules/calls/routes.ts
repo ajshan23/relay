@@ -1,14 +1,27 @@
-import { answerCall, GraphError, GraphUncertainError, rejectCall, terminateCall } from "@relay/channels";
-import { type CallStatus, messagePreview, publishInboxEvent } from "@relay/core";
+import {
+  answerCall,
+  type CallRecipient,
+  callErrorText,
+  GraphError,
+  GraphUncertainError,
+  getCallPermission,
+  rejectCall,
+  startCall,
+  terminateCall,
+} from "@relay/channels";
+import { type CallStatus, messagePreview, newId, publishInboxEvent } from "@relay/core";
 import { canSeeChat } from "@relay/core/permissions";
-import { and, desc, eq, gt, inArray, or, schema, sql } from "@relay/db";
+import { and, desc, eq, gt, inArray, insertOutboundMessage, or, schema, sql } from "@relay/db";
 import { Hono } from "hono";
 import { z } from "zod";
 import { accountRef, metaGraph } from "../../channels";
 import type { AppContext } from "../../context";
+import { enqueue } from "../../lib/enqueue";
 import { requireSession } from "../auth/session";
 import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
+import { canWork, findConversation } from "../conversations/access";
+import { outboxJobOptions } from "../conversations/routes";
 
 /*
  * Voice calls (WhatsApp Calling). A customer's call rings in the browser of everyone who can reply in
@@ -90,6 +103,10 @@ export function callRoutes(ctx: AppContext) {
         contactPhone: r?.contactPhone ?? null,
         channelName: r?.channelName ?? null,
         ...(withOffer && c.status === "ringing" ? { offerSdp: c.offerSdp } : {}),
+        ...(withOffer && c.direction === "outbound" && c.status === "active"
+          ? { answerSdp: c.answerSdp }
+          : {}),
+        placedByUserId: c.placedByUserId,
       };
     });
   }
@@ -134,6 +151,7 @@ export function callRoutes(ctx: AppContext) {
       channelId: call.channelAccountId,
       callId: call.id,
       status: call.status as CallStatus,
+      direction: call.direction,
     });
   }
 
@@ -149,7 +167,9 @@ export function callRoutes(ctx: AppContext) {
   /** A Meta refusal in plain words. */
   function refusal(err: unknown) {
     if (err instanceof GraphError)
-      return String(err.details?.error_user_msg ?? err.details?.details ?? err.message);
+      return (
+        callErrorText(err.code) ?? String(err.details?.error_user_msg ?? err.details?.details ?? err.message)
+      );
     if (err instanceof GraphUncertainError) return "WhatsApp didn't answer in time.";
     return null;
   }
@@ -165,7 +185,11 @@ export function callRoutes(ctx: AppContext) {
         and(
           eq(c0.organizationId, access.orgId),
           or(
-            and(eq(c0.status, "ringing"), gt(c0.ringingAt, new Date(Date.now() - RING_MS))),
+            and(
+              eq(c0.direction, "inbound"),
+              eq(c0.status, "ringing"),
+              gt(c0.ringingAt, new Date(Date.now() - RING_MS)),
+            ),
             and(inArray(c0.status, ["connecting", "active"]), eq(c0.answeredByUserId, access.userId)),
           ),
         ),
@@ -175,6 +199,235 @@ export function callRoutes(ctx: AppContext) {
     const mine: Call[] = [];
     for (const row of rows) if (await load(access, row.id)) mine.push(row);
     return c.json({ calls: await describe(mine, false) });
+  });
+
+  /**
+   * A one-to-one WhatsApp chat the caller may call from: the chat, its number (with calling on) and
+   * who to call. Returns a plain-words reason when calling isn't possible here.
+   */
+  async function callable(access: Access, conversationId: string) {
+    const conversation = await findConversation(ctx, access, conversationId);
+    if (!conversation) return { error: "That chat was not found." } as const;
+    if (conversation.kind !== "direct") return { error: "Calls work in one-to-one chats only." } as const;
+    if (!(await canWork(ctx, access, conversation)))
+      return { error: "You can read this chat but not reply, so you can't call." } as const;
+    const [account] = await ctx.db
+      .select()
+      .from(schema.channelAccount)
+      .where(eq(schema.channelAccount.id, conversation.channelAccountId))
+      .limit(1);
+    if (account?.type !== "whatsapp" || account.status !== "active")
+      return { error: "Calls work on connected WhatsApp numbers only." } as const;
+    if (!account.settings.calling)
+      return {
+        error: "Calls are off for this number. Turn on Take WhatsApp calls in Settings > Channels.",
+      } as const;
+    const [identity] = conversation.contactIdentityId
+      ? await ctx.db
+          .select()
+          .from(schema.contactIdentity)
+          .where(eq(schema.contactIdentity.id, conversation.contactIdentityId))
+          .limit(1)
+      : [];
+    const to: CallRecipient = {
+      phone: identity?.phone ?? null,
+      userId: identity && identity.externalId !== identity.phone ? identity.externalId : null,
+    };
+    if (!to.phone && !to.userId) return { error: "This customer has no WhatsApp number to call." } as const;
+    return { conversation, account, to, token: accountRef(account).credentials.accessToken };
+  }
+
+  /** Whether the caller can call this chat's customer now, or ask them for permission first. */
+  app.get("/permission", async (c) => {
+    const found = await callable(c.var.access, c.req.query("conversationId") ?? "");
+    if ("error" in found) return c.json({ canCall: false, canAsk: false, reason: found.error });
+    try {
+      const p = await getCallPermission(metaGraph(), found.account.externalId, found.token, found.to);
+      const windowOpen =
+        !!found.conversation.windowExpiresAt && found.conversation.windowExpiresAt > new Date();
+      const reason = p.canCall
+        ? null
+        : p.status !== "none" && p.callAgainAt
+          ? "You've reached WhatsApp's call limit for this person today."
+          : !p.canAsk
+            ? "You've already asked them for call permission (WhatsApp allows once a day, twice a week)."
+            : !windowOpen
+              ? "They haven't allowed calls. You can ask inside the 24-hour reply window, or wait for them to call you."
+              : null;
+      return c.json({
+        canCall: p.canCall,
+        canAsk: !p.canCall && p.canAsk && windowOpen,
+        status: p.status,
+        expiresAt: p.expiresAt,
+        reason,
+      });
+    } catch (err) {
+      return c.json({ canCall: false, canAsk: false, reason: refusal(err) ?? "WhatsApp didn't answer." });
+    }
+  });
+
+  /**
+   * Calls the chat's customer with the browser's offer. The call shows in the chat at once; the
+   * customer's answer arrives by webhook when they pick up.
+   */
+  app.post("/", async (c) => {
+    const access = c.var.access;
+    const parsed = await parseBody(
+      c,
+      z.object({ conversationId: z.string(), sdp: z.string().min(20).max(20_000) }),
+    );
+    if ("error" in parsed) return parsed.error;
+    const found = await callable(access, parsed.data.conversationId);
+    if ("error" in found) return fail(c, 422, "cannot_call", found.error);
+    const { conversation, account } = found;
+    const [busy] = await ctx.db
+      .select({ id: schema.call.id })
+      .from(schema.call)
+      .where(
+        and(
+          eq(schema.call.conversationId, conversation.id),
+          inArray(schema.call.status, ["ringing", "connecting", "active"]),
+          gt(schema.call.ringingAt, new Date(Date.now() - 2 * RING_MS)),
+        ),
+      )
+      .limit(1);
+    if (busy) return fail(c, 409, "call_in_progress", "There's already a call going on in this chat.");
+
+    const callId = newId("call");
+    const messageId = newId("message");
+    const now = new Date();
+    const [me] = await ctx.db
+      .select({ name: schema.user.name })
+      .from(schema.user)
+      .where(eq(schema.user.id, access.userId))
+      .limit(1);
+    const placedBy = { id: access.userId, name: me?.name ?? null };
+    const content = {
+      type: "call",
+      callId,
+      direction: "outbound",
+      status: "ringing",
+      durationSec: null,
+      placedBy,
+    };
+    const call = await ctx.db.transaction(async (tx) => {
+      // The chat entry is a record, not something to send: it never goes through the outbox.
+      await tx.insert(schema.message).values({
+        id: messageId,
+        organizationId: conversation.organizationId,
+        conversationId: conversation.id,
+        channelAccountId: conversation.channelAccountId,
+        direction: "outbound",
+        senderType: "user",
+        senderUserId: access.userId,
+        type: "call",
+        content,
+        status: "sent",
+        sentAt: now,
+      });
+      const [row] = await tx
+        .insert(schema.call)
+        .values({
+          id: callId,
+          organizationId: conversation.organizationId,
+          branchId: conversation.branchId ?? account.branchId,
+          channelAccountId: account.id,
+          conversationId: conversation.id,
+          contactId: conversation.contactId,
+          messageId,
+          externalId: callId,
+          direction: "outbound",
+          status: "ringing",
+          placedByUserId: access.userId,
+          answeredByUserId: access.userId,
+          ringingAt: now,
+        })
+        .returning();
+      await tx
+        .update(schema.conversation)
+        .set({
+          lastMessageAt: now,
+          lastMessagePreview: messagePreview("call", content, "outbound", placedBy.name),
+          updatedAt: now,
+        })
+        .where(eq(schema.conversation.id, conversation.id));
+      return row;
+    });
+    if (!call) throw new Error("call could not be saved");
+
+    try {
+      const wacid = await startCall(metaGraph(), account.externalId, found.token, {
+        to: found.to,
+        sdp: parsed.data.sdp,
+        ourCallId: call.id,
+      });
+      // The provider id, unless a webhook already put it there.
+      await ctx.db
+        .update(schema.call)
+        .set({ externalId: wacid, updatedAt: new Date() })
+        .where(and(eq(schema.call.id, call.id), eq(schema.call.externalId, call.id)));
+    } catch (err) {
+      const reason = refusal(err) ?? (err as Error).message;
+      const [failed] = await ctx.db
+        .update(schema.call)
+        .set({ status: "failed", endedAt: new Date(), error: { message: reason }, updatedAt: new Date() })
+        .where(eq(schema.call.id, call.id))
+        .returning();
+      if (failed) await settle(failed);
+      return fail(c, 422, "call_failed", reason);
+    }
+    await settle(call);
+    const [described] = await describe([call], false);
+    return c.json({ call: described }, 201);
+  });
+
+  /**
+   * Asks the customer for permission to call ("Allow" / "Don't allow"). WhatsApp only takes this
+   * message inside the 24-hour reply window; their answer comes back as a message in the chat.
+   */
+  app.post("/ask", async (c) => {
+    const access = c.var.access;
+    const parsed = await parseBody(
+      c,
+      z.object({ conversationId: z.string(), text: z.string().trim().max(1024).optional() }),
+    );
+    if ("error" in parsed) return parsed.error;
+    const found = await callable(access, parsed.data.conversationId);
+    if ("error" in found) return fail(c, 422, "cannot_call", found.error);
+    const { conversation } = found;
+    if (!conversation.windowExpiresAt || conversation.windowExpiresAt <= new Date())
+      return fail(
+        c,
+        409,
+        "window_closed",
+        "You can ask inside the 24-hour reply window only. Wait for them to message or call you.",
+      );
+    const [me] = await ctx.db
+      .select({ name: schema.user.name })
+      .from(schema.user)
+      .where(eq(schema.user.id, access.userId))
+      .limit(1);
+    const id = newId("message");
+    const { message } = await insertOutboundMessage(ctx.db, {
+      id,
+      conversation,
+      type: "interactive",
+      content: {
+        type: "interactive",
+        kind: "call_permission_request",
+        body: parsed.data.text || "May we call you on WhatsApp?",
+      },
+      senderType: "user",
+      senderUserId: access.userId,
+      senderName: me?.name ?? null,
+    });
+    await enqueue(ctx.queues.outbox, "send", { messageId: id }, { jobId: id, ...outboxJobOptions });
+    await publishInboxEvent(ctx.redis, conversation.organizationId, {
+      type: "conversation.updated",
+      conversationId: conversation.id,
+      branchId: conversation.branchId,
+    });
+    return c.json({ message }, 201);
   });
 
   app.get("/:id", async (c) => {
@@ -305,13 +558,26 @@ export function callRoutes(ctx: AppContext) {
     const [ended] = await ctx.db
       .update(schema.call)
       .set({
-        status: "ended",
+        // Hanging up before they picked up is a call they never answered.
+        status: found.status === "ringing" ? "missed" : "ended",
         endedByUserId: access.userId,
         endedAt: now,
-        durationSec: found.startedAt ? Math.round((now.getTime() - found.startedAt.getTime()) / 1000) : 0,
+        durationSec:
+          found.status === "ringing"
+            ? null
+            : found.startedAt
+              ? Math.round((now.getTime() - found.startedAt.getTime()) / 1000)
+              : 0,
         updatedAt: now,
       })
-      .where(and(eq(schema.call.id, found.id), inArray(schema.call.status, ["connecting", "active"])))
+      .where(
+        and(
+          eq(schema.call.id, found.id),
+          found.direction === "outbound"
+            ? inArray(schema.call.status, ["ringing", "connecting", "active"])
+            : inArray(schema.call.status, ["connecting", "active"]),
+        ),
+      )
       .returning();
     const account = await channelOf(found);
     if (account)

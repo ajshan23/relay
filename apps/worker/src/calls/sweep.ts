@@ -78,6 +78,7 @@ export function createCallSweep({ db, redis }: { db: Db; redis: Publisher }) {
           channelId: row.channelAccountId,
           callId: row.id,
           status: row.status,
+          direction: row.direction,
         });
       }
     }

@@ -482,6 +482,7 @@ function callEvents(base: Base, value: Json, scope: string): NormalizedEvent[] {
         customer,
         session: sdp && (type === "offer" || type === "answer") ? { type, sdp } : null,
         payload: str(call.deeplink_payload) ?? str(call.cta_payload),
+        ourCallId: str(call.biz_opaque_callback_data),
       });
     } else if (event === "terminate") {
       const start = num(call.start_time);
@@ -499,6 +500,7 @@ function callEvents(base: Base, value: Json, scope: string): NormalizedEvent[] {
         endedAt: end ? new Date(end * 1000) : null,
         durationSec: start ? num(call.duration) : null,
         errors,
+        ourCallId: str(call.biz_opaque_callback_data),
       });
     }
   }

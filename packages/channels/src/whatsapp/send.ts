@@ -118,6 +118,12 @@ export function buildWhatsAppInteractive(message: Extract<OutboundMessage, { typ
   const body = { text: cut(message.body, 1024) };
   if (message.kind === "location_request")
     return { type: "location_request_message", body, action: { name: "send_location" } };
+  if (message.kind === "call_permission_request")
+    return {
+      type: "call_permission_request",
+      action: { name: "call_permission_request" },
+      ...(message.body.trim() ? { body } : {}),
+    };
   const footerText = "footer" in message ? message.footer : undefined;
   const footer = footerText ? { footer: { text: cut(footerText, 60) } } : {};
   if (message.kind === "cta_url") {

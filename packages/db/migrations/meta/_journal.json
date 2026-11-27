@@ -274,6 +274,13 @@
       "when": 1795788559499,
       "tag": "0038_calls",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795799874562,
+      "tag": "0039_call_answer",
+      "breakpoints": true
     }
   ]
 }

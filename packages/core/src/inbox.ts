@@ -27,6 +27,8 @@ export function previewText(content: Record<string, unknown>): string | null {
     case "button":
       return str(content.text);
     case "interactive": {
+      if (content.kind === "call_permission_reply")
+        return content.response === "accept" ? "Allowed calls" : "Didn't allow calls";
       // Catalogue items we showed: name and price, so the AI agent's history says what was shown.
       const items = Array.isArray(content.items)
         ? (content.items as { title?: string; priceText?: string | null }[])
@@ -79,7 +81,9 @@ export function messagePreview(
   direction: "inbound" | "outbound",
   senderName: string | null = null,
 ): MessagePreview {
-  return { type, text: previewText(content)?.slice(0, 160) ?? null, direction, senderName };
+  // A customer's answer to "May we call you?" reads as plain words in the list, not as a "Reply".
+  const kind = type === "interactive" && content.kind === "call_permission_reply" ? "call_permission" : type;
+  return { type: kind, text: previewText(content)?.slice(0, 160) ?? null, direction, senderName };
 }
 
 /** What a teammate is doing in a conversation. "left" clears them. */
@@ -121,6 +125,8 @@ export type InboxEvent =
       channelId: string;
       callId: string;
       status: CallStatus;
+      /** inbound: the customer is calling (rings for the team); outbound: a teammate called them. */
+      direction: "inbound" | "outbound";
     }
   /** A template or its review state on a channel changed. Templates are organization-wide. */
   | { type: "template.updated"; templateId: string };
