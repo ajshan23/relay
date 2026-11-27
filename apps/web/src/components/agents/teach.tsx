@@ -440,7 +440,7 @@ export function TeachView({
               ? "Calls ring for your team first. If nobody picks up in 20 seconds, your agent answers. 1 credit per minute it talks."
               : "Your agent picks up every call straight away. 1 credit per minute it talks."}{" "}
           {draft.answerCalls !== "off"
-            ? "It answers while it's live and taking chats nobody picked up, within its hours. Turn on Take WhatsApp calls for the number in Settings > Channels."
+            ? "It answers while it's live and within its hours, whether or not it answers chats. Turn on Take WhatsApp calls for the number in Settings > Channels."
             : ""}
         </p>
       </Section>

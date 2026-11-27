@@ -1403,9 +1403,9 @@ export function createIngest(
   }
 
   /**
-   * The branch's AI agent answers calls when it's live, takes unclaimed chats, and its "Answer WhatsApp
-   * calls" isn't off: at once ("always"), or after the team's browsers rang for a while ("no_answer").
-   * Hours and credits are checked again when it picks up.
+   * The branch's AI agent answers calls when it's live and its "Answer WhatsApp calls" isn't off: at
+   * once ("always"), or after the team's browsers rang for a while ("no_answer"). Independent of
+   * whether it answers unclaimed chats. Hours and credits are checked again when it picks up.
    */
   async function agentPicksUp(call: typeof schema.call.$inferSelect) {
     const a = schema.aiAgent;
@@ -1417,7 +1417,6 @@ export function createIngest(
           eq(a.organizationId, call.organizationId),
           eq(a.branchId, call.branchId),
           eq(a.status, "live"),
-          eq(a.answerUnclaimed, true),
           ne(a.answerCalls, "off"),
         ),
       )

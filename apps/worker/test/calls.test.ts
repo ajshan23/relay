@@ -3,6 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { createChannelRegistry, parseWhatsAppWebhook } from "@relay/channels";
 import { createDb, eq, schema } from "@relay/db";
 import { createCallFiles, parseSummary } from "../src/calls/recording";
+import { isAnnouncement } from "../src/calls/voice/bridge";
 import { liveBridges } from "../src/calls/voice/registry";
 import { createIngest } from "../src/channels/ingest";
 
@@ -487,6 +488,18 @@ describe("WhatsApp calls in the worker", () => {
     });
   });
 
+  it("tells WhatsApp's recording announcement from the caller", () => {
+    assert.equal(
+      isAnnouncement(
+        "The audio of this call will be recorded and transcribed for the following purpose: quality and training.",
+      ),
+      true,
+    );
+    assert.equal(isAnnouncement("This call is being recorded"), true);
+    assert.equal(isAnnouncement("What time do you open tomorrow?"), false);
+    assert.equal(isAnnouncement("I recorded a voice note for you"), false);
+  });
+
   describe("the AI agent picks up", () => {
     const agentId = `agt_call_${T}`;
     const setAgent = (answerCalls: "off" | "always" | "no_answer") =>
@@ -528,7 +541,7 @@ describe("WhatsApp calls in the worker", () => {
       await setAgent("off");
     });
 
-    it("a paused agent, or one not taking unclaimed chats, doesn't pick up", async () => {
+    it("a paused agent doesn't pick up; one that doesn't answer chats still takes calls", async () => {
       const { ingest } = createIngest(db, registry);
       await db
         .update(schema.aiAgent)
@@ -539,7 +552,10 @@ describe("WhatsApp calls in the worker", () => {
         .update(schema.aiAgent)
         .set({ status: "live", answerUnclaimed: false })
         .where(eq(schema.aiAgent.id, agentId));
-      assert.deepEqual((await ingest(connect(`wacid.i_${T}`))).voiceAnswers, []);
+      assert.deepEqual(
+        (await ingest(connect(`wacid.i_${T}`))).voiceAnswers.map((v) => v.agentId),
+        [agentId],
+      );
       await db
         .update(schema.aiAgent)
         .set({ answerUnclaimed: true, answerCalls: "off" })

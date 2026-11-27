@@ -38,6 +38,7 @@ export function voicePrompt(
       "- Ask one thing at a time. If you didn't catch something, say so and ask them to repeat it.",
       `- ${languages}`,
       "- Answer the call with a short greeting: your name, the business, and how you can help.",
+      "- An automated message saying the call will be recorded or transcribed comes from WhatsApp, not the caller. Never reply to it or mention it.",
     ].join("\n"),
     [
       "## What you know",

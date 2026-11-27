@@ -323,6 +323,8 @@ export function createVoiceAnswer({
           if (name === "end_call") return { output: { done: true }, after: "end" };
           return { output: { error: `unknown tool ${name}` } };
         },
+        // A recorded call starts with WhatsApp's announcement: the agent waits for it and ignores it.
+        announcement: !!record,
         onEnd: (r) => void finish(r),
         log: (m) => console.info(`[calls] ${claimed.id}: ${m}`),
       });

@@ -46,6 +46,11 @@ export type BridgeOptions = {
   log?: (msg: string) => void;
   /** Logs every model event type (spikes and drills). */
   debugEvents?: boolean;
+  /**
+   * WhatsApp plays a recording announcement to both sides first (the call is recorded). The agent waits
+   * for it to finish, doesn't answer it, and leaves it out of the transcript.
+   */
+  announcement?: boolean;
   fetch?: typeof fetch;
 };
 
@@ -69,6 +74,13 @@ function gathered(pc: RTCPeerConnection, maxMs = 3000) {
 
 const opusPt = (t: RTCRtpTransceiver | undefined) =>
   t?.codecs.find((c) => c.mimeType.toLowerCase() === "audio/opus")?.payloadType;
+
+/** WhatsApp's recording / transcription announcement, as the model's transcription hears it. */
+export function isAnnouncement(text: string): boolean {
+  return (
+    /\b(recorded|transcribed|recording|transcription)\b/i.test(text) && /\b(call|audio|purpose)\b/i.test(text)
+  );
+}
 
 export async function startBridge(o: BridgeOptions): Promise<Bridge> {
   const log = o.log ?? (() => {});
@@ -173,9 +185,25 @@ export async function startBridge(o: BridgeOptions): Promise<Bridge> {
   const events = ai.createDataChannel("oai-events");
   await ai.setLocalDescription(await ai.createOffer());
   await gathered(ai);
+  // While WhatsApp's announcement plays, the model listens but doesn't answer on its own.
+  const turnDetection = ((o.session.audio as Record<string, Record<string, unknown>> | undefined)?.input
+    ?.turn_detection ?? null) as Record<string, unknown> | null;
+  const session =
+    o.announcement && turnDetection
+      ? {
+          ...o.session,
+          audio: {
+            ...(o.session.audio as Record<string, unknown>),
+            input: {
+              ...((o.session.audio as Record<string, Record<string, unknown>>).input ?? {}),
+              turn_detection: { ...turnDetection, create_response: false, interrupt_response: false },
+            },
+          },
+        }
+      : o.session;
   const form = new FormData();
   form.set("sdp", ai.localDescription?.sdp ?? "");
-  form.set("session", JSON.stringify(o.session));
+  form.set("session", JSON.stringify(session));
   const res = await doFetch(OPENAI_CALLS, {
     method: "POST",
     headers: { authorization: `Bearer ${o.openaiKey}` },
@@ -196,10 +224,13 @@ export async function startBridge(o: BridgeOptions): Promise<Bridge> {
   if (!answer) throw new Error("Couldn't prepare the call's answer");
 
   let ended = false;
+  let waitingForAnnouncement = !!o.announcement;
+  let fallback: ReturnType<typeof setTimeout> | undefined;
   const stop = (reason: BridgeEnd = "stopped") => {
     if (ended) return;
     ended = true;
     clearTimeout(limit);
+    clearTimeout(fallback);
     clearInterval(stats);
     try {
       events.close();
@@ -239,6 +270,13 @@ export async function startBridge(o: BridgeOptions): Promise<Bridge> {
       typeof e.transcript === "string"
     ) {
       const text = e.transcript.trim();
+      // WhatsApp's "this call will be recorded" message: not the caller. Out of the conversation and
+      // the transcript; the agent greets once it has played.
+      if (o.announcement && isAnnouncement(text)) {
+        if (typeof e.item_id === "string") send({ type: "conversation.item.delete", item_id: e.item_id });
+        if (waitingForAnnouncement) greet();
+        return;
+      }
       if (text) {
         const line: BridgeLine = { speaker: "customer", start: seconds(), end: seconds(), text };
         lines.push(line);
@@ -284,9 +322,27 @@ export async function startBridge(o: BridgeOptions): Promise<Bridge> {
       log(`openai error: ${JSON.stringify(e.error ?? e).slice(0, 300)}`);
     }
   });
-  // The agent speaks first, like answering a phone.
+  // The agent speaks first, like answering a phone (after WhatsApp's announcement, when there is one).
+  const greet = () => {
+    clearTimeout(fallback);
+    if (waitingForAnnouncement && turnDetection)
+      send({
+        type: "session.update",
+        session: {
+          type: "realtime",
+          audio: {
+            input: { turn_detection: { ...turnDetection, create_response: true, interrupt_response: true } },
+          },
+        },
+      });
+    waitingForAnnouncement = false;
+    send({ type: "response.create" });
+  };
   events.stateChange.subscribe((s) => {
-    if (s === "open") send({ type: "response.create" });
+    if (s !== "open") return;
+    if (!waitingForAnnouncement) greet();
+    // The announcement takes a few seconds; never wait longer than this for it.
+    else fallback = setTimeout(greet, 12_000);
   });
 
   await o.sendAnswer(answer);
