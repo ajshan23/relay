@@ -126,6 +126,56 @@ function NoteCard({ message: m, onDelete }: { message: Msg; onDelete?: (m: Msg) 
   );
 }
 
+/** The AI agent's hand-over, from its note: the reason, then the summary it wrote for the team. */
+export function handoffOf(m: Msg): { reason: string; summary: string; call: boolean } | null {
+  if (m.type !== "note" || m.senderType !== "ai_agent") return null;
+  const text = str(m.content.text) ?? "";
+  // "Mira handed this chat over: <reason>.\n<summary>" (older notes have only this text).
+  const match = text.match(/^.+? handed this (chat|call) over: ([\s\S]*)$/);
+  const marked = m.content.handoff as { reason?: unknown; call?: unknown } | undefined;
+  if (!match && !marked) return null;
+  const [first = "", ...rest] = (match?.[2] ?? "").split("\n");
+  return {
+    reason: str(marked?.reason) ?? first.replace(/\.$/, ""),
+    summary: rest.join("\n").trim(),
+    call: marked?.call === true || match?.[1] === "call",
+  };
+}
+
+/** "Mira handed this chat to the team": a line in the conversation with the agent's summary under it. */
+function HandoffCard({
+  message: m,
+  handoff,
+}: {
+  message: Msg;
+  handoff: NonNullable<ReturnType<typeof handoffOf>>;
+}) {
+  const name = m.sender.name ?? "The AI agent";
+  return (
+    <div className="px-1 py-1.5" data-message-id={m.id}>
+      <div className="mx-auto flex w-full max-w-xl flex-col gap-1 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2">
+        <div className="flex items-start gap-1.5 text-sm font-medium text-warning">
+          <Icon name="handoff" size="sm" className="mt-0.5 shrink-0" />
+          <span className="min-w-0 flex-1">
+            {name} handed this {handoff.call ? "call" : "chat"} to the team
+            {handoff.reason ? `: ${handoff.reason.charAt(0).toLowerCase()}${handoff.reason.slice(1)}` : ""}
+          </span>
+          <span className="shrink-0 text-xs font-normal tabular-nums">{clockTime(m.sentAt)}</span>
+        </div>
+        {handoff.summary ? (
+          <p className="pl-5.5 text-sm whitespace-pre-wrap break-words text-foreground/80">
+            {handoff.summary}
+          </p>
+        ) : null}
+        <p className="flex items-center gap-1 pl-5.5 text-xs text-muted-foreground">
+          <Icon name="lock" size="xs" />
+          Only your team sees this
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /** A voice call in the chat: a small centred line saying how it went. */
 function CallCard({ message: m }: { message: Msg }) {
   const status = str(m.content.status) ?? "ended";
@@ -230,7 +280,14 @@ export function MessageBubble({
   onReact,
   onDeleteNote,
 }: Props) {
-  if (m.type === "note") return <NoteCard message={m} onDelete={onDeleteNote} />;
+  if (m.type === "note") {
+    const handoff = handoffOf(m);
+    return handoff ? (
+      <HandoffCard message={m} handoff={handoff} />
+    ) : (
+      <NoteCard message={m} onDelete={onDeleteNote} />
+    );
+  }
   if (m.type === "call") return <CallCard message={m} />;
   if (m.type === "interactive" && m.content.kind === "call_permission_reply")
     return <CallPermissionLine message={m} />;
@@ -253,7 +310,17 @@ export function MessageBubble({
             className={cn("px-1", out && "justify-end")}
             style={memberName ? { color: memberColour(m.sender.id ?? memberName) } : undefined}
           >
-            {out ? m.sender.name : memberName}
+            {out && m.sender.kind === "ai_agent" ? (
+              <span className="inline-flex items-center gap-1 font-medium text-ai-foreground">
+                <Icon name="sparkles" size="xs" />
+                {m.sender.name}
+                <span className="font-normal opacity-80">· AI agent</span>
+              </span>
+            ) : out ? (
+              m.sender.name
+            ) : (
+              memberName
+            )}
           </MessageHeader>
         ) : null}
         {/* Every bubble kind sits on its sender's side (only the text bubble aligns itself), with the

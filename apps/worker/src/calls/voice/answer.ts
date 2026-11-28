@@ -300,6 +300,11 @@ export function createVoiceAnswer({
                   text: `${agent.name} handed this call over: ${String(args.reason ?? "")}. ${String(args.summary ?? "")}`.trim(),
                   mentions: [],
                   aiAgentId: agent.id,
+                  handoff: {
+                    reason: String(args.reason ?? ""),
+                    summary: String(args.summary ?? ""),
+                    call: true,
+                  },
                 },
                 status: "sent",
                 automationStepKey: `call_${claimed.id}:handoff:note`,

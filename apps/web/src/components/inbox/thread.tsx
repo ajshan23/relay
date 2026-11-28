@@ -38,6 +38,7 @@ import { useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
 import { ChatSearch } from "./chat-search";
 import { Composer } from "./composer";
+import { TagButton } from "./contact-tags";
 import { channelIcon } from "./conversation-list";
 import { DetailsPanel } from "./details-panel";
 import { dayLabel, members } from "./format";
@@ -352,6 +353,9 @@ function Messages({
       !!a &&
       !!b &&
       a.direction === b.direction &&
+      // A note or hand-over line between two replies starts a new run (so the name shows again).
+      a.type !== "note" &&
+      b.type !== "note" &&
       (a.sender.id ?? a.sender.name) === (b.sender.id ?? b.sender.name) &&
       Math.abs(new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime()) < 5 * 60_000 &&
       new Date(a.sentAt).toDateString() === new Date(b.sentAt).toDateString();
@@ -502,6 +506,7 @@ function ThreadHeader({
         >
           <Icon name="search" />
         </Button>
+        {c.kind === "direct" && d.contact ? <TagButton conversationId={c.id} contact={d.contact} /> : null}
         {d.canWork ? (
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>

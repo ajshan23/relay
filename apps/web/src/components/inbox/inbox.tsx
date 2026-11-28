@@ -13,7 +13,7 @@ import { InboxShortcuts } from "./shortcuts";
 import { Thread } from "./thread";
 import type { InboxView } from "./types";
 
-const views: InboxView[] = ["open", "mine", "unassigned", "mentions", "snoozed", "closed"];
+const views: InboxView[] = ["open", "needs_you", "ai", "mine", "unassigned", "mentions", "snoozed", "closed"];
 
 /**
  * The inbox: the approved Board layout, two panes (chat list + conversation) with details in the

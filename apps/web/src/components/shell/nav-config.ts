@@ -92,6 +92,8 @@ export const sections: Section[] = [
         label: "Conversations",
         items: [
           { label: "Open", view: "open" },
+          { label: "Needs you", view: "needs_you" },
+          { label: "With AI agent", view: "ai" },
           { label: "Assigned to me", view: "mine" },
           { label: "Unassigned", view: "unassigned" },
           { label: "Mentions", view: "mentions" },

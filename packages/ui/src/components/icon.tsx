@@ -66,6 +66,7 @@ import {
   Mic,
   MicOff,
   Moon,
+  Package,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
@@ -202,6 +203,8 @@ export const icons = {
   phoneOff: PhoneOff,
   mail: Mail,
   tag: Tag,
+  /** Catalogue items (products and services). */
+  package: Package,
 
   // Time
   calendar: Calendar,

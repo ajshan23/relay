@@ -1712,12 +1712,24 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     return `The customer tapped Yes to ${q}, and it was carried out just now. Its result: ${JSON.stringify(envelope(result)).slice(0, 6000)} Tell the customer how it went, using only this result.`;
   }
 
-  async function addNote(input: AgentRunInput, agent: LoadedAgent, stepKey: string, text: string) {
-    await addNoteIn(input.conversationId, agent.id, stepKey, text);
+  async function addNote(
+    input: AgentRunInput,
+    agent: LoadedAgent,
+    stepKey: string,
+    text: string,
+    extra?: Record<string, unknown>,
+  ) {
+    await addNoteIn(input.conversationId, agent.id, stepKey, text, extra);
   }
 
-  /** A note in the chat for the team (once per key). */
-  async function addNoteIn(conversationId: string, agentId: string, stepKey: string, text: string) {
+  /** A note in the chat for the team (once per key). `extra` goes into its content (e.g. the hand-over). */
+  async function addNoteIn(
+    conversationId: string,
+    agentId: string,
+    stepKey: string,
+    text: string,
+    extra?: Record<string, unknown>,
+  ) {
     const conv = await conversationOf(conversationId);
     if (!conv) return;
     await db
@@ -1730,7 +1742,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         direction: "outbound",
         senderType: "ai_agent",
         type: "note",
-        content: { type: "note", text, mentions: [], aiAgentId: agentId },
+        content: { type: "note", text, mentions: [], aiAgentId: agentId, ...extra },
         status: "sent",
         automationStepKey: `${stepKey}:note`,
         sentAt: new Date(),
@@ -1812,6 +1824,8 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       `${agent.name} handed this chat over: ${o.reason}.\n${o.summary}${
         followUp ? `\nAlready in Google Tasks: ${followUp.title}.` : ""
       }`,
+      // The inbox shows this note as a hand-over line, and lists the chat under "Needs you".
+      { handoff: { reason: o.reason, summary: o.summary } },
     );
     if (agent.tasks?.onHandoff && !followUp)
       await addFollowUp(agent, {

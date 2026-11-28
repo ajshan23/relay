@@ -4,6 +4,7 @@ import { Icon } from "@relay/ui/components/icon";
 import { Person } from "@relay/ui/components/person";
 import { SidePanel } from "@relay/ui/components/side-panel";
 import { Tag } from "@relay/ui/components/tag";
+import { TagsRow } from "./contact-tags";
 import { listTime, members } from "./format";
 import type { ConversationDetail } from "./types";
 
@@ -72,6 +73,8 @@ export function DetailsPanel({ detail: d, open, onOpenChange }: Props) {
               : "Closed"}
           </Row>
         </dl>
+
+        {!isGroup && d.contact ? <TagsRow conversationId={c.id} contact={d.contact} /> : null}
 
         {isGroup && d.group ? (
           <div className="flex flex-col gap-2">

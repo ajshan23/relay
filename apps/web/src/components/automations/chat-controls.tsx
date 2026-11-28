@@ -28,7 +28,7 @@ export function AutomationBanner({ conversationId }: { conversationId: string })
   if (current.kind === "ai") {
     return (
       <div
-        className="flex items-center gap-2 border-b bg-accent px-4 py-2 text-[13px] text-accent-foreground"
+        className="flex items-center gap-2 border-b bg-ai px-4 py-2 text-[13px] text-ai-foreground"
         role="status"
       >
         <Icon name="sparkles" size="sm" />

@@ -1,6 +1,20 @@
 /** Shapes returned by /api/conversations, /api/uploads and /api/events. */
 
-export type InboxView = "open" | "mine" | "unassigned" | "mentions" | "snoozed" | "closed";
+export type InboxView =
+  | "open"
+  | "needs_you"
+  | "ai"
+  | "mine"
+  | "unassigned"
+  | "mentions"
+  | "snoozed"
+  | "closed";
+
+/**
+ * Who has an open direct chat: "ai" (an AI agent is answering it), "needs_you" (the customer is waiting
+ * for a person) or "done" (the AI agent answered and finished). Null for groups, closed chats and the rest.
+ */
+export type AiState = "ai" | "needs_you" | "done" | null;
 
 export type Preview = {
   type: string;
@@ -30,12 +44,19 @@ export type ConversationRow = {
   windowOpen: boolean;
   snoozedUntil: string | null;
   unreadCount: number;
+  aiState: AiState;
+  /** The AI agent answering it now (aiState "ai"). */
+  aiAgent: { name: string } | null;
 };
 
 export type ConversationPage = { conversations: ConversationRow[]; nextCursor: string | null };
 
 export type Counts = {
   open: number;
+  /** Open chats where the customer is waiting for a person. */
+  needs_you: number;
+  /** Open chats an AI agent is answering. */
+  ai: number;
   mine: number;
   unassigned: number;
   /** Conversations where you were @mentioned in a note and haven't looked yet. */
@@ -80,6 +101,7 @@ export type ConversationDetail = {
     id: string;
     name: string | null;
     createdAt: string;
+    tagIds: string[];
     identities: {
       id: string;
       channelType: string;

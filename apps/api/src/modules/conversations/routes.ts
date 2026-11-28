@@ -34,6 +34,7 @@ import {
   seesPartOf,
   visibleTo,
 } from "./access";
+import { draftReply } from "./draft";
 import { startBody, startConversation } from "./start";
 
 export { reachableBranches } from "./access";
@@ -64,7 +65,17 @@ const iso = (v: unknown) =>
     : new Date(`${String(v).replace(" ", "T").replace(/Z?$/, "Z")}`).toISOString();
 const activityAt = sql`coalesce(${schema.conversation.lastMessageAt}, ${schema.conversation.createdAt})`;
 
-const views = ["open", "mine", "unassigned", "snoozed", "mentions", "closed", "all"] as const;
+const views = [
+  "open",
+  "needs_you",
+  "ai",
+  "mine",
+  "unassigned",
+  "snoozed",
+  "mentions",
+  "closed",
+  "all",
+] as const;
 type View = (typeof views)[number];
 
 /**
@@ -113,10 +124,44 @@ export function conversationRoutes(ctx: AppContext) {
   const mentioned = (userId: string) =>
     sql`exists (select 1 from ${schema.mention} mn where mn.conversation_id = "conversation"."id" and mn.user_id = ${userId} and mn.read_at is null)`;
 
+  /** The newest real message ("inbound:contact", "outbound:ai_agent"…): notes, reactions and imported phone history aside. */
+  const lastReal = sql`(
+    select m.direction::text || ':' || m.sender_type::text from ${schema.message} m
+    where m.conversation_id = ${cv.id} and m.type not in ('note', 'reaction')
+      and coalesce(m.content ->> 'via', '') <> 'phone_app_history'
+    order by m.sent_at desc limit 1
+  )`;
+  /** The AI agent handed the chat over and no teammate has written to the customer since. */
+  const handoffPending = sql`exists (
+    select 1 from ${schema.message} h
+    where h.conversation_id = ${cv.id} and h.type = 'note' and h.sender_type = 'ai_agent'
+      and ((h.content -> 'handoff') is not null or h.content ->> 'text' ~ ' handed this (chat|call) over:')
+      and h.sent_at > coalesce((
+        select max(p.sent_at) from ${schema.message} p
+        where p.conversation_id = ${cv.id} and p.direction = 'outbound' and p.sender_type = 'user' and p.type <> 'note'
+      ), '-infinity'::timestamp)
+  )`;
+  /**
+   * Who has an open direct chat right now: "ai" (an AI agent is answering it), "needs_you" (the
+   * customer is waiting for a person: they wrote last, or the agent handed over and nobody has replied
+   * yet) or "done" (the agent answered and finished). Null otherwise, and for groups and closed chats.
+   */
+  const aiState = sql<"ai" | "needs_you" | "done" | null>`(case
+    when ${cv.kind} <> 'direct' or ${cv.status} <> 'open' then null
+    when ${cv.aiAgentId} is not null then 'ai'
+    when ${cv.automationRunId} is not null then null
+    when ${lastReal} like 'inbound:%' or ${handoffPending} then 'needs_you'
+    when ${lastReal} = 'outbound:ai_agent' then 'done'
+  end)`;
+
   function viewFilter(view: View, userId: string) {
     switch (view) {
       case "open":
         return isOpen;
+      case "needs_you":
+        return and(isOpen, sql`${aiState} = 'needs_you'`);
+      case "ai":
+        return and(isOpen, sql`${cv.aiAgentId} is not null`);
       case "mine":
         return and(isOpen, eq(cv.assignedUserId, userId));
       case "unassigned":
@@ -141,7 +186,7 @@ export function conversationRoutes(ctx: AppContext) {
       and m.sent_at > coalesce(${schema.conversationRead.lastReadAt}, '-infinity'::timestamp)
   )`;
 
-  // ?view=open|mine|unassigned|closed|all  ?channel=<channel id>  ?q=<name, phone or group>  ?cursor=
+  // ?view=open|needs_you|ai|mine|unassigned|snoozed|mentions|closed|all  ?channel=<channel id>  ?q=<name, phone or group>  ?cursor=
   app.get("/", async (c) => {
     const access = c.var.access;
     const view = (views as readonly string[]).includes(c.req.query("view") ?? "")
@@ -181,6 +226,8 @@ export function conversationRoutes(ctx: AppContext) {
         windowExpiresAt: schema.conversation.windowExpiresAt,
         snoozedUntil: schema.conversation.snoozedUntil,
         unreadCount,
+        aiState,
+        aiAgentName: schema.aiAgent.name,
       })
       .from(schema.conversation)
       .innerJoin(schema.channelAccount, eq(schema.channelAccount.id, schema.conversation.channelAccountId))
@@ -189,6 +236,7 @@ export function conversationRoutes(ctx: AppContext) {
       .leftJoin(schema.contactIdentity, eq(schema.contactIdentity.id, schema.conversation.contactIdentityId))
       .leftJoin(schema.channelGroup, eq(schema.channelGroup.id, schema.conversation.groupId))
       .leftJoin(schema.user, eq(schema.user.id, schema.conversation.assignedUserId))
+      .leftJoin(schema.aiAgent, eq(schema.aiAgent.id, schema.conversation.aiAgentId))
       .leftJoin(
         schema.conversationRead,
         and(
@@ -223,20 +271,24 @@ export function conversationRoutes(ctx: AppContext) {
     const last = page.at(-1);
     const now = new Date();
     return c.json({
-      conversations: page.map(({ assignedUserId, assigneeName, assigneeImage, activityAt, ...r }) => ({
-        ...r,
-        title:
-          r.kind === "group"
-            ? (r.groupSubject ?? "Group chat")
-            : (r.contactName ??
-              r.profileName ??
-              r.phone ??
-              (r.username ? `@${r.username}` : null) ??
-              "WhatsApp user"),
-        activityAt: iso(activityAt),
-        assignee: assignedUserId ? { id: assignedUserId, name: assigneeName, image: assigneeImage } : null,
-        windowOpen: !!r.windowExpiresAt && r.windowExpiresAt > now,
-      })),
+      conversations: page.map(
+        ({ assignedUserId, assigneeName, assigneeImage, activityAt, aiAgentName, ...r }) => ({
+          ...r,
+          /** The AI agent answering it now (aiState "ai"). */
+          aiAgent: r.aiState === "ai" ? { name: aiAgentName ?? "AI agent" } : null,
+          title:
+            r.kind === "group"
+              ? (r.groupSubject ?? "Group chat")
+              : (r.contactName ??
+                r.profileName ??
+                r.phone ??
+                (r.username ? `@${r.username}` : null) ??
+                "WhatsApp user"),
+          activityAt: iso(activityAt),
+          assignee: assignedUserId ? { id: assignedUserId, name: assigneeName, image: assigneeImage } : null,
+          windowOpen: !!r.windowExpiresAt && r.windowExpiresAt > now,
+        }),
+      ),
       nextCursor: rows.length > PAGE && last ? `${iso(last.activityAt)}|${last.id}` : null,
     });
   });
@@ -252,6 +304,8 @@ export function conversationRoutes(ctx: AppContext) {
     const [row] = await ctx.db
       .select({
         open: sql<number>`count(*) filter (where ${isOpen})::int`,
+        needs_you: sql<number>`count(*) filter (where ${isOpen} and ${aiState} = 'needs_you')::int`,
+        ai: sql<number>`count(*) filter (where ${isOpen} and ${cv.aiAgentId} is not null)::int`,
         mine: sql<number>`count(*) filter (where ${isOpen} and ${cv.assignedUserId} = ${me})::int`,
         unassigned: sql<number>`count(*) filter (where ${isOpen} and ${cv.assignedUserId} is null)::int`,
         snoozed: sql<number>`count(*) filter (where ${cv.status} = 'open' and ${snoozed})::int`,
@@ -400,7 +454,13 @@ export function conversationRoutes(ctx: AppContext) {
       .from(schema.contactIdentity)
       .where(eq(schema.contactIdentity.contactId, contactId))
       .orderBy(asc(schema.contactIdentity.createdAt));
-    return { id: contact.id, name: contact.name, createdAt: contact.createdAt, identities };
+    return {
+      id: contact.id,
+      name: contact.name,
+      createdAt: contact.createdAt,
+      tagIds: contact.tagIds ?? [],
+      identities,
+    };
   }
 
   async function groupDetails(groupId: string) {
@@ -788,10 +848,20 @@ export function conversationRoutes(ctx: AppContext) {
         >`coalesce(${schema.contactIdentity.profileName}, ${schema.contactIdentity.phone})`,
         senderUserId: schema.message.senderUserId,
         senderUserName: schema.user.name,
+        senderAgentId: schema.aiAgent.id,
+        senderAgentName: schema.aiAgent.name,
       })
       .from(schema.message)
       .leftJoin(schema.contactIdentity, eq(schema.contactIdentity.id, schema.message.senderIdentityId))
       .leftJoin(schema.user, eq(schema.user.id, schema.message.senderUserId))
+      // The AI agent that wrote it (its replies and notes carry the agent's id).
+      .leftJoin(
+        schema.aiAgent,
+        and(
+          eq(schema.message.senderType, "ai_agent"),
+          eq(schema.aiAgent.id, sql`${schema.message.content} ->> 'aiAgentId'`),
+        ),
+      )
       .where(
         and(
           eq(schema.message.conversationId, conversation.id),
@@ -910,7 +980,9 @@ export function conversationRoutes(ctx: AppContext) {
             ? { kind: "contact", id: m.senderIdentityId, name: m.senderIdentityName }
             : m.senderUserId
               ? { kind: "user", id: m.senderUserId, name: m.senderUserName }
-              : { kind: m.senderType, id: null, name: null },
+              : m.senderType === "ai_agent"
+                ? { kind: "ai_agent", id: m.senderAgentId, name: m.senderAgentName ?? "AI agent" }
+                : { kind: m.senderType, id: null, name: null },
         type: m.type,
         content: m.content,
         status: m.status,
@@ -930,6 +1002,17 @@ export function conversationRoutes(ctx: AppContext) {
       })),
       nextBefore: rows.length > HISTORY_PAGE ? (page[0]?.id ?? null) : null,
     });
+  });
+
+  // "Draft with Mira": the AI agent suggests the next reply; the teammate edits and sends it.
+  app.post("/:id/draft", async (c) => {
+    const conversation = await findConversation(ctx, c.var.access, c.req.param("id"));
+    if (!conversation) return fail(c, 404, "not_found");
+    if (!(await canWork(ctx, c.var.access, conversation)))
+      return fail(c, 403, "forbidden", "You can't reply in this conversation.");
+    const result = await draftReply(ctx, conversation);
+    if (!result.ok) return fail(c, result.status, result.code, result.message);
+    return c.json({ draft: result.draft });
   });
 
   // Reply with text or a file uploaded first through POST /api/uploads. Sent by the worker.

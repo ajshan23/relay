@@ -24,7 +24,14 @@ import { useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
 import { fileSize, kindWord, windowLeft } from "./format";
 import { reportTyping } from "./presence";
-import { upload as uploadFile, useAddNote, useAssignees, useSend, useTypingSignal } from "./queries";
+import {
+  upload as uploadFile,
+  useAddNote,
+  useAssignees,
+  useDraftReply,
+  useSend,
+  useTypingSignal,
+} from "./queries";
 import { type Suggestion, SuggestionList, tokenAtCaret } from "./suggestions";
 import { TemplatePicker } from "./template-picker";
 import type { ConversationDetail, Message, Upload } from "./types";
@@ -63,6 +70,11 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
   const addNote = useAddNote(id);
   const team = useAssignees(id, note && !!detail.canNote);
   const quick = useQuickReplies(detail.canWork);
+  const draft = useDraftReply(id);
+  /** The AI agent's draft is in the box: who wrote it, its caveat, and what was there before (Undo). */
+  const [drafted, setDrafted] = useState<{ agentName: string; note: string | null; previous: string } | null>(
+    null,
+  );
   /** "@Name" typed in a note → that teammate's id, turned into "@[Name](id)" when sent. */
   const mentioned = useRef(new Map<string, string>());
   const [token, setToken] = useState<{ query: string; start: number; end: number } | null>(null);
@@ -224,9 +236,29 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
     setToken(null);
   }
 
+  function requestDraft() {
+    if (draft.isPending) return;
+    draft.mutate(undefined, {
+      onSuccess: ({ draft: d }) => {
+        setDrafted({ agentName: d.agentName, note: d.note, previous: drafted ? drafted.previous : text });
+        setText(d.text);
+        setToken(null);
+        requestAnimationFrame(() => {
+          input.current?.focus();
+          input.current?.setSelectionRange(d.text.length, d.text.length);
+        });
+      },
+      onError: (err) =>
+        notify.error("No draft this time", {
+          description: err instanceof ApiError ? err.message : "Check your connection and try again.",
+        }),
+    });
+  }
+
   function submit() {
     if (note) return submitNote();
     if (!canSend) return;
+    setDrafted(null);
     const body = text.trim();
     if (caps && body.length > caps.maxTextLength) {
       notify.error(`Messages can be up to ${caps.maxTextLength} characters.`);
@@ -370,6 +402,26 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
             </button>
           </div>
         ) : null}
+        {drafted && !note ? (
+          <div className="flex items-start gap-2 rounded-md bg-ai px-2.5 py-1.5 text-xs text-ai-foreground">
+            <Icon name="sparkles" size="sm" className="mt-px shrink-0" />
+            <p className="min-w-0 flex-1">
+              <span className="font-medium">{drafted.agentName} drafted this.</span>{" "}
+              {drafted.note ?? "Read it and change anything before you send it."}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setText(drafted.previous);
+                setDrafted(null);
+                input.current?.focus();
+              }}
+              className="shrink-0 rounded-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              Undo
+            </button>
+          </div>
+        ) : null}
         {pending ? (
           <Attachment
             size="sm"
@@ -411,6 +463,7 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
           value={text}
           onChange={(e) => {
             setText(e.target.value);
+            if (!e.target.value) setDrafted(null);
             const caret = e.target.selectionStart ?? e.target.value.length;
             setToken(tokenAtCaret(e.target.value, caret, note ? "@" : "/"));
             setActive(0);
@@ -515,7 +568,7 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
                       aria-label="Send items from the catalogue"
                       onClick={() => setPickingItems(true)}
                     >
-                      <Icon name="tag" />
+                      <Icon name="package" />
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>Send items</TooltipContent>
@@ -541,13 +594,15 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
                 </Tooltip>
               ) : null}
               <span
+                title="Time left in the reply window"
                 className={cn(
-                  "ml-1 inline-flex items-center gap-1 text-xs",
+                  "ml-1 inline-flex items-center gap-1 text-xs whitespace-nowrap",
                   closingSoon ? "font-medium text-warning" : "text-muted-foreground",
                 )}
               >
                 <Icon name="clock" size="xs" />
-                Reply window: {left}
+                <span className="sr-only">Reply window:</span>
+                {left}
               </span>
             </>
           )}
@@ -563,10 +618,34 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
               Add note
             </Button>
           ) : (
-            <Button type="button" size="sm" className="ml-auto" disabled={!canSend} onClick={submit}>
-              {send.isPending ? <Spinner /> : <Icon name="send" />}
-              Send
-            </Button>
+            <span className="ml-auto flex items-center gap-1">
+              {detail.conversation.kind === "direct" ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-ai-foreground hover:bg-ai hover:text-ai-foreground"
+                      disabled={draft.isPending || !!pending}
+                      onClick={requestDraft}
+                    >
+                      {draft.isPending ? <Spinner /> : <Icon name="sparkles" />}
+                      <span className="hidden sm:inline">
+                        {draft.isPending ? "Drafting…" : "Draft with AI"}
+                      </span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    Your AI agent writes a reply for you to check. Uses 1 AI credit.
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
+              <Button type="button" size="sm" disabled={!canSend} onClick={submit}>
+                {send.isPending ? <Spinner /> : <Icon name="send" />}
+                Send
+              </Button>
+            </span>
           )}
         </div>
       </div>

@@ -425,6 +425,16 @@ export function useAddNote(conversationId: string) {
   });
 }
 
+/** A reply suggested by the branch's AI agent, for the teammate to check and send. Nothing is sent. */
+export type DraftReply = { text: string; agentName: string; note: string | null; sources: string[] };
+
+export function useDraftReply(conversationId: string) {
+  return useMutation({
+    mutationFn: () =>
+      api<{ draft: DraftReply }>(`/conversations/${conversationId}/draft`, { method: "POST" }),
+  });
+}
+
 export function useDeleteNote(conversationId: string) {
   const qc = useQueryClient();
   return useMutation({

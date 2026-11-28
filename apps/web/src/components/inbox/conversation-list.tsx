@@ -2,6 +2,7 @@
 
 import { Icon, type IconName } from "@relay/ui/components/icon";
 import { Person } from "@relay/ui/components/person";
+import { Tag } from "@relay/ui/components/tag";
 import { SearchInput } from "@relay/ui/components/text-input";
 import { Button } from "@relay/ui/ui/button";
 import {
@@ -17,6 +18,7 @@ import { Label } from "@relay/ui/ui/label";
 import { Skeleton } from "@relay/ui/ui/skeleton";
 import { Switch } from "@relay/ui/ui/switch";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
 import { listTime, members, previewLine } from "./format";
 import { type ListFilter, useChannels, useConversations, useCounts } from "./queries";
@@ -25,6 +27,8 @@ import type { ConversationRow, InboxView } from "./types";
 
 export const viewLabels: Record<InboxView, string> = {
   open: "Open",
+  needs_you: "Needs you",
+  ai: "With AI agent",
   mine: "Assigned to me",
   unassigned: "Unassigned",
   mentions: "Mentions",
@@ -158,22 +162,30 @@ export function ConversationList({ filter, selectedId, onSelect, onViewChange, o
             <ListEmpty
               icon="inbox"
               title={
-                filter.view === "mine"
-                  ? "Nothing assigned to you"
-                  : filter.view === "mentions"
-                    ? "No mentions"
-                    : filter.view === "snoozed"
-                      ? "Nothing snoozed"
-                      : "No conversations"
+                filter.view === "needs_you"
+                  ? "No one is waiting"
+                  : filter.view === "ai"
+                    ? "The AI agent isn't answering any chats"
+                    : filter.view === "mine"
+                      ? "Nothing assigned to you"
+                      : filter.view === "mentions"
+                        ? "No mentions"
+                        : filter.view === "snoozed"
+                          ? "Nothing snoozed"
+                          : "No conversations"
               }
               description={
-                filter.view === "closed"
-                  ? "Closed conversations land here."
-                  : filter.view === "mentions"
-                    ? "When a teammate @mentions you in a note, the conversation shows up here."
-                    : filter.view === "snoozed"
-                      ? "Snoozed conversations wait here and come back on time, or when the customer writes."
-                      : "New messages appear here as they arrive."
+                filter.view === "needs_you"
+                  ? "Chats where the customer is waiting for a person, or the AI agent handed over, show up here."
+                  : filter.view === "ai"
+                    ? "Chats the AI agent is answering right now show up here. Reply in one to take it over."
+                    : filter.view === "closed"
+                      ? "Closed conversations land here."
+                      : filter.view === "mentions"
+                        ? "When a teammate @mentions you in a note, the conversation shows up here."
+                        : filter.view === "snoozed"
+                          ? "Snoozed conversations wait here and come back on time, or when the customer writes."
+                          : "New messages appear here as they arrive."
               }
             />
           )
@@ -204,6 +216,7 @@ function ConversationItem({
   onSelect: (id: string) => void;
 }) {
   const unread = row.unreadCount > 0;
+  const { me } = useMe();
   return (
     <Item
       asChild
@@ -243,7 +256,7 @@ function ConversationItem({
           </span>
           <span className="flex items-center justify-between gap-2">
             <span className={cn("truncate text-sm", unread ? "text-foreground" : "text-muted-foreground")}>
-              {previewLine(row.preview, row.kind)}
+              {previewLine(row.preview, row.kind, me.user.name)}
             </span>
             {unread ? (
               <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground tabular-nums">
@@ -252,6 +265,7 @@ function ConversationItem({
             ) : null}
           </span>
           <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <StateTag row={row} />
             <span className="truncate">{row.channelName}</span>
             {row.kind === "group" && row.participantCount !== null ? (
               <span className="shrink-0">· {members(row.participantCount)}</span>
@@ -267,6 +281,30 @@ function ConversationItem({
       </button>
     </Item>
   );
+}
+
+/** Who has the chat: the AI agent, a person (the customer is waiting) or nobody needed (the agent finished). */
+function StateTag({ row }: { row: ConversationRow }) {
+  if (row.status !== "open" || row.snoozedUntil) return null;
+  if (row.aiState === "ai")
+    return (
+      <Tag size="sm" tone="ai" icon="sparkles" className="max-w-28 shrink-0">
+        <span className="truncate">{row.aiAgent?.name ?? "AI agent"}</span>
+      </Tag>
+    );
+  if (row.aiState === "needs_you")
+    return (
+      <Tag size="sm" tone="warning" className="shrink-0">
+        Needs you
+      </Tag>
+    );
+  if (row.aiState === "done")
+    return (
+      <Tag size="sm" tone="good" className="shrink-0">
+        Handled
+      </Tag>
+    );
+  return null;
 }
 
 function ListSkeleton({ rows = 6 }: { rows?: number }) {

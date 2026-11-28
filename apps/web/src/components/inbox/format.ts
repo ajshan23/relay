@@ -70,7 +70,8 @@ const kindWords: Record<string, string> = {
 };
 
 /** One line for the conversation list. */
-export function previewLine(p: Preview | null, kind: "direct" | "group") {
+/** The list's preview: "You: …" for your own replies, the name for a teammate's or the AI agent's. */
+export function previewLine(p: Preview | null, kind: "direct" | "group", myName?: string | null) {
   if (!p) return "No messages yet";
   const what =
     p.type === "text" || ((p.type === "call" || p.type === "call_permission") && p.text)
@@ -78,7 +79,14 @@ export function previewLine(p: Preview | null, kind: "direct" | "group") {
       : p.text
         ? `${kindWords[p.type] ?? "Message"}: ${p.text}`
         : (kindWords[p.type] ?? "Message");
-  const who = p.direction === "outbound" ? "You" : kind === "group" ? p.senderName : null;
+  const who =
+    p.direction === "outbound"
+      ? p.senderName && p.senderName !== myName
+        ? p.senderName
+        : "You"
+      : kind === "group"
+        ? p.senderName
+        : null;
   return who ? `${who}: ${what}` : what;
 }
 
