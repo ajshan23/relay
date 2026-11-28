@@ -91,6 +91,11 @@
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
   --color-overlay: var(--overlay);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
 }
 
 /* FlowFlex light */
@@ -129,6 +134,12 @@
   --warning: #8a6d00;
   --warning-soft: #f8f5df;
   --overlay: rgb(16 15 15 / 0.45);
+  /* Charts: 1 the AI agent (violet), 2 the team (teal), then amber, blue, rose. */
+  --chart-1: #874cf4;
+  --chart-2: #0e9384;
+  --chart-3: #d97706;
+  --chart-4: #2e90fa;
+  --chart-5: #e31b54;
   color-scheme: light;
 }
 
@@ -167,6 +178,11 @@
   --warning: #e6c84f;
   --warning-soft: #33290a;
   --overlay: rgb(0 0 0 / 0.6);
+  --chart-1: #9e76ff;
+  --chart-2: #4fd1b0;
+  --chart-3: #f5b544;
+  --chart-4: #6cb6ff;
+  --chart-5: #ff7a9a;
   color-scheme: dark;
 }
 
