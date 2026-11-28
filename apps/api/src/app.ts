@@ -23,6 +23,7 @@ import { conversationRoutes } from "./modules/conversations/routes";
 import { fileRoutes } from "./modules/files/routes";
 import { groupRoutes } from "./modules/groups/routes";
 import { healthRoutes } from "./modules/health/routes";
+import { insightsRoutes } from "./modules/insights/routes";
 import { meRoutes } from "./modules/me/routes";
 import { quickReplyRoutes } from "./modules/quick-replies/routes";
 import { settingsRoutes } from "./modules/settings/routes";
@@ -67,6 +68,9 @@ export function createApp(ctx: AppContext) {
   app.route("/api/bookings", bookingRoutes(ctx));
   app.route("/api/catalog", catalogRoutes(ctx));
   app.route("/api/settings", settingsRoutes(ctx));
+  const insights = insightsRoutes(ctx);
+  app.route("/api/insights", insights.insights);
+  app.route("/api/today", insights.today);
   // Sub-paths first, so "/api/contacts/:id" doesn't swallow them.
   app.route("/api/contacts/fields", contactFieldRoutes(ctx));
   app.route("/api/contacts/views", contactViewRoutes(ctx));

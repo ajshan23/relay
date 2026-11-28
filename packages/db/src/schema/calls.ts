@@ -95,6 +95,7 @@ export const call = pgTable(
   (t) => [
     uniqueIndex("call_account_external_uidx").on(t.channelAccountId, t.externalId),
     index("call_conversation_idx").on(t.conversationId, t.ringingAt),
+    index("call_branch_ringing_idx").on(t.branchId, t.ringingAt),
     // Calls still waiting or talking, for the browser to pick up after a reload.
     index("call_live_idx")
       .on(t.organizationId)

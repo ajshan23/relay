@@ -36,6 +36,7 @@ import {
 } from "./access";
 import { draftReply } from "./draft";
 import { startBody, startConversation } from "./start";
+import { chatState } from "./state";
 
 export { reachableBranches } from "./access";
 
@@ -124,35 +125,7 @@ export function conversationRoutes(ctx: AppContext) {
   const mentioned = (userId: string) =>
     sql`exists (select 1 from ${schema.mention} mn where mn.conversation_id = "conversation"."id" and mn.user_id = ${userId} and mn.read_at is null)`;
 
-  /** The newest real message ("inbound:contact", "outbound:ai_agent"…): notes, reactions and imported phone history aside. */
-  const lastReal = sql`(
-    select m.direction::text || ':' || m.sender_type::text from ${schema.message} m
-    where m.conversation_id = ${cv.id} and m.type not in ('note', 'reaction')
-      and coalesce(m.content ->> 'via', '') <> 'phone_app_history'
-    order by m.sent_at desc limit 1
-  )`;
-  /** The AI agent handed the chat over and no teammate has written to the customer since. */
-  const handoffPending = sql`exists (
-    select 1 from ${schema.message} h
-    where h.conversation_id = ${cv.id} and h.type = 'note' and h.sender_type = 'ai_agent'
-      and ((h.content -> 'handoff') is not null or h.content ->> 'text' ~ ' handed this (chat|call) over:')
-      and h.sent_at > coalesce((
-        select max(p.sent_at) from ${schema.message} p
-        where p.conversation_id = ${cv.id} and p.direction = 'outbound' and p.sender_type = 'user' and p.type <> 'note'
-      ), '-infinity'::timestamp)
-  )`;
-  /**
-   * Who has an open direct chat right now: "ai" (an AI agent is answering it), "needs_you" (the
-   * customer is waiting for a person: they wrote last, or the agent handed over and nobody has replied
-   * yet) or "done" (the agent answered and finished). Null otherwise, and for groups and closed chats.
-   */
-  const aiState = sql<"ai" | "needs_you" | "done" | null>`(case
-    when ${cv.kind} <> 'direct' or ${cv.status} <> 'open' then null
-    when ${cv.aiAgentId} is not null then 'ai'
-    when ${cv.automationRunId} is not null then null
-    when ${lastReal} like 'inbound:%' or ${handoffPending} then 'needs_you'
-    when ${lastReal} = 'outbound:ai_agent' then 'done'
-  end)`;
+  const { aiState } = chatState;
 
   function viewFilter(view: View, userId: string) {
     switch (view) {

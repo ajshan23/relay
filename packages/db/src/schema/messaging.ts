@@ -146,6 +146,8 @@ export const conversation = pgTable(
     }),
     groupId: text("group_id").references(() => channelGroup.id, { onDelete: "cascade" }),
     status: conversationStatus("status").notNull().default("open"),
+    /** When it was last closed (Insights: closed per day); null while open. */
+    closedAt: timestamp("closed_at"),
     /** The teammate handling it. Null: unassigned. */
     assignedUserId: text("assigned_user_id").references(() => user.id, { onDelete: "set null" }),
     /** The newest message in short form, for the conversation list. Kept current on every new message. */
@@ -247,6 +249,8 @@ export const message = pgTable(
   (t) => [
     uniqueIndex("message_account_external_uidx").on(t.channelAccountId, t.externalId),
     index("message_conversation_idx").on(t.conversationId, t.sentAt),
+    // Insights and Today: a business's messages over a period.
+    index("message_org_sent_idx").on(t.organizationId, t.sentAt),
     index("message_broadcast_idx").on(t.broadcastId),
     uniqueIndex("message_automation_step_uidx")
       .on(t.automationStepKey)

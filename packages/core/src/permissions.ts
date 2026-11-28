@@ -130,6 +130,11 @@ export const permissionGroups = [
     ],
   },
   {
+    id: "insights",
+    label: "Insights",
+    permissions: [{ key: "reports.view", label: "See Insights and the Look back digest" }],
+  },
+  {
     id: "company",
     label: "Company",
     permissions: [
@@ -212,6 +217,7 @@ const managerPermissions: Permission[] = [
   "groups.manage",
   "branches.edit",
   "branches.people",
+  "reports.view",
 ];
 
 export const builtInRoles: Record<
