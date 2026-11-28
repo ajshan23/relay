@@ -20,6 +20,8 @@ export function db(): Sql {
     g.kairosDashSql = postgres(url, {
       max: 4,
       prepare: !/:6543(\/|$)/.test(url),
+      // One query at a time per connection through the pooler (pipelined queries can lose their answers).
+      ...(/:6543(\/|$)/.test(url) ? { max_pipeline: 1 } : {}),
       onnotice: () => {},
       connection: { application_name: "kairos-dashboard" },
     });

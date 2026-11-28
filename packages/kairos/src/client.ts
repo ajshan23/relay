@@ -47,8 +47,10 @@ export function createKairos(options: KairosOptions) {
     options.sql ??
     postgres(options.databaseUrl ?? "", {
       max: options.maxConnections ?? 10,
-      // Through a transaction-mode pooler (port 6543), prepared statements can't follow the session.
+      // Through a transaction-mode pooler (port 6543), prepared statements can't follow the session, and
+      // queries pipelined on one connection can lose their answers: one query at a time there.
       prepare: !/:6543(\/|$)/.test(options.databaseUrl ?? ""),
+      ...(/:6543(\/|$)/.test(options.databaseUrl ?? "") ? { max_pipeline: 1 } : {}),
       onnotice: () => {},
       connection: { application_name: "kairos" },
     });

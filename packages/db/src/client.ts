@@ -21,9 +21,15 @@ export type DbOptions = {
 };
 
 export function createDb(url: string, opts: DbOptions = {}) {
+  const pooler = isTransactionPooler(url);
   const sql = postgres(url, {
     max: 10,
-    prepare: !isTransactionPooler(url),
+    prepare: !pooler,
+    // No pipelining through a transaction pooler: several queries sent back to back on one connection can be
+    // routed to different database connections there, and the answers never come. On 2026-11-28 pages that
+    // ask many things at once (Today, Plan & usage) hung until the time limit. One query at a time per
+    // connection; the rest wait for a free one.
+    ...(pooler ? { max_pipeline: 1 } : {}),
     // Close connections idle for 20 s and check live ones every 30 s. The network to the pooler drops
     // long-idle connections without a word, and a query sent on one waits for ever: on 2026-11-28 the
     // live API stopped answering anything that touched the database after a few quiet hours.
