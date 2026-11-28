@@ -12,8 +12,26 @@ export function isTransactionPooler(url: string): boolean {
   return /:6543(\/|$)/.test(url) || /[?&]pgbouncer=true/.test(url);
 }
 
-export function createDb(url: string) {
-  const sql = postgres(url, { max: 10, prepare: !isTransactionPooler(url) });
+export type DbOptions = {
+  /**
+   * Seconds a query may wait for a connection and then run before it fails (the API, so a request
+   * answers with an error instead of hanging). Unset: no limit (the worker's long jobs).
+   */
+  queryTimeout?: number;
+};
+
+export function createDb(url: string, opts: DbOptions = {}) {
+  const sql = postgres(url, {
+    max: 10,
+    prepare: !isTransactionPooler(url),
+    // Close connections idle for 20 s and check live ones every 30 s. The network to the pooler drops
+    // long-idle connections without a word, and a query sent on one waits for ever: on 2026-11-28 the
+    // live API stopped answering anything that touched the database after a few quiet hours.
+    idle_timeout: 20,
+    keep_alive: 30,
+    connect_timeout: 10,
+    ...(opts.queryTimeout ? { query_timeout: opts.queryTimeout, queue_timeout: opts.queryTimeout } : {}),
+  });
   const db = drizzle(sql, { schema });
   return { db, sql };
 }

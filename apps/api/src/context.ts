@@ -7,7 +7,8 @@ import { Redis } from "ioredis";
 /** Long-lived connections, created once at startup and passed to modules. */
 export function createContext() {
   const config = env();
-  const { db, sql } = createDb(config.DATABASE_URL);
+  // A request never hangs on the database: after a minute it fails with an error instead.
+  const { db, sql } = createDb(config.DATABASE_URL, { queryTimeout: 60 });
   // Queues keep their own connection: BullMQ needs one that waits for Redis rather than failing.
   // Adds go through enqueue() (lib/enqueue.ts) so a request never waits on it.
   const queueConnection = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
