@@ -41,6 +41,7 @@ export function LiveUpdates() {
         lists.stale = false;
         void qc.invalidateQueries({ queryKey: keys.lists() });
         void qc.invalidateQueries({ queryKey: ["inbox", "counts"] });
+        void qc.invalidateQueries({ queryKey: ["inbox", "today"] });
       }
       for (const id of changed) {
         // The open chat: only its newest messages are fetched and merged in (one small request).

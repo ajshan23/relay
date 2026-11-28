@@ -1,5 +1,8 @@
-import { SectionPlaceholder } from "@/components/shell/section-placeholder";
+import { TodayPage } from "@/components/today/today-page";
 
-export default function Page({ searchParams }: PageProps<"/today">) {
-  return <SectionPlaceholder id="today" searchParams={searchParams} />;
+/** Driven by the URL (?view=) and live data: nothing to prerender. */
+export const instant = false;
+
+export default function Page() {
+  return <TodayPage />;
 }

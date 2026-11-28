@@ -329,7 +329,11 @@ describe("insights", () => {
     assert.equal(t.teamChats, 2);
     assert.equal(t.aiOnly, 1);
     assert.equal(t.handoffs, 1);
-    assert.equal(t.newContacts, 4, "the history chat's contact is new too, even though its messages don't count");
+    assert.equal(
+      t.newContacts,
+      4,
+      "the history chat's contact is new too, even though its messages don't count",
+    );
     assert.equal(t.bookings, 1);
     assert.equal(t.aiBookings, 1);
     assert.equal(t.closed, 1);

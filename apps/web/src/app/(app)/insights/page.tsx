@@ -1,5 +1,8 @@
-import { SectionPlaceholder } from "@/components/shell/section-placeholder";
+import { InsightsPage } from "@/components/insights/insights-page";
 
-export default function Page({ searchParams }: PageProps<"/insights">) {
-  return <SectionPlaceholder id="insights" searchParams={searchParams} />;
+/** Driven by the URL (?view=, ?from=&to=) and live data: nothing to prerender. */
+export const instant = false;
+
+export default function Page() {
+  return <InsightsPage />;
 }

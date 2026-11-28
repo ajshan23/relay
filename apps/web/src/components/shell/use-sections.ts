@@ -12,6 +12,7 @@ const sectionNeeds: Partial<Record<SectionId, Permission[]>> = {
   agents: ["agent.view"],
   automations: ["automations.view"],
   broadcasts: ["broadcasts.view"],
+  insights: ["reports.view"],
 };
 
 /** Which sections of the app this person can open in the active branch. */
