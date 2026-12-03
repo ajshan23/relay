@@ -108,7 +108,7 @@ describe("The agent on a call", () => {
       1,
     );
     const p = voicePrompt(agent, { history: h, facts: { City: "Dubai" } });
-    assert.match(p, /## Earlier with this customer\n[^]*don't ask it again[^]*I run a restaurant/);
+    assert.match(p, /## Earlier with this customer\n[\s\S]*don't ask it again[\s\S]*I run a restaurant/);
     assert.match(p, /## About the caller\n- City: Dubai/);
     assert.doesNotMatch(voicePrompt(agent), /Earlier with this customer|About the caller/);
   });
