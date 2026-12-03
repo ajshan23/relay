@@ -13,6 +13,7 @@ const tabs = [
   { href: "/settings/templates", label: "Templates" },
   { href: "/settings/quick-replies", label: "Quick replies" },
   { href: "/settings/broadcasts", label: "Broadcasts" },
+  { href: "/settings/developers", label: "API keys" },
 ] as const;
 
 /**
@@ -24,7 +25,7 @@ export function SettingsTabs() {
   const pathname = usePathname();
   return (
     <nav aria-label="Settings" className="border-b border-border px-5 sm:px-8 md:hidden">
-      <ul className="-mb-px flex gap-5">
+      <ul className="scroll-thin -mb-px flex gap-5 overflow-x-auto">
         {tabs.map((tab) => {
           const active = pathname === tab.href || pathname.startsWith(`${tab.href}/`);
           return (
@@ -33,7 +34,7 @@ export function SettingsTabs() {
                 href={tab.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "inline-flex h-10 items-center border-b-2 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50",
+                  "inline-flex h-10 items-center whitespace-nowrap border-b-2 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50",
                   active
                     ? "border-primary text-foreground"
                     : "border-transparent text-muted-foreground hover:text-foreground",

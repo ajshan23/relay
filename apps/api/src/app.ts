@@ -20,6 +20,8 @@ import { contactImportRoutes } from "./modules/contacts/imports";
 import { contactListRoutes } from "./modules/contacts/lists";
 import { contactFieldRoutes, contactRoutes, contactViewRoutes, tagRoutes } from "./modules/contacts/routes";
 import { conversationRoutes } from "./modules/conversations/routes";
+import { developerGraphRoutes } from "./modules/developers/graph";
+import { developerKeyRoutes } from "./modules/developers/keys";
 import { fileRoutes } from "./modules/files/routes";
 import { groupRoutes } from "./modules/groups/routes";
 import { healthRoutes } from "./modules/health/routes";
@@ -68,6 +70,9 @@ export function createApp(ctx: AppContext) {
   app.route("/api/bookings", bookingRoutes(ctx));
   app.route("/api/catalog", catalogRoutes(ctx));
   app.route("/api/settings", settingsRoutes(ctx));
+  app.route("/api/developers/keys", developerKeyRoutes(ctx));
+  // The developer API: Meta's Cloud API paths with a Relay key instead of a Meta token (no session).
+  app.route("/api/graph", developerGraphRoutes(ctx));
   const insights = insightsRoutes(ctx);
   app.route("/api/insights", insights.insights);
   app.route("/api/today", insights.today);

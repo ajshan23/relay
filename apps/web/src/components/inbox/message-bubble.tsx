@@ -418,14 +418,27 @@ function Body({
   const common = { variant, timestamp: clockTime(m.sentAt), status: tickStatus(m), showTail: last } as const;
   const quote = quoteOf(m);
 
-  // Media still downloading (or failed) shows a calm note in a normal bubble.
+  // Media still downloading (or failed) shows a calm note in a normal bubble. Files an app sent through
+  // the developer API have no copy in Relay, so the bubble says what went out instead.
   const pendingMedia = (what: string) => (
     <ChatBubble {...common}>
       {quote}
-      <span className="flex items-center gap-2 text-wa-text-secondary">
-        <Icon name={file?.status === "failed" ? "alert" : "loading"} size="sm" />
-        {file?.status === "failed" ? `${what} couldn't be downloaded` : `Getting the ${what.toLowerCase()}…`}
-      </span>
+      {c.notStored === true ? (
+        <span className="flex flex-col gap-1">
+          <span className="flex items-center gap-2 text-wa-text-secondary">
+            <Icon name="attach" size="sm" />
+            {str(media?.fileName) ?? what} sent by an app
+          </span>
+          {caption ? <MessageText text={caption} /> : null}
+        </span>
+      ) : (
+        <span className="flex items-center gap-2 text-wa-text-secondary">
+          <Icon name={file?.status === "failed" ? "alert" : "loading"} size="sm" />
+          {file?.status === "failed"
+            ? `${what} couldn't be downloaded`
+            : `Getting the ${what.toLowerCase()}…`}
+        </span>
+      )}
     </ChatBubble>
   );
 
@@ -546,6 +559,7 @@ function Body({
         );
       }
     case "document": {
+      if (c.notStored === true) return pendingMedia("Document");
       const name = str(media?.fileName) ?? file?.fileName ?? "Document";
       return (
         <FileAttachmentBubble

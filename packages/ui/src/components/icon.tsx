@@ -49,6 +49,7 @@ import {
   Image,
   Inbox,
   Info,
+  KeyRound,
   Lightbulb,
   Link,
   ListFilter,
@@ -220,6 +221,7 @@ export const icons = {
   loading: LoaderCircle,
   star: Star,
   lock: Lock,
+  key: KeyRound,
   zap: Zap,
 
   // People

@@ -482,6 +482,10 @@ const settingsGroups = [
       { label: "Broadcasts", href: "/settings/broadcasts" },
     ],
   },
+  {
+    label: "Developers",
+    items: [{ label: "API keys", href: "/settings/developers" }],
+  },
 ];
 
 function SettingsSubMenu({ pathname, onClose }: { pathname: string; onClose: () => void }) {

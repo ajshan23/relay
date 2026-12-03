@@ -59,6 +59,41 @@ export async function startConversation(
   if (channel.type !== "whatsapp")
     return no(422, "not_supported", "Starting chats is available on WhatsApp numbers for now.");
 
+  return ensureDirectChat(ctx.db, {
+    orgId: access.orgId,
+    branchId,
+    channel,
+    contactId: body.contactId,
+    phone: body.phone,
+    name: body.name,
+    assignedUserId: access.userId,
+  });
+}
+
+/**
+ * Finds or creates the contact, their WhatsApp identity and the direct chat on `channel`, without
+ * permission checks (callers check first). Also used by the developer API, which sends as no one.
+ */
+export async function ensureDirectChat(
+  db: AppContext["db"],
+  opts: {
+    orgId: string;
+    branchId: string;
+    channel: typeof schema.channelAccount.$inferSelect;
+    contactId?: string;
+    phone?: string;
+    name?: string;
+    /** Who a new chat is assigned to; null leaves it unassigned. */
+    assignedUserId: string | null;
+    /** How a new contact arrived (contact.source). */
+    source?: string;
+    /** A new chat starts closed when nobody needs to look at it (developer API sends, like codes). */
+    newChatStatus?: "open" | "closed";
+  },
+): Promise<StartResult> {
+  const { orgId, branchId, channel } = opts;
+  const access = { orgId, userId: opts.assignedUserId };
+  const body = { contactId: opts.contactId, phone: opts.phone, name: opts.name };
   // The contact: the one picked, or the branch's contact with this number, or a new one.
   const ct = schema.contact;
   let contact: { id: string; phone: string | null; name: string | null } | undefined;
@@ -80,9 +115,14 @@ export async function startConversation(
       .limit(1);
     if (!contact) {
       const id = newId("contact");
-      await db
-        .insert(ct)
-        .values({ id, organizationId: access.orgId, branchId, phone: digits, name: body.name || null });
+      await db.insert(ct).values({
+        id,
+        organizationId: access.orgId,
+        branchId,
+        phone: digits,
+        name: body.name || null,
+        ...(opts.source ? { source: opts.source } : {}),
+      });
       contact = { id, phone: digits, name: body.name || null };
     }
   }
@@ -156,7 +196,7 @@ export async function startConversation(
       kind: "direct",
       contactId: identity.contactId,
       contactIdentityId: identity.id,
-      status: "open",
+      status: opts.newChatStatus ?? "open",
       assignedUserId: access.userId,
     })
     .onConflictDoNothing()

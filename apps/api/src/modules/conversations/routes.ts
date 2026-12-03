@@ -955,7 +955,14 @@ export function conversationRoutes(ctx: AppContext) {
               ? { kind: "user", id: m.senderUserId, name: m.senderUserName }
               : m.senderType === "ai_agent"
                 ? { kind: "ai_agent", id: m.senderAgentId, name: m.senderAgentName ?? "AI agent" }
-                : { kind: m.senderType, id: null, name: null },
+                : (m.content as { api?: { keyId?: string; keyName?: string } }).api
+                  ? {
+                      // Sent by an app through the developer API (Settings → Developers).
+                      kind: "api",
+                      id: (m.content as { api: { keyId?: string } }).api.keyId ?? null,
+                      name: `API · ${(m.content as { api: { keyName?: string } }).api.keyName ?? "key"}`,
+                    }
+                  : { kind: m.senderType, id: null, name: null },
         type: m.type,
         content: m.content,
         status: m.status,

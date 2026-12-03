@@ -135,6 +135,11 @@ export const permissionGroups = [
     permissions: [{ key: "reports.view", label: "See Insights and the Look back digest" }],
   },
   {
+    id: "developers",
+    label: "Developers",
+    permissions: [{ key: "developers.manage", label: "Create and revoke API keys", company: true }],
+  },
+  {
     id: "company",
     label: "Company",
     permissions: [

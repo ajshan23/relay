@@ -32,6 +32,7 @@ export const settingsNeeds: Record<string, Permission[] | undefined> = {
   "/settings/plan": ["usage.view"],
   "/settings/channels": ["numbers.view"],
   "/settings/templates": ["templates.view"],
+  "/settings/developers": ["developers.manage"],
 };
 
 export function useSettingsAccess() {

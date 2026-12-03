@@ -10,6 +10,7 @@ export * from "./calls";
 export * from "./catalog";
 export * from "./channels";
 export * from "./contacts";
+export * from "./developers";
 export * from "./email";
 export * from "./groups";
 export * from "./messaging";

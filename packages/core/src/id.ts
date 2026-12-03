@@ -35,6 +35,7 @@ export const idPrefixes = {
   contactOptOut: "opt",
   mention: "men",
   quickReply: "qr",
+  apiKey: "key",
   storedFile: "file",
   broadcast: "bc",
   broadcastRecipient: "bcr",
