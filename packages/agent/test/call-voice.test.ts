@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { realtimeCostMicros, realtimeCredits, realtimeSession, voicePrompt } from "../src/voice";
+import {
+  callModelFrom,
+  realtimeCostMicros,
+  realtimeCredits,
+  realtimeSession,
+  transcriptionHints,
+  voicePrompt,
+} from "../src/voice";
 
 const agent = {
   name: "Mira",
@@ -36,6 +43,70 @@ describe("The agent on a call", () => {
       ["search_knowledge", "hand_to_person", "end_call"],
     );
     assert.equal(realtimeSession({ instructions: "hi", voice: "nope" }).audio.output.voice, "marin");
+  });
+
+  it("says it can't book when there are no booking tools, and never re-asks what was said", () => {
+    const p = voicePrompt(agent);
+    assert.match(p, /You can't book or change anything on this call: never say you can/);
+    assert.match(p, /never ask for something they already said/);
+    assert.match(p, /"I have a restaurant" answers what kind of business they run/);
+    assert.match(p, /written for WhatsApp chat/);
+    assert.doesNotMatch(p, /## Bookings|find_times/);
+  });
+
+  it("books on the call when the branch takes bookings", () => {
+    const booking = {
+      services: [{ variantId: "var_demo", title: "FlowFlex demo call", durationMinutes: 30 }],
+      timezone: "the customer's own time (Bahrain, Asia/Bahrain)",
+    };
+    const p = voicePrompt(agent, { booking });
+    assert.match(p, /## Bookings/);
+    assert.match(p, /Only after they say yes, use book_time/);
+    assert.match(p, /the customer's own time \(Bahrain, Asia\/Bahrain\)/);
+    assert.match(p, /A caller who wants to book is not a reason to hand over/);
+    assert.doesNotMatch(p, /You can't book/);
+    const s = realtimeSession({ instructions: p, voice: "marin", booking });
+    assert.deepEqual(
+      s.tools.map((t) => t.name),
+      [
+        "search_knowledge",
+        "hand_to_person",
+        "end_call",
+        "find_times",
+        "book_time",
+        "my_bookings",
+        "move_booking",
+        "cancel_booking",
+        "invite_to_booking",
+      ],
+    );
+    assert.match(JSON.stringify(s.tools[3]), /var_demo = FlowFlex demo call \(30 min\)/);
+    // No services: no booking tools.
+    assert.equal(
+      realtimeSession({ instructions: p, voice: "marin", booking: { ...booking, services: [] } }).tools
+        .length,
+      3,
+    );
+  });
+
+  it("gives the transcriber the language and the words that come up", () => {
+    assert.deepEqual(transcriptionHints({ languages: ["English"], words: ["Lumen", "Mira", "Lumen"] }), {
+      language: "en",
+      prompt:
+        "A WhatsApp phone call with a business. The caller speaks English. Words that may come up: Lumen, Mira.",
+    });
+    const many = transcriptionHints({ languages: ["English", "Arabic", "Hindi"] });
+    assert.equal(many.language, undefined);
+    assert.match(many.prompt, /English or Arabic or Hindi/);
+    const s = realtimeSession({ instructions: "hi", voice: "marin", transcription: many });
+    assert.equal(s.audio.input.transcription.model, "gpt-4o-transcribe");
+    assert.equal(s.audio.input.transcription.prompt, many.prompt);
+  });
+
+  it("picks the call model from VOICE_MODEL only when Relay knows it", () => {
+    assert.equal(callModelFrom({}), "gpt-realtime-2.1-mini");
+    assert.equal(callModelFrom({ VOICE_MODEL: "gpt-realtime-2.1" }), "gpt-realtime-2.1");
+    assert.equal(callModelFrom({ VOICE_MODEL: "made-up" }), "gpt-realtime-2.1-mini");
   });
 
   it("prices a call and counts a credit per started minute", () => {

@@ -1866,7 +1866,27 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     if (c) await announce(c);
   }
 
-  return { run, startRun, canTake, maybeStartUnclaimed, release };
+  /**
+   * For the agent answering a WhatsApp call: the same booking tools as in chat (bound to the caller's
+   * chat, times in their own timezone) and a way to send them a WhatsApp message (the confirmation with
+   * the meeting link). The call opened the chat's reply window, so the message can go out.
+   */
+  async function callHelpers(input: Omit<AgentRunInput, "source" | "trigger">) {
+    const agent = await loadAgent(input.agentId, input.organizationId);
+    if (!agent) return null;
+    const runInput: AgentRunInput = { ...input, source: "unclaimed", trigger: null };
+    const runCtx = await liveContext(runInput, agent);
+    return {
+      booking: bookingDeps(agent, runCtx) ?? null,
+      sendText: (stepKey: string, text: string) => sendText(runInput, agent, stepKey, text),
+    };
+  }
+
+  return { run, startRun, canTake, maybeStartUnclaimed, release, callHelpers };
 }
+
+export type CallHelpers = NonNullable<
+  Awaited<ReturnType<ReturnType<typeof createAgentRuntime>["callHelpers"]>>
+>;
 
 export type AgentRuntime = ReturnType<typeof createAgentRuntime>;

@@ -70,6 +70,8 @@ const schema = z.object({
    * for it, "40000-40100".
    */
   VOICE_PUBLIC_IP: z.string().optional(),
+  /** The Realtime model the AI agent talks with on calls (default gpt-realtime-2.1-mini; or gpt-realtime-2.1). */
+  VOICE_MODEL: z.string().optional(),
   /** People who run Relay itself (comma-separated emails): they see /admin and set businesses' plans. */
   PLATFORM_ADMIN_EMAILS: z.string().optional(),
   VOICE_PORT_RANGE: z

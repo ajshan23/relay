@@ -1,11 +1,17 @@
 import {
   type AgentProfile,
+  type BookingDeps,
+  type CallBooking,
+  callModelFrom,
+  callToolNames,
   type Embedder,
+  type RunContext,
   realtimeCostMicros,
   realtimeCredits,
-  realtimeModel,
   realtimeSession,
   searchTerms,
+  serviceOf,
+  transcriptionHints,
   voicePrompt,
 } from "@relay/agent";
 import { answerCall, type CallRecording, createGraphClient, terminateCall } from "@relay/channels";
@@ -13,6 +19,7 @@ import { messagePreview, newId, type Publisher, publishInboxEvent } from "@relay
 import { withinAgentHours } from "@relay/core/agents";
 import { aiCredits, and, type createDb, eq, planOf, recordAiUsage, schema, searchKnowledge } from "@relay/db";
 import type { Job, Queue } from "bullmq";
+import type { CallHelpers } from "../../agent/runtime";
 import { accountRef } from "../../channels/registry";
 import type { MediaJob } from "../../channels/webhooks";
 import { type BridgeEnd, type BridgeLine, startBridge } from "./bridge";
@@ -33,7 +40,119 @@ export type VoiceAnswerEnv = {
   META_APP_ID?: string;
   VOICE_PUBLIC_IP?: string;
   VOICE_PORT_RANGE?: string;
+  /** The Realtime model for calls (default gpt-realtime-2.1-mini; gpt-realtime-2.1 hears and remembers better, ~3× the cost). */
+  VOICE_MODEL?: string;
 };
+
+/** What a booking tool returned, as the code reads it for the WhatsApp confirmation. */
+type Booked = {
+  reference?: string;
+  service?: string;
+  when?: string;
+  time?: string;
+  ourTime?: string;
+  meetLink?: string;
+};
+
+/** The WhatsApp message after the agent booked (or moved) on a call: the details and the meeting link. */
+export function bookingConfirmation(b: Booked, moved = false): string {
+  return [
+    `${b.service ?? "Your booking"} is ${moved ? "moved" : "booked"} ✅`,
+    "",
+    b.when ? `📅 ${b.when}` : "",
+    b.time ? `🕚 ${b.time}${b.ourTime ? ` (${b.ourTime})` : ""}` : "",
+    b.meetLink ? `🔗 Google Meet: ${b.meetLink}` : "",
+    b.reference ? `Reference: ${b.reference}` : "",
+  ]
+    .filter((l, i) => l || i === 1)
+    .join("\n")
+    .trim();
+}
+
+/**
+ * Runs one of the booking tools for a call. Errors (a time just taken, an unknown service) go back to
+ * the model as its output, so it can say so and offer other times.
+ */
+export async function runCallBookingTool(
+  name: string,
+  args: Record<string, unknown>,
+  o: {
+    booking: BookingDeps;
+    ctx: RunContext;
+    /** Sends the caller a WhatsApp message (the confirmation); its result is reported to the model. */
+    sendText: (key: string, text: string) => Promise<{ ok: boolean; reason?: string }>;
+  },
+): Promise<unknown> {
+  const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string).trim() : "");
+  const variant = () => {
+    const s = serviceOf(o.booking.services, str("service"));
+    if (!s) throw new Error("That isn't one of the services that can be booked. Use an id from the list.");
+    return s.variantId;
+  };
+  const confirm = async (key: string, result: unknown, moved: boolean) => {
+    const sent = await o.sendText(key, bookingConfirmation(result as Booked, moved)).catch(() => ({
+      ok: false,
+      reason: "failed",
+    }));
+    return {
+      ...(result as object),
+      whatsapp: sent.ok
+        ? "The details and meeting link were just sent to their WhatsApp."
+        : "The WhatsApp message couldn't be sent: tell them the day and time clearly instead.",
+    };
+  };
+  try {
+    switch (name) {
+      case callToolNames.findTimes: {
+        const part = str("partOfDay");
+        return await o.booking.findTimes(
+          {
+            variantId: variant(),
+            ...(str("date") ? { date: str("date") } : {}),
+            ...(part === "morning" || part === "afternoon" || part === "evening" ? { partOfDay: part } : {}),
+          },
+          o.ctx,
+        );
+      }
+      case callToolNames.book: {
+        const party = Number(args.partySize);
+        const res = await o.booking.book(
+          {
+            variantId: variant(),
+            date: str("date"),
+            time: str("time"),
+            ...(Number.isInteger(party) && party > 0 ? { partySize: party } : {}),
+            ...(str("notes") ? { notes: str("notes").slice(0, 300) } : {}),
+          },
+          o.ctx,
+        );
+        const ref = (res as Booked).reference ?? `${str("date")}_${str("time")}`;
+        return await confirm(`call_booking:${ref}`, res, false);
+      }
+      case callToolNames.myBookings:
+        return await o.booking.myBookings(o.ctx);
+      case callToolNames.move: {
+        const res = await o.booking.move(
+          { reference: str("reference"), date: str("date"), time: str("time") },
+          o.ctx,
+        );
+        return await confirm(
+          `call_booking:${str("reference")}:moved:${str("date")}_${str("time")}`,
+          res,
+          true,
+        );
+      }
+      case callToolNames.cancel:
+        return await o.booking.cancel({ reference: str("reference") }, o.ctx);
+      case callToolNames.invite:
+        return await o.booking.invite({ reference: str("reference"), email: str("email") }, o.ctx);
+      default:
+        return { error: `unknown tool ${name}` };
+    }
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
 
 /**
  * The AI agent answers a ringing WhatsApp call by voice (OpenAI Realtime, through the bridge). The call
@@ -46,6 +165,7 @@ export function createVoiceAnswer({
   env,
   embed,
   monthlyCredits,
+  callHelpers,
 }: {
   db: Db;
   redis: Publisher;
@@ -53,7 +173,19 @@ export function createVoiceAnswer({
   env: VoiceAnswerEnv;
   embed: Embedder | null;
   monthlyCredits: number;
+  /** The chat agent's booking tools and WhatsApp sending, for the caller's chat (null: none on calls). */
+  callHelpers?:
+    | ((input: {
+        agentId: string;
+        organizationId: string;
+        branchId: string;
+        channelAccountId: string;
+        conversationId: string;
+        contactId: string;
+      }) => Promise<CallHelpers | null>)
+    | null;
 }) {
+  const realtimeModel = callModelFrom(env);
   const graph = createGraphClient({
     baseUrl: env.META_GRAPH_URL,
     version: env.META_GRAPH_VERSION,
@@ -175,6 +307,34 @@ export function createVoiceAnswer({
       hour: "2-digit",
       minute: "2-digit",
     }).format(new Date());
+    // Booking on the call: the same tools as in chat, bound to the caller's chat.
+    const helpers =
+      callHelpers && claimed.contactId
+        ? await callHelpers({
+            agentId: agent.id,
+            organizationId: claimed.organizationId,
+            branchId: claimed.branchId,
+            channelAccountId: claimed.channelAccountId,
+            conversationId: claimed.conversationId,
+            contactId: claimed.contactId,
+          }).catch((err) => {
+            console.warn(`[calls] booking tools for ${claimed.id}: ${(err as Error).message}`);
+            return null;
+          })
+        : null;
+    const booking: CallBooking | null = helpers?.booking?.services.length
+      ? { services: helpers.booking.services, timezone: helpers.booking.timezone }
+      : null;
+    const runCtx: RunContext = {
+      orgId: claimed.organizationId,
+      branchId: claimed.branchId,
+      agentId: agent.id,
+      conversationId: claimed.conversationId,
+      contactId: claimed.contactId,
+      mode: "live",
+      timezone,
+      now: new Date(),
+    };
     const settings = account.settings.callRecording;
     const record: CallRecording | null =
       settings?.enabled && plan.features.callRecording
@@ -260,8 +420,14 @@ export function createVoiceAnswer({
         portRange: ports && ports.length === 2 ? ports : undefined,
         openaiKey: env.OPENAI_API_KEY,
         session: realtimeSession({
-          instructions: voicePrompt(profile, { contactName: contact?.name, now }),
+          instructions: voicePrompt(profile, { contactName: contact?.name, now, booking }),
           voice: agent.callVoice,
+          model: realtimeModel,
+          booking,
+          transcription: transcriptionHints({
+            languages: agent.languages,
+            words: [org.name, agent.name, "WhatsApp", ...(booking?.services.map((s) => s.title) ?? [])],
+          }),
         }),
         sendAnswer: (sdp) =>
           answerCall(graph, account.externalId, token, claimed.externalId, sdp, claimed.id, record),
@@ -330,6 +496,14 @@ export function createVoiceAnswer({
             };
           }
           if (name === "end_call") return { output: { done: true }, after: "end" };
+          if (helpers?.booking && booking)
+            return {
+              output: await runCallBookingTool(name, args, {
+                booking: helpers.booking,
+                ctx: { ...runCtx, now: new Date() },
+                sendText: helpers.sendText,
+              }),
+            };
           return { output: { error: `unknown tool ${name}` } };
         },
         // A recorded call starts with WhatsApp's announcement: the agent waits for it and ignores it.

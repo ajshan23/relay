@@ -394,6 +394,7 @@ const voiceAnswer = createVoiceAnswer({
   env: config,
   embed: config.OPENAI_API_KEY ? createEmbedder(config) : null,
   monthlyCredits: defaultMonthlyCredits,
+  callHelpers: automations.agents.callHelpers,
 });
 const media = new Worker<MediaJob>(
   queues.media,
