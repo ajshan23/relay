@@ -32,6 +32,7 @@ import { createFakeGoogle } from "../../../packages/core/test/fake-google";
 import { createPhotoReader } from "../src/agent/photos";
 import { createVoiceListener } from "../src/agent/voice";
 import { createAutomations } from "../src/automations/runtime";
+import { runCallBookingTool } from "../src/calls/voice/answer";
 
 /*
  * The AI agent end to end on the local drill database, with a scripted model (no AI provider is
@@ -1942,5 +1943,135 @@ describe("follow-ups in Google Tasks", () => {
     } finally {
       await db.delete(schema.taskConnection).where(eq(schema.taskConnection.id, `tsc_${T}`));
     }
+  });
+});
+
+describe("Mira on a call, with the chat's context", () => {
+  /** A call entry in the chat, with its call row (a transcript, and a summary when given). */
+  async function callIn(
+    chat: { contactId: string; conversationId: string },
+    o: { transcript?: string; summary?: string; status: "ended" | "connecting" },
+  ) {
+    const messageId = `msg_${T}_${++msgSeq}`;
+    const callId = `call_${T}_${msgSeq}`;
+    await db.insert(schema.message).values({
+      id: messageId,
+      organizationId: ids.org,
+      conversationId: chat.conversationId,
+      channelAccountId: ids.channel,
+      direction: "inbound",
+      senderType: "contact",
+      type: "call",
+      content: {
+        type: "call",
+        callId,
+        direction: "inbound",
+        status: o.status,
+        durationSec: o.status === "ended" ? 75 : null,
+        transcriptReady: !!o.transcript,
+        ...(o.summary ? { summary: o.summary } : {}),
+      },
+      status: "received",
+      sentAt: new Date(),
+    });
+    await db.insert(schema.call).values({
+      id: callId,
+      organizationId: ids.org,
+      branchId: ids.branch,
+      channelAccountId: ids.channel,
+      conversationId: chat.conversationId,
+      contactId: chat.contactId,
+      messageId,
+      externalId: `wacid.${callId}`,
+      direction: "inbound",
+      status: o.status,
+      ringingAt: new Date(),
+      ...(o.transcript
+        ? { transcript: { text: o.transcript, language: null, durationSec: 75, lines: [] } }
+        : {}),
+    });
+    return { messageId, callId };
+  }
+
+  it("knows the chat and earlier calls, books on the call and sends the details on WhatsApp", async () => {
+    const chat = await newChat();
+    await db.insert(schema.message).values({
+      id: `msg_${T}_${++msgSeq}`,
+      organizationId: ids.org,
+      conversationId: chat.conversationId,
+      channelAccountId: ids.channel,
+      direction: "inbound",
+      senderType: "contact",
+      type: "text",
+      content: { type: "text", text: "I run a restaurant with two branches" },
+      status: "received",
+      sentAt: new Date(Date.now() - 60_000),
+    });
+    // An earlier call not summarised yet, and the call now being answered.
+    await callIn(chat, {
+      status: "ended",
+      transcript: "[Customer] I want a haircut on Friday.\n[Business] Sure, let me check.",
+    });
+    const now = await callIn(chat, { status: "connecting" });
+
+    const helpers = await automations.agents.callHelpers({
+      agentId: ids.agent,
+      organizationId: ids.org,
+      branchId: ids.branch,
+      channelAccountId: ids.channel,
+      conversationId: chat.conversationId,
+      contactId: chat.contactId,
+      callMessageId: now.messageId,
+    });
+    assert.ok(helpers?.booking, "the branch takes bookings");
+    const said = helpers.lines.map((l) => `${l.from}: ${l.text}`);
+    assert.equal(said.length, 2, "the call being answered is left out");
+    assert.equal(said[0], "customer: I run a restaurant with two branches");
+    assert.match(
+      said[1] ?? "",
+      /What was said \("Business" is us\): \[Customer\] I want a haircut on Friday/,
+    );
+
+    const ctx = {
+      orgId: ids.org,
+      branchId: ids.branch,
+      agentId: ids.agent,
+      conversationId: chat.conversationId,
+      contactId: chat.contactId,
+      mode: "live" as const,
+      timezone: helpers.timezone,
+      now: new Date(),
+    };
+    const free = (await runCallBookingTool(
+      "find_times",
+      { service: catalog.haircut, date: tomorrow },
+      { booking: helpers.booking, ctx, sendText: helpers.sendText },
+    )) as { times: { date: string; time: string }[] };
+    const slot = free.times[free.times.length - 1];
+    assert.ok(slot, "free times");
+    const booked = (await runCallBookingTool(
+      "book_time",
+      {
+        service: catalog.haircut,
+        date: slot.date,
+        time: slot.time,
+        notes: "Restaurant owner, from the call",
+      },
+      { booking: helpers.booking, ctx, sendText: helpers.sendText },
+    )) as { booked: boolean; reference: string; whatsapp: string };
+    assert.equal(booked.booked, true);
+    assert.match(booked.whatsapp, /just sent to their WhatsApp/);
+    const sent = (await agentMessages(chat.conversationId)).filter((m) => m.type === "text");
+    assert.equal(sent.length, 1);
+    assert.match(
+      textOf(sent[0] as never),
+      new RegExp(`^Haircut is booked ✅[\\s\\S]*Reference: ${booked.reference}$`),
+    );
+    const [row] = await db
+      .select()
+      .from(schema.booking)
+      .where(eq(schema.booking.reference, booked.reference));
+    assert.equal(row?.bookedBy, "ai");
+    assert.equal(row?.notes, "Restaurant owner, from the call");
   });
 });

@@ -1335,7 +1335,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
   /** The last 40 readable messages, oldest first, as the model sees them. */
   async function chatLines(
     conversationId: string,
-    { hears, sees }: { hears: boolean; sees: boolean },
+    { hears, sees, exclude }: { hears: boolean; sees: boolean; exclude?: string },
   ): Promise<ChatLine[]> {
     const m = schema.message;
     const rows = await db
@@ -1349,10 +1349,33 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         replyTo: m.replyToMessageId,
       })
       .from(m)
-      .where(and(eq(m.conversationId, conversationId), ne(m.type, "reaction"), ne(m.type, "note")))
+      .where(
+        and(
+          eq(m.conversationId, conversationId),
+          ne(m.type, "reaction"),
+          ne(m.type, "note"),
+          ...(exclude ? [ne(m.id, exclude)] : []),
+        ),
+      )
       .orderBy(desc(m.sentAt), desc(m.id))
       .limit(40);
     const byId = new Map(rows.map((r) => [r.id, r]));
+    // Calls not summarised yet (it takes a minute after hanging up): what was said, from the transcript.
+    const unsummarised = rows
+      .filter((r) => r.type === "call")
+      .map((r) => r.content as Record<string, unknown>)
+      .filter((c) => !c.summary && c.transcriptReady && typeof c.callId === "string")
+      .map((c) => c.callId as string);
+    const transcripts = new Map(
+      unsummarised.length
+        ? (
+            await db
+              .select({ id: schema.call.id, transcript: schema.call.transcript })
+              .from(schema.call)
+              .where(inArray(schema.call.id, unsummarised))
+          ).map((c) => [c.id, (c.transcript as { text?: string } | null)?.text ?? ""])
+        : [],
+    );
     const lines: ChatLine[] = [];
     for (const r of rows.reverse()) {
       const content = r.content as Record<string, unknown>;
@@ -1366,10 +1389,13 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       if (r.type === "call") {
         const sec = typeof content.durationSec === "number" ? content.durationSec : null;
         const length = sec ? `, ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}` : "";
+        const said = transcripts.get(content.callId as string)?.trim();
         text =
           typeof content.summary === "string" && content.summary
             ? `[${text}${length}. Summary: ${content.summary}]`
-            : `[${text}${length}]`;
+            : said
+              ? `[${text}${length}. What was said ("Business" is us): ${said.length > 3000 ? `…${said.slice(-3000)}` : said}]`
+              : `[${text}${length}]`;
       }
       const asked = content.pendingAction as PendingAction | undefined;
       if (r.direction === "outbound" && asked)
@@ -1871,14 +1897,32 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
    * chat, times in their own timezone) and a way to send them a WhatsApp message (the confirmation with
    * the meeting link). The call opened the chat's reply window, so the message can go out.
    */
-  async function callHelpers(input: Omit<AgentRunInput, "source" | "trigger">) {
+  async function callHelpers(
+    input: Omit<AgentRunInput, "source" | "trigger"> & {
+      /** The call's own entry in the chat, left out of what was said before. */
+      callMessageId?: string | null;
+    },
+  ) {
     const agent = await loadAgent(input.agentId, input.organizationId);
     if (!agent) return null;
-    const runInput: AgentRunInput = { ...input, source: "unclaimed", trigger: null };
+    const { callMessageId, ...ids } = input;
+    const runInput: AgentRunInput = { ...ids, source: "unclaimed", trigger: null };
     const runCtx = await liveContext(runInput, agent);
+    // What was said before this call: the chat (voice notes and photos as text) and earlier calls.
+    const lines = await chatLines(input.conversationId, {
+      hears: true,
+      sees: true,
+      ...(callMessageId ? { exclude: callMessageId } : {}),
+    });
+    const facts = await contactFacts(input.contactId, agent);
     return {
       booking: bookingDeps(agent, runCtx) ?? null,
       sendText: (stepKey: string, text: string) => sendText(runInput, agent, stepKey, text),
+      /** What was said before the call, oldest first. */
+      lines,
+      /** The business's fields about the customer (by label). */
+      facts: facts.fields ?? {},
+      timezone: runCtx.timezone,
     };
   }
 

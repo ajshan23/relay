@@ -2,6 +2,7 @@ import {
   type AgentProfile,
   type BookingDeps,
   type CallBooking,
+  callHistory,
   callModelFrom,
   callToolNames,
   type Embedder,
@@ -182,6 +183,7 @@ export function createVoiceAnswer({
         channelAccountId: string;
         conversationId: string;
         contactId: string;
+        callMessageId?: string | null;
       }) => Promise<CallHelpers | null>)
     | null;
 }) {
@@ -307,7 +309,8 @@ export function createVoiceAnswer({
       hour: "2-digit",
       minute: "2-digit",
     }).format(new Date());
-    // Booking on the call: the same tools as in chat, bound to the caller's chat.
+    // Booking on the call (the same tools as in chat, bound to the caller's chat), and what was said
+    // with this customer before the call (the WhatsApp chat, earlier calls' summaries).
     const helpers =
       callHelpers && claimed.contactId
         ? await callHelpers({
@@ -317,6 +320,7 @@ export function createVoiceAnswer({
             channelAccountId: claimed.channelAccountId,
             conversationId: claimed.conversationId,
             contactId: claimed.contactId,
+            callMessageId: claimed.messageId,
           }).catch((err) => {
             console.warn(`[calls] booking tools for ${claimed.id}: ${(err as Error).message}`);
             return null;
@@ -420,7 +424,15 @@ export function createVoiceAnswer({
         portRange: ports && ports.length === 2 ? ports : undefined,
         openaiKey: env.OPENAI_API_KEY,
         session: realtimeSession({
-          instructions: voicePrompt(profile, { contactName: contact?.name, now, booking }),
+          instructions: voicePrompt(profile, {
+            contactName: contact?.name,
+            now,
+            booking,
+            history: helpers
+              ? callHistory(helpers.lines, { agentName: agent.name, timezone: helpers.timezone })
+              : "",
+            facts: helpers?.facts,
+          }),
           voice: agent.callVoice,
           model: realtimeModel,
           booking,

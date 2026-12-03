@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  callHistory,
   callModelFrom,
   realtimeCostMicros,
   realtimeCredits,
@@ -87,6 +88,29 @@ describe("The agent on a call", () => {
         .length,
       3,
     );
+  });
+
+  it("brings in the chat before the call, newest lines that fit, oldest first", () => {
+    const at = new Date("2026-12-01T08:00:00Z");
+    const lines = [
+      { from: "customer" as const, text: "old ".repeat(200), at },
+      { from: "agent" as const, text: "Your demo is booked for Thursday.", at },
+      { from: "customer" as const, text: "I run a  restaurant", at },
+    ];
+    const h = callHistory(lines, { agentName: "Mira", timezone: "Asia/Dubai" });
+    assert.equal(
+      h.split("\n").slice(1).join("\n"),
+      "[Tue 1 Dec] You (Mira): Your demo is booked for Thursday.\n[Tue 1 Dec] Customer: I run a restaurant",
+    );
+    assert.match(h.split("\n")[0] ?? "", /^\[Tue 1 Dec\] Customer: (old ){100}…$/);
+    assert.equal(
+      callHistory(lines, { agentName: "Mira", timezone: "Asia/Dubai", maxLines: 1 }).split("\n").length,
+      1,
+    );
+    const p = voicePrompt(agent, { history: h, facts: { City: "Dubai" } });
+    assert.match(p, /## Earlier with this customer\n[^]*don't ask it again[^]*I run a restaurant/);
+    assert.match(p, /## About the caller\n- City: Dubai/);
+    assert.doesNotMatch(voicePrompt(agent), /Earlier with this customer|About the caller/);
   });
 
   it("gives the transcriber the language and the words that come up", () => {
