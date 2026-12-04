@@ -182,6 +182,29 @@ describe("Template rules", () => {
     assert.ok(issues.some((m) => m.includes("full web address")));
   });
 
+  it("won't mix numbered and named details, or skip a number", () => {
+    const issues = (body: string, names: string[]) =>
+      checkTemplate(
+        {
+          name: "x",
+          content: { header: null, body, footer: null, buttons: [] },
+          variables: names.map((name) => ({ name, example: "x" })),
+        },
+        limits,
+      ).map((i) => i.message);
+    assert.ok(
+      issues("Hello {{1}}, your order for {{name}} is ready to collect now.", ["1", "name"]).some((m) =>
+        m.includes("not both"),
+      ),
+    );
+    assert.ok(
+      issues("Hello {{1}}, your order {{3}} is ready to collect now please.", ["1", "3"]).some((m) =>
+        m.includes("without gaps"),
+      ),
+    );
+    assert.deepEqual(issues("Hello {{2}}, your order {{1}} is ready to collect now please.", ["1", "2"]), []);
+  });
+
   it("makes channel-safe names", () => {
     assert.equal(slugify("Appointment reminder!"), "appointment_reminder");
     assert.equal(slugify("Café — offre spéciale"), "cafe_offre_speciale");
@@ -245,5 +268,71 @@ describe("Authentication templates", () => {
       buttonText: "Copy code",
     });
     assert.equal(parsed.definition.purpose, "login");
+  });
+});
+
+describe("Numbered details ({{1}})", () => {
+  const def: TemplateDefinition = {
+    slug: "ff_wallet_low_balance",
+    language: "en",
+    purpose: "updates",
+    content: {
+      header: { kind: "text", text: "Alert for {{1}}" },
+      body: "Low balance alert for {{1}}: your wallet has {{2}} credits left, below your limit of {{3}} credits. Recharge now.",
+      footer: null,
+      buttons: [],
+    },
+    variables: [
+      { name: "1", example: "Acme Retail" },
+      { name: "2", example: "820.50" },
+      { name: "3", example: "1,000.00" },
+    ],
+  };
+
+  it("submits them in Meta's positional format, examples in number order", () => {
+    const body = buildWhatsAppTemplate(def) as unknown as {
+      parameter_format: string;
+      components: { type: string; example?: unknown }[];
+    };
+    assert.equal(body.parameter_format, "positional");
+    assert.deepEqual(body.components.find((c) => c.type === "HEADER")?.example, {
+      header_text: ["Acme Retail"],
+    });
+    assert.deepEqual(body.components.find((c) => c.type === "BODY")?.example, {
+      body_text: [["Acme Retail", "820.50", "1,000.00"]],
+    });
+  });
+
+  it("keeps named details named", () => {
+    const body = buildWhatsAppTemplate({
+      ...def,
+      content: { ...def.content, header: null, body: "Hi {{name}}, your order is ready to collect today." },
+      variables: [{ name: "name", example: "Asha" }],
+    }) as unknown as { parameter_format: string; components: { type: string; example?: unknown }[] };
+    assert.equal(body.parameter_format, "named");
+    assert.deepEqual(body.components.find((c) => c.type === "BODY")?.example, {
+      body_text_named_params: [{ param_name: "name", example: "Asha" }],
+    });
+  });
+
+  it("reads numbered examples back from Meta", () => {
+    const parsed = parseWhatsAppTemplate({
+      id: "88",
+      name: "ff_wallet_low_balance",
+      language: "en",
+      status: "APPROVED",
+      category: "UTILITY",
+      components: [
+        {
+          type: "BODY",
+          text: "Hi {{1}}, you have {{2}} credits left.",
+          example: { body_text: [["Acme", "820"]] },
+        },
+      ],
+    });
+    assert.deepEqual(parsed.definition.variables, [
+      { name: "1", example: "Acme" },
+      { name: "2", example: "820" },
+    ]);
   });
 });

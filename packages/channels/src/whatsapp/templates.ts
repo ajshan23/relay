@@ -106,6 +106,11 @@ export function buildWhatsAppTemplate(t: TemplateDefinition, headerHandle?: stri
   const example = (n: string) => t.variables.find((v) => v.name === n)?.example ?? n;
   const components: Record<string, unknown>[] = [];
   const h = t.content.header;
+  // Numbered details ({{1}}, {{2}}) are Meta's positional format: its examples are plain lists in
+  // number order. Named details ({{customer_name}}) carry their names.
+  const all = [...(h?.kind === "text" ? namesIn(h.text) : []), ...namesIn(t.content.body)];
+  const positional = all.length > 0 && all.every((n) => /^\d+$/.test(n));
+  const inOrder = (names: string[]) => [...names].sort((a, b) => Number(a) - Number(b));
   if (h?.kind === "text") {
     const vars = namesIn(h.text);
     components.push({
@@ -113,7 +118,13 @@ export function buildWhatsAppTemplate(t: TemplateDefinition, headerHandle?: stri
       format: "TEXT",
       text: tidy(h.text),
       ...(vars.length
-        ? { example: { header_text_named_params: vars.map((n) => ({ param_name: n, example: example(n) })) } }
+        ? positional
+          ? { example: { header_text: inOrder(vars).map(example) } }
+          : {
+              example: {
+                header_text_named_params: vars.map((n) => ({ param_name: n, example: example(n) })),
+              },
+            }
         : {}),
     });
   } else if (h) {
@@ -128,7 +139,13 @@ export function buildWhatsAppTemplate(t: TemplateDefinition, headerHandle?: stri
     type: "BODY",
     text: tidy(t.content.body),
     ...(bodyVars.length
-      ? { example: { body_text_named_params: bodyVars.map((n) => ({ param_name: n, example: example(n) })) } }
+      ? positional
+        ? { example: { body_text: [inOrder(bodyVars).map(example)] } }
+        : {
+            example: {
+              body_text_named_params: bodyVars.map((n) => ({ param_name: n, example: example(n) })),
+            },
+          }
       : {}),
   });
   if (t.content.footer?.trim()) components.push({ type: "FOOTER", text: t.content.footer.trim() });
@@ -138,7 +155,7 @@ export function buildWhatsAppTemplate(t: TemplateDefinition, headerHandle?: stri
     name: t.slug,
     language: t.language,
     category: categories[t.purpose],
-    parameter_format: "named",
+    parameter_format: positional ? "positional" : "named",
     components,
   };
 }
@@ -148,7 +165,11 @@ type MetaComponent = {
   format?: string;
   text?: string;
   buttons?: { type?: string; text?: string; url?: string; phone_number?: string }[];
-  example?: { body_text_named_params?: { param_name: string; example: string }[] };
+  example?: {
+    body_text_named_params?: { param_name: string; example: string }[];
+    /** Numbered details: one list of examples, in number order. */
+    body_text?: string[][];
+  };
 };
 
 /** A template from Meta (made in WhatsApp Manager, or listed back) → Relay's shape. */
@@ -217,9 +238,13 @@ export function parseWhatsAppTemplate(t: {
     ),
   };
   const examples = body?.example?.body_text_named_params ?? [];
+  const numbered = body?.example?.body_text?.[0] ?? [];
   const variables = namesIn(bodyText).map((name) => ({
     name,
-    example: examples.find((e) => e.param_name === name)?.example ?? "",
+    example:
+      examples.find((e) => e.param_name === name)?.example ??
+      (/^\d+$/.test(name) ? numbered[Number(name) - 1] : undefined) ??
+      "",
   }));
   return {
     externalId: t.id ?? "",

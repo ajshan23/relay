@@ -206,6 +206,21 @@ export function checkTemplate(
           "Add a few more words around the details; reviewers reject messages that are mostly details.",
       });
   }
+  // Numbered details ({{1}}) and named ones ({{name}}) can't be mixed, and numbers go 1, 2, 3.
+  const numbers = vars.filter((n) => /^\d+$/.test(n));
+  if (numbers.length && numbers.length < vars.length)
+    issues.push({
+      field: "body",
+      message: "Use either numbered details ({{1}}) or named ones ({{name}}), not both.",
+    });
+  else if (
+    numbers.length &&
+    numbers
+      .map(Number)
+      .sort((a, b) => a - b)
+      .some((n, i) => n !== i + 1)
+  )
+    issues.push({ field: "body", message: "Number the details 1, 2, 3 and so on, without gaps." });
   for (const name of vars) {
     const v = t.variables.find((x) => x.name === name);
     if (!v?.example.trim())
