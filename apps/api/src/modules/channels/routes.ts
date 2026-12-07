@@ -15,7 +15,7 @@ import { requireSession } from "../auth/session";
 import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
 import { requireBranch } from "../contacts/shared";
-import { emailChannelRoutes } from "./email";
+import { emailChannelRoutes, emailMetaForBrowser } from "./email";
 import { finishSetup, runEmbeddedSignup, signupBody } from "./embedded-signup";
 import { saveWhatsAppChannel } from "./save";
 
@@ -73,6 +73,7 @@ export function channelRoutes(ctx: AppContext) {
         )
         .map((ch) => ({
           ...ch,
+          providerMeta: ch.type === "email" ? emailMetaForBrowser(ch.providerMeta) : ch.providerMeta,
           branchIds: [ch.branchId],
           /** Whether this kind of channel can show customers read receipts and "typing…". */
           canShowRead: !!registry().get(ch.type)?.capabilities.readReceipts,

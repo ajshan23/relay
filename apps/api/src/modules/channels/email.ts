@@ -220,13 +220,11 @@ async function addressTaken(ctx: AppContext, orgId: string, address: string, exc
 /** Starts or re-reads SES's check of the business's domain. A failure is shown, not thrown. */
 async function domainCheck(fromAddress: string): Promise<Partial<EmailProviderMeta>> {
   try {
-    const ses = registry().ses;
-    const check = await ses.checkDomain(emailDomain(fromAddress));
+    const check = await registry().ses.checkDomain(emailDomain(fromAddress));
     return {
       domainStatus: check.status,
       domainRecords: check.records,
       domainCheckedAt: new Date().toISOString(),
-      receiveMx: `inbound-smtp.${ses.config.region}.amazonaws.com`,
     };
   } catch (err) {
     console.error("[email] domain check", err);
@@ -236,5 +234,19 @@ async function domainCheck(fromAddress: string): Promise<Partial<EmailProviderMe
 
 function publicChannel(ch: typeof schema.channelAccount.$inferSelect) {
   const { credentials: _, organizationId: __, ...rest } = ch;
-  return { ...rest, branchIds: [ch.branchId], canShowRead: false, canCall: false };
+  return {
+    ...rest,
+    providerMeta: emailMetaForBrowser(ch.providerMeta),
+    branchIds: [ch.branchId],
+    canShowRead: false,
+    canCall: false,
+  };
+}
+
+/** An email channel's meta as the settings screen reads it: plus where to point MX to receive directly. */
+export function emailMetaForBrowser(meta: unknown) {
+  return {
+    ...(meta as Partial<EmailProviderMeta>),
+    receiveMx: `inbound-smtp.${registry().ses.config.region}.amazonaws.com`,
+  };
 }

@@ -10,8 +10,8 @@ export type EmailProviderMeta = {
   domainRecords?: { type: "CNAME" | "MX" | "TXT"; name: string; value: string }[];
   domainCheckedAt?: string | null;
   /**
-   * Where the business points its domain's MX to receive at fromAddress directly instead of forwarding
-   * (inbound-smtp.<region>.amazonaws.com). Works once the domain is verified.
+   * Not stored: the API adds it for the settings screen. Where the business points its domain's MX to
+   * receive at fromAddress directly instead of forwarding (inbound-smtp.<region>.amazonaws.com).
    */
   receiveMx?: string | null;
   /** Added under every reply written in the inbox (plain text, line breaks kept). */
