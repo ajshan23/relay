@@ -35,6 +35,7 @@ import {
   visibleTo,
 } from "./access";
 import { draftReply } from "./draft";
+import { composeEmail, emailBody } from "./email";
 import { startBody, startConversation } from "./start";
 import { chatState } from "./state";
 
@@ -1152,6 +1153,54 @@ export function conversationRoutes(ctx: AppContext) {
     }
     await enqueue(ctx.queues.outbox, "send", { messageId: id }, { jobId: id, ...outboxJobOptions });
     // A person replied: the automation in charge of the chat steps aside (its rules decide).
+    await stopForAgentReply(ctx, conversation);
+    await announce(conversation);
+    return c.json({ message }, 201);
+  });
+
+  // Write an email in an email conversation: subject, body (HTML or text), cc, files. Sent by the worker.
+  app.post("/:id/emails", async (c) => {
+    const access = c.var.access;
+    const parsed = await parseBody(c, emailBody);
+    if ("error" in parsed) return parsed.error;
+    const conversation = await findConversation(ctx, access, c.req.param("id"));
+    if (!conversation) return fail(c, 404, "not_found");
+    if (!(await canWork(ctx, access, conversation)))
+      return fail(c, 403, "forbidden", "Viewers can read conversations but not reply.");
+    const [account] = await ctx.db
+      .select()
+      .from(schema.channelAccount)
+      .where(eq(schema.channelAccount.id, conversation.channelAccountId))
+      .limit(1);
+    if (account?.type !== "email") return fail(c, 422, "not_email", "This conversation isn't on email.");
+    if (account.status !== "active")
+      return fail(c, 409, "channel_unavailable", `${account.displayName} isn't active.`);
+    const composed = await composeEmail(ctx, conversation, account, parsed.data);
+    if (!composed.ok) return fail(c, 422, composed.code, composed.message);
+    const [user] = await ctx.db
+      .select({ name: schema.user.name })
+      .from(schema.user)
+      .where(eq(schema.user.id, access.userId))
+      .limit(1);
+    const id = newId("message");
+    let message: typeof schema.message.$inferSelect;
+    try {
+      ({ message } = await insertOutboundMessage(ctx.db, {
+        id,
+        conversation,
+        type: "email",
+        content: composed.content,
+        senderType: "user",
+        senderUserId: access.userId,
+        senderName: user?.name ?? null,
+        attachmentIds: composed.uploads,
+      }));
+    } catch (err) {
+      if (err instanceof AttachmentTaken)
+        return fail(c, 422, "invalid_upload", "A file was not found or was already sent.");
+      throw err;
+    }
+    await enqueue(ctx.queues.outbox, "send", { messageId: id }, { jobId: id, ...outboxJobOptions });
     await stopForAgentReply(ctx, conversation);
     await announce(conversation);
     return c.json({ message }, 201);

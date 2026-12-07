@@ -7,7 +7,7 @@ import {
   GraphError,
   GraphUncertainError,
 } from "@relay/channels";
-import { decryptSecretJson, env } from "@relay/core";
+import { decryptSecretJson, env, sesConfig } from "@relay/core";
 import type { schema } from "@relay/db";
 import type { Context } from "hono";
 import { fail } from "./modules/branches/access";
@@ -28,6 +28,7 @@ export function channels(): ChannelRegistry {
         timeoutMs: 15_000,
         appId: config.META_APP_ID,
       },
+      ses: sesConfig(config),
     });
   }
   return registry;

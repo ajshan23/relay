@@ -24,6 +24,8 @@ export type OutboundInput = {
   replyToMessageId?: string | null;
   /** An uploaded file to attach (must not be attached to another message yet). */
   attachmentId?: string | null;
+  /** Several uploaded files (an email's attachments). */
+  attachmentIds?: string[];
   automationId?: string | null;
   automationStepKey?: string | null;
   id: string;
@@ -66,11 +68,14 @@ export async function insertOutboundMessage(db: Db, input: OutboundInput) {
       if (!existing) throw new Error("message could not be saved");
       return { message: existing, created: false };
     }
-    if (input.attachmentId) {
+    for (const attachmentId of [
+      ...(input.attachmentId ? [input.attachmentId] : []),
+      ...(input.attachmentIds ?? []),
+    ]) {
       const linked = await tx
         .update(schema.attachment)
         .set({ messageId: input.id })
-        .where(and(eq(schema.attachment.id, input.attachmentId), isNull(schema.attachment.messageId)))
+        .where(and(eq(schema.attachment.id, attachmentId), isNull(schema.attachment.messageId)))
         .returning({ id: schema.attachment.id });
       if (!linked.length) throw new AttachmentTaken("upload already used");
     }

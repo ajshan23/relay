@@ -41,6 +41,8 @@ export function buildWhatsAppSendBody(to: Recipient, message: OutboundMessage, o
       ...(message.name ? { name: message.name } : {}),
       ...(message.address ? { address: message.address } : {}),
     };
+  } else if (message.type === "email") {
+    throw new Error("WhatsApp can't send an email.");
   } else {
     body.type = message.type;
     body[message.type] = {

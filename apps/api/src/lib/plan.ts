@@ -41,6 +41,8 @@ export async function usageOf(ctx: AppContext, orgId: string): Promise<Record<Co
             and(
               eq(schema.channelAccount.organizationId, orgId),
               ne(schema.channelAccount.status, "disconnected"),
+              // Plans count WhatsApp numbers; email inboxes aren't priced yet.
+              eq(schema.channelAccount.type, "whatsapp"),
             ),
           ),
       ),

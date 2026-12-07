@@ -316,6 +316,13 @@
       "when": 1796280850376,
       "tag": "0044_api_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796631024703,
+      "tag": "0045_email_channel",
+      "breakpoints": true
     }
   ]
 }

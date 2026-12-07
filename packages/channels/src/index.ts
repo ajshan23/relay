@@ -11,6 +11,28 @@ export {
   type GroupAdapter,
   type TemplateAdapter,
 } from "./adapter";
+export { textToHtml } from "./email/adapter";
+export * from "./email/address";
+export { emailCapabilities } from "./email/capabilities";
+export { type EmailProviderMeta, emailSender } from "./email/meta";
+export {
+  emailMediaId,
+  MAX_HTML_CHARS,
+  type ParsedEmail,
+  parseRawEmail,
+  parseSesWebhook,
+  type SesReceivedPayload,
+} from "./email/parse";
+export { htmlToText, replyPart } from "./email/reply";
+export {
+  composeRawEmail,
+  createSesClient,
+  type DomainCheck,
+  LOCAL_MAIL_BUCKET,
+  type SesClient,
+  type SesConfig,
+} from "./email/ses";
+export * from "./email/sns";
 export * from "./meta/errors";
 export { createGraphClient, type GraphClient, type GraphConfig } from "./meta/graph";
 export { signMetaPayload, verifyMetaHandshake, verifyMetaSignature } from "./meta/signature";

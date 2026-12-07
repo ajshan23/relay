@@ -1,0 +1,265 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+
+/*
+ * The email channel on the local drill database: an email SES received (stored in Relay's own storage,
+ * as the dev route does) becomes a contact, an always-open conversation and an email message with its
+ * file; delivery news moves our email's status; a hard bounce opts the address out.
+ */
+
+process.env.DATABASE_URL ??= "postgres://relay:relay@localhost:5544/relay_drill";
+process.env.REDIS_URL ??= "redis://localhost:6390";
+process.env.BETTER_AUTH_SECRET ??= "test-secret-test-secret-test-secret-123";
+process.env.STORAGE_DRIVER = "local";
+process.env.MEDIA_DIR = mkdtempSync(join(tmpdir(), "relay-email-"));
+
+const { createChannelRegistry, LOCAL_MAIL_BUCKET } = await import("@relay/channels");
+const { ALWAYS_OPEN, fileStorage } = await import("@relay/core");
+const { and, createDb, eq, schema } = await import("@relay/db");
+const { createIngest } = await import("../src/channels/ingest");
+
+const URL = process.env.AUTOMATION_TEST_DATABASE_URL ?? "postgres://relay:relay@localhost:5544/relay_drill";
+const { db, sql: pg } = createDb(URL);
+const T = Date.now().toString(36);
+const ids = { org: `org_mail_${T}`, branch: `br_mail_${T}`, channel: `ch_mail_${T}` };
+const INBOX = `lumen-${T}@in.operium.test`;
+const registry = createChannelRegistry({
+  meta: { baseUrl: "http://127.0.0.1:9", version: "v23.0", timeoutMs: 1000, appId: "1" },
+  ses: { region: "ap-south-1", inboundDomain: "in.operium.test" },
+});
+const { ingest } = createIngest(db, registry);
+
+const eml = (id: string, extra = "") =>
+  `From: Asha Menon <Asha.${T}@example.com>\r
+To: ${INBOX}\r
+Subject: Booking question\r
+Message-ID: <${id}@mail.example.com>\r
+${extra}MIME-Version: 1.0\r
+Content-Type: multipart/mixed; boundary="b1"\r
+\r
+--b1\r
+Content-Type: text/plain; charset="UTF-8"\r
+\r
+Can I book Thursday at 4?\r
+\r
+On Sun, 6 Dec 2026 at 18:02, Lumen <support@lumen.test> wrote:\r
+> Old message\r
+--b1\r
+Content-Type: application/pdf; name="report.pdf"\r
+Content-Disposition: attachment; filename="report.pdf"\r
+Content-Transfer-Encoding: base64\r
+\r
+JVBERi0xLjQKJcfsj6IK\r
+--b1--\r
+`;
+
+/** What SES would send after saving the email: here the email sits in Relay's own storage. */
+async function receive(raw: string, key: string) {
+  await fileStorage().put(key, new TextEncoder().encode(raw));
+  const payload = {
+    notificationType: "Received",
+    mail: { messageId: key, timestamp: new Date().toISOString(), source: "x", destination: [INBOX] },
+    receipt: {
+      recipients: [INBOX],
+      spamVerdict: { status: "PASS" },
+      virusVerdict: { status: "PASS" },
+      action: { type: "S3", bucketName: LOCAL_MAIL_BUCKET, objectKey: key },
+    },
+  };
+  const prepared = await registry.prepare("ses", payload);
+  assert.ok(prepared, "the email is read and parsed once");
+  return ingest(registry.parse("ses", prepared));
+}
+
+before(async () => {
+  await db
+    .insert(schema.organization)
+    .values({ id: ids.org, name: "Lumen Mail Test", slug: `lumen-mail-${T}`, createdAt: new Date() });
+  await db
+    .insert(schema.branch)
+    .values({ id: ids.branch, organizationId: ids.org, name: "Marina", slug: `marina-mail-${T}` });
+  await db.insert(schema.channelAccount).values({
+    id: ids.channel,
+    organizationId: ids.org,
+    type: "email",
+    provider: "ses",
+    externalId: INBOX,
+    displayName: "Lumen support",
+    credentials: "test",
+    status: "active",
+    branchId: ids.branch,
+    providerMeta: { inboundAddress: INBOX, fromName: "Lumen support" },
+  });
+});
+
+after(async () => {
+  await db.delete(schema.organization).where(eq(schema.organization.id, ids.org));
+  await pg.end();
+});
+
+describe("email channel", () => {
+  let conversationId = "";
+
+  it("turns a received email into a contact, an open conversation and an email with its file", async () => {
+    const result = await receive(eml(`m1-${T}`), `inbound-mail/test/${T}-1.eml`);
+    assert.equal(result.unrouted, 0);
+    assert.equal(result.media.length, 1, "the PDF is queued for download");
+
+    const [msg] = await db
+      .select()
+      .from(schema.message)
+      .where(eq(schema.message.channelAccountId, ids.channel));
+    assert.ok(msg);
+    assert.equal(msg.type, "email");
+    const content = msg.content as { subject: string; text: string; fullText: string | null };
+    assert.equal(content.subject, "Booking question");
+    assert.equal(content.text, "Can I book Thursday at 4?");
+    assert.match(content.fullText ?? "", /Old message/);
+    assert.equal(msg.externalId, `m1-${T}@mail.example.com`);
+
+    const [conv] = await db
+      .select()
+      .from(schema.conversation)
+      .where(eq(schema.conversation.id, msg.conversationId));
+    assert.ok(conv);
+    conversationId = conv.id;
+    assert.equal(conv.status, "open");
+    assert.equal(conv.windowExpiresAt?.getTime(), ALWAYS_OPEN.getTime(), "email never closes for replies");
+    assert.equal(
+      (conv.lastMessagePreview as { text: string }).text,
+      "Booking question — Can I book Thursday at 4?",
+    );
+
+    const [contact] = await db
+      .select()
+      .from(schema.contact)
+      .where(eq(schema.contact.id, conv.contactId ?? ""));
+    assert.equal(contact?.email, `asha.${T}@example.com`);
+    assert.equal(contact?.name, "Asha Menon");
+
+    const [file] = await db.select().from(schema.attachment).where(eq(schema.attachment.messageId, msg.id));
+    assert.equal(file?.kind, "document");
+    assert.equal(file?.fileName, "report.pdf");
+    const bytes = await registry
+      .get("email")
+      ?.fetchMedia(
+        { externalId: INBOX, credentials: { accessToken: "" }, providerMeta: {} },
+        file?.providerMediaId ?? "",
+        1e6,
+      );
+    assert.equal(
+      Buffer.from(bytes?.bytes ?? [])
+        .subarray(0, 8)
+        .toString(),
+      "%PDF-1.4",
+    );
+
+    const [channel] = await db
+      .select()
+      .from(schema.channelAccount)
+      .where(eq(schema.channelAccount.id, ids.channel));
+    assert.ok(
+      (channel?.providerMeta as { firstReceivedAt?: string } | undefined)?.firstReceivedAt,
+      "forwarding is shown as working",
+    );
+  });
+
+  it("stores a repeated notification once", async () => {
+    await receive(eml(`m1-${T}`), `inbound-mail/test/${T}-1b.eml`);
+    const rows = await db
+      .select()
+      .from(schema.message)
+      .where(eq(schema.message.channelAccountId, ids.channel));
+    assert.equal(rows.length, 1);
+  });
+
+  it("keeps an out-of-office reply without reopening a closed conversation", async () => {
+    await db
+      .update(schema.conversation)
+      .set({ status: "closed" })
+      .where(eq(schema.conversation.id, conversationId));
+    await receive(eml(`ooo-${T}`, "Auto-Submitted: auto-replied\r\n"), `inbound-mail/test/${T}-2.eml`);
+    const [conv] = await db
+      .select()
+      .from(schema.conversation)
+      .where(eq(schema.conversation.id, conversationId));
+    assert.equal(conv?.status, "closed");
+    await db
+      .update(schema.conversation)
+      .set({ status: "open" })
+      .where(eq(schema.conversation.id, conversationId));
+  });
+
+  it("moves our email's status from delivery news, and opts out a hard bounce", async () => {
+    const msgId = `msg_mail_${T}`;
+    await db.insert(schema.message).values({
+      id: msgId,
+      organizationId: ids.org,
+      conversationId,
+      channelAccountId: ids.channel,
+      direction: "outbound",
+      senderType: "user",
+      type: "email",
+      content: { type: "email", subject: "Re: Booking question", text: "Yes", html: "<p>Yes</p>" },
+      externalId: `ses-${T}`,
+      status: "accepted",
+      sentAt: new Date(),
+    });
+    const [inbox, domain] = INBOX.split("@");
+    const event = (eventType: string, extra: Record<string, unknown>) => ({
+      eventType,
+      mail: {
+        messageId: `ses-${T}`,
+        timestamp: new Date().toISOString(),
+        destination: [`asha.${T}@example.com`],
+        tags: { relay_message: [msgId], relay_inbox: [inbox], relay_domain: [domain] },
+      },
+      ...extra,
+    });
+    await ingest(
+      registry.parse(
+        "ses",
+        event("Delivery", { delivery: { timestamp: new Date().toISOString(), recipients: [] } }),
+      ),
+    );
+    let [row] = await db.select().from(schema.message).where(eq(schema.message.id, msgId));
+    assert.equal(row?.status, "delivered");
+
+    // A second email to the same address bounces (SES sends Bounce instead of Delivery).
+    await db.update(schema.message).set({ status: "accepted" }).where(eq(schema.message.id, msgId));
+    await ingest(
+      registry.parse(
+        "ses",
+        event("Bounce", {
+          bounce: {
+            bounceType: "Permanent",
+            bounceSubType: "General",
+            timestamp: new Date().toISOString(),
+            bouncedRecipients: [
+              { emailAddress: `asha.${T}@example.com`, diagnosticCode: "550 no such user" },
+            ],
+          },
+        }),
+      ),
+    );
+    [row] = await db.select().from(schema.message).where(eq(schema.message.id, msgId));
+    assert.equal(row?.status, "failed");
+    const [conv] = await db
+      .select()
+      .from(schema.conversation)
+      .where(eq(schema.conversation.id, conversationId));
+    const optOuts = await db
+      .select()
+      .from(schema.contactOptOut)
+      .where(
+        and(
+          eq(schema.contactOptOut.contactId, conv?.contactId ?? ""),
+          eq(schema.contactOptOut.channelAccountId, ids.channel),
+        ),
+      );
+    assert.equal(optOuts[0]?.source, "bounced");
+  });
+});

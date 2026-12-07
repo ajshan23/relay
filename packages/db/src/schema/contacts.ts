@@ -110,7 +110,15 @@ export const contactNote = pgTable(
   (t) => [index("contact_note_contact_idx").on(t.contactId, t.createdAt)],
 );
 
-export const optOutSource = pgEnum("contact_opt_out_source", ["reply", "manual", "import"]);
+/** reply: they wrote STOP; bounced / complained / unsubscribed: email (hard bounce, marked as spam, unsubscribe link). */
+export const optOutSource = pgEnum("contact_opt_out_source", [
+  "reply",
+  "manual",
+  "import",
+  "bounced",
+  "complained",
+  "unsubscribed",
+]);
 
 /**
  * "Don't send me marketing" for one channel account (a WhatsApp number, an email sender...), or for

@@ -168,11 +168,16 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
   }
 
   /** Delays the job by a second when this number is over its per-second budget. */
-  async function throttle(job: Job<OutboxJob>, accountId: string, token?: string) {
+  async function throttle(
+    job: Job<OutboxJob>,
+    accountId: string,
+    token?: string,
+    perSecond = PER_NUMBER_PER_SECOND,
+  ) {
     const key = `rate:send:${accountId}:${Math.floor(Date.now() / 1000)}`;
     const used = await redis.incr(key);
     if (used === 1) await redis.expire(key, 2);
-    if (used > PER_NUMBER_PER_SECOND && token) {
+    if (used > perSecond && token) {
       await job.moveToDelayed(Date.now() + 1000, token);
       throw new DelayedError();
     }
@@ -269,7 +274,15 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
     }
     // Templates are what channels allow outside the window; everything else needs it open.
     const isTemplate = message.type === "template";
-    if (!isTemplate && (!conversation.windowExpiresAt || conversation.windowExpiresAt <= new Date())) {
+    const adapterCaps = channels().get(account.type)?.capabilities;
+    // Email has no reply window: anything can be sent at any time.
+    const noWindow =
+      !!adapterCaps && adapterCaps.replyWindowHours === null && !adapterCaps.templatesOutsideWindow;
+    if (
+      !isTemplate &&
+      !noWindow &&
+      (!conversation.windowExpiresAt || conversation.windowExpiresAt <= new Date())
+    ) {
       await fail(message.id, {
         reason: "window_closed",
         message: "The reply window closed before the message was sent",
@@ -304,25 +317,49 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
       to = { kind: "group", groupExternalId: group.externalId };
     } else {
       if (!identity) throw new UnrecoverableError("direct conversation without identity");
-      to = {
-        kind: "direct",
-        phone: identity.phone,
-        userId: identity.externalId.includes(".") ? identity.externalId : null,
-      };
+      to =
+        account.type === "email"
+          ? { kind: "direct", phone: null, userId: identity.externalId }
+          : {
+              kind: "direct",
+              phone: identity.phone,
+              userId: identity.externalId.includes(".") ? identity.externalId : null,
+            };
     }
 
     // Files are handed to the channel first; that step is safe to retry, the send itself is not.
-    const media = mediaTypes.has(message.type)
-      ? await providerMediaFor(message.id, adapter, account).catch(async (err) => {
-          if (err instanceof GraphError && err.kind !== "retryable" && err.kind !== "rateLimited") {
-            await fail(message.id, { reason: err.kind, code: err.code ?? null, message: err.message });
-            throw new UnrecoverableError(err.message);
-          }
-          if (err instanceof UnrecoverableError)
-            await fail(message.id, { reason: "error", message: err.message });
-          throw err;
-        })
-      : null;
+    // An email carries its files inside it: read them from storage now.
+    const emailFiles: { bytes: Uint8Array; mimeType: string; fileName: string }[] = [];
+    if (message.type === "email") {
+      const files = await db
+        .select()
+        .from(schema.attachment)
+        .where(eq(schema.attachment.messageId, message.id));
+      for (const f of files) {
+        if (!f.storageKey) {
+          await fail(message.id, { reason: "error", message: `The file ${f.fileName ?? ""} is missing.` });
+          throw new UnrecoverableError("email file missing");
+        }
+        emailFiles.push({
+          bytes: await storage.get(f.storageKey),
+          mimeType: f.mimeType ?? "application/octet-stream",
+          fileName: f.fileName ?? f.id,
+        });
+      }
+    }
+
+    const media =
+      mediaTypes.has(message.type) && account.type !== "email"
+        ? await providerMediaFor(message.id, adapter, account).catch(async (err) => {
+            if (err instanceof GraphError && err.kind !== "retryable" && err.kind !== "rateLimited") {
+              await fail(message.id, { reason: err.kind, code: err.code ?? null, message: err.message });
+              throw new UnrecoverableError(err.message);
+            }
+            if (err instanceof UnrecoverableError)
+              await fail(message.id, { reason: "error", message: err.message });
+            throw err;
+          })
+        : null;
 
     // A template with a picture, video or file header hands that file to the channel first.
     let headerMedia: Extract<OutboundMessage, { type: "template" }>["headerMedia"];
@@ -408,7 +445,7 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
       }
     }
 
-    await throttle(job, account.id, token);
+    await throttle(job, account.id, token, adapterCaps?.broadcast?.perSecond ?? PER_NUMBER_PER_SECOND);
     await db.update(schema.message).set({ status: "sending" }).where(eq(schema.message.id, message.id));
 
     const content = message.content as {
@@ -451,39 +488,43 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
         throw new UnrecoverableError("reaction target has no provider id");
       }
     }
-    const outbound: OutboundMessage = reactionTarget
-      ? {
-          type: "reaction",
-          targetExternalId: reactionTarget,
-          emoji: (message.content as { emoji?: string }).emoji ?? "",
-        }
-      : message.type === "interactive"
-        ? interactiveOutbound(message.content, replyToExternalId, headerMedia, carouselLinks)
-        : message.type === "location"
-          ? locationOutbound(message.content, replyToExternalId)
-          : isTemplate
-            ? {
-                type: "template",
-                name: content.name ?? "",
-                language: content.language ?? "en",
-                values: content.values ?? {},
-                auth: !!content.auth,
-                headerMedia,
-                quickReplyPayloads: (
-                  message.content as { quickReplyPayloads?: { index: number; payload: string }[] }
-                ).quickReplyPayloads,
-                replyToExternalId,
-              }
-            : media
-              ? {
-                  type: message.type as "image" | "video" | "audio" | "document" | "sticker",
-                  providerMediaId: media.id,
-                  caption: content.caption ?? undefined,
-                  fileName: media.file.fileName ?? undefined,
-                  voice: message.type === "audio" && (message.content as { voice?: boolean }).voice === true,
-                  replyToExternalId,
-                }
-              : { type: "text", text: content.text ?? "", replyToExternalId };
+    const outbound: OutboundMessage =
+      message.type === "email"
+        ? emailOutbound(message.content, emailFiles)
+        : reactionTarget
+          ? {
+              type: "reaction",
+              targetExternalId: reactionTarget,
+              emoji: (message.content as { emoji?: string }).emoji ?? "",
+            }
+          : message.type === "interactive"
+            ? interactiveOutbound(message.content, replyToExternalId, headerMedia, carouselLinks)
+            : message.type === "location"
+              ? locationOutbound(message.content, replyToExternalId)
+              : isTemplate
+                ? {
+                    type: "template",
+                    name: content.name ?? "",
+                    language: content.language ?? "en",
+                    values: content.values ?? {},
+                    auth: !!content.auth,
+                    headerMedia,
+                    quickReplyPayloads: (
+                      message.content as { quickReplyPayloads?: { index: number; payload: string }[] }
+                    ).quickReplyPayloads,
+                    replyToExternalId,
+                  }
+                : media
+                  ? {
+                      type: message.type as "image" | "video" | "audio" | "document" | "sticker",
+                      providerMediaId: media.id,
+                      caption: content.caption ?? undefined,
+                      fileName: media.file.fileName ?? undefined,
+                      voice:
+                        message.type === "audio" && (message.content as { voice?: boolean }).voice === true,
+                      replyToExternalId,
+                    }
+                  : { type: "text", text: content.text ?? "", replyToExternalId };
 
     try {
       const { externalId } = await adapter.send(accountRef(account), to, outbound, message.id);
@@ -618,5 +659,34 @@ function locationOutbound(content: Record<string, unknown>, replyToExternalId?: 
     name: c.name ?? undefined,
     address: c.address ?? undefined,
     replyToExternalId,
+  };
+}
+
+/** A stored email (content.type "email", outbound) as the channel sends it. */
+function emailOutbound(
+  content: Record<string, unknown>,
+  attachments: { bytes: Uint8Array; mimeType: string; fileName: string }[],
+): OutboundMessage {
+  const c = content as {
+    subject?: string;
+    html?: string | null;
+    text?: string;
+    cc?: { address: string }[];
+    bcc?: { address: string }[];
+    inReplyTo?: string | null;
+    references?: string[];
+    headers?: Record<string, string>;
+  };
+  return {
+    type: "email",
+    subject: c.subject ?? "",
+    html: c.html ?? "",
+    text: c.text ?? "",
+    cc: (c.cc ?? []).map((a) => a.address),
+    bcc: (c.bcc ?? []).map((a) => a.address),
+    inReplyTo: c.inReplyTo ?? null,
+    references: c.references ?? [],
+    headers: c.headers,
+    attachments,
   };
 }

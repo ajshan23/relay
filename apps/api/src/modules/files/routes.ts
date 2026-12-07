@@ -132,9 +132,11 @@ export function fileRoutes(ctx: AppContext) {
 
     const mimeType = (file.type || "application/octet-stream").split(";")[0]?.trim() ?? "";
     // Stickers are only sent as stickers on purpose, never because a .webp was attached.
-    const kind = (["image", "video", "audio", "document"] as const).find((k) =>
-      caps.media[k].mimeTypes.includes(mimeType),
-    );
+    // An empty document list means any file (email).
+    const kind =
+      (["image", "video", "audio", "document"] as const).find((k) =>
+        caps.media[k].mimeTypes.includes(mimeType),
+      ) ?? (caps.media.document.mimeTypes.length === 0 ? "document" : undefined);
     if (!kind)
       return fail(
         c,

@@ -15,6 +15,7 @@ import { requireSession } from "../auth/session";
 import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
 import { requireBranch } from "../contacts/shared";
+import { emailChannelRoutes } from "./email";
 import { finishSetup, runEmbeddedSignup, signupBody } from "./embedded-signup";
 import { saveWhatsAppChannel } from "./save";
 
@@ -54,6 +55,7 @@ const publicColumns = {
 export function channelRoutes(ctx: AppContext) {
   const app = new Hono<AccessEnv>();
   app.use(requireSession, requireOrg(ctx));
+  app.route("/email", emailChannelRoutes(ctx));
 
   app.get("/", async (c) => {
     const channels = await ctx.db

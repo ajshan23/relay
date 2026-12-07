@@ -32,6 +32,7 @@ import { settingsRoutes } from "./modules/settings/routes";
 import { roleRoutes, teamRoutes } from "./modules/team/routes";
 import { templateRoutes } from "./modules/templates/routes";
 import { metaWebhookRoutes } from "./modules/webhooks/meta";
+import { sesWebhookRoutes } from "./modules/webhooks/ses";
 
 /**
  * One module per folder under src/modules. A module owns its routes, logic and queries,
@@ -47,6 +48,7 @@ export function createApp(ctx: AppContext) {
 
   app.route("/health", healthRoutes(ctx));
   app.route("/webhooks/meta", metaWebhookRoutes(ctx));
+  app.route("/webhooks/ses", sesWebhookRoutes(ctx));
   // Tracked links from automations' link buttons (public: customers' phones open them).
   app.route("/l", linkRoutes(ctx));
   app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));

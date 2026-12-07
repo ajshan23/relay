@@ -1,4 +1,6 @@
 import type { TemplateDefinition, TemplateStatus } from "@relay/core/templates";
+import { emailAdapter } from "./email/adapter";
+import { createSesClient, type SesClient, type SesConfig } from "./email/ses";
 import { createGraphClient, type GraphConfig } from "./meta/graph";
 import type {
   BroadcastErrorAction,
@@ -254,21 +256,34 @@ export type ChannelRegistry = {
   get(type: ChannelType): ChannelAdapter | null;
   /** Parses a stored webhook with whichever adapter understands it. */
   parse(provider: string, payload: unknown): NormalizedEvent[];
+  /**
+   * Some webhooks only say where the content is (an SES notification points at the email in S3).
+   * Returns the payload completed with that content, to store before parsing; null when nothing changes.
+   */
+  prepare(provider: string, payload: unknown): Promise<unknown | null>;
+  /** Amazon SES, for the email channel's own needs (domain checks, send rate). */
+  ses: SesClient;
 };
 
 /** All channel adapters Relay has. Instagram, Messenger, web chat and others are added here. */
-export function createChannelRegistry(config: { meta: GraphConfig }): ChannelRegistry {
+export function createChannelRegistry(config: { meta: GraphConfig; ses?: SesConfig }): ChannelRegistry {
+  const ses = createSesClient(config.ses ?? { region: "ap-south-1", inboundDomain: "in.relay.invalid" });
+  const email = emailAdapter(ses);
   const adapters: Partial<Record<ChannelType, ChannelAdapter>> = {
     whatsapp: whatsappAdapter(config.meta),
+    email,
   };
   const byMetaObject: Record<string, ChannelType> = { whatsapp_business_account: "whatsapp" };
   return {
     get: (type) => adapters[type] ?? null,
     parse(provider, payload) {
+      if (provider === "ses") return email.parseWebhook(payload);
       if (provider !== "meta") return [];
       const object = (payload as { object?: string } | null)?.object ?? "";
       const type = byMetaObject[object];
       return type ? (adapters[type]?.parseWebhook(payload) ?? []) : [];
     },
+    prepare: (provider, payload) => (provider === "ses" ? email.prepare(payload) : Promise.resolve(null)),
+    ses,
   };
 }

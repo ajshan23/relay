@@ -1,5 +1,5 @@
 import { type AccountRef, type ChannelRegistry, createChannelRegistry } from "@relay/channels";
-import { decryptSecretJson, env } from "@relay/core";
+import { decryptSecretJson, env, sesConfig } from "@relay/core";
 import type { schema } from "@relay/db";
 
 /*
@@ -19,6 +19,7 @@ export function channels(): ChannelRegistry {
         timeoutMs: config.META_GRAPH_TIMEOUT_MS,
         appId: config.META_APP_ID,
       },
+      ses: sesConfig(config),
     });
   }
   return registry;

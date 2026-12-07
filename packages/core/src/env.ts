@@ -36,6 +36,18 @@ const schema = z.object({
   META_GRAPH_URL: z.string().url().default("https://graph.facebook.com"),
   // How long to wait for Meta before treating a send as uncertain (never resent blindly).
   META_GRAPH_TIMEOUT_MS: z.coerce.number().default(15_000),
+  /**
+   * The email channel, on Amazon SES. Without the keys nothing reaches AWS (sends are printed, received
+   * emails come only from the dev route). EMAIL_INBOUND_DOMAIN: where each email channel gets its own
+   * address (MX → SES). SES_CONFIGURATION_SET: its events (delivery, bounce, open) go to our SNS topic.
+   * SES_SNS_TOPIC_ARNS: comma-separated topics the webhook accepts (empty: any topic that signs correctly).
+   */
+  AWS_SES_REGION: z.string().default("ap-south-1"),
+  AWS_SES_ACCESS_KEY_ID: z.string().optional(),
+  AWS_SES_SECRET_ACCESS_KEY: z.string().optional(),
+  SES_CONFIGURATION_SET: z.string().optional(),
+  SES_SNS_TOPIC_ARNS: z.string().optional(),
+  EMAIL_INBOUND_DOMAIN: z.string().default("in.operium.pro"),
   // 32 bytes, base64 (openssl rand -base64 32). Encrypts channel access tokens in the database.
   CHANNEL_SECRET_KEY: z.string().optional(),
   /** The AI agent's model provider. Without it the agent can't answer (chats go to the team). */
@@ -112,4 +124,15 @@ export function env(): Env {
     cached = parsed.data;
   }
   return cached;
+}
+
+/** The email channel's Amazon SES settings, as @relay/channels takes them. */
+export function sesConfig(config: Env = env()) {
+  return {
+    region: config.AWS_SES_REGION,
+    accessKeyId: config.AWS_SES_ACCESS_KEY_ID || null,
+    secretAccessKey: config.AWS_SES_SECRET_ACCESS_KEY || null,
+    configurationSet: config.SES_CONFIGURATION_SET || null,
+    inboundDomain: config.EMAIL_INBOUND_DOMAIN.toLowerCase(),
+  };
 }

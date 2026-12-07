@@ -67,7 +67,36 @@ export type MessageContent =
       text: string | null;
       items: { productId: string; quantity: number; price: number; currency: string }[];
     }
+  /** An email: the reply text (quoted history cut off), the original HTML, and who it was to. */
+  | EmailContent
   | { type: "unsupported"; reason: string | null };
+
+export type EmailAddress = { address: string; name: string | null };
+
+export type EmailContent = {
+  type: "email";
+  subject: string;
+  /** What the person wrote, with the quoted earlier emails and signature-separator tail cut off. */
+  text: string;
+  /** The whole plain-text body, when it holds more than `text` (the quoted history). */
+  fullText: string | null;
+  /** The original HTML body (shown in a sandbox). Null for plain-text emails. Capped in size. */
+  html: string | null;
+  /** True when the HTML was longer than Relay keeps and was cut. */
+  htmlTruncated?: boolean;
+  from: EmailAddress;
+  to: EmailAddress[];
+  cc: EmailAddress[];
+  replyTo: EmailAddress[];
+  /** The Message-ID header, without angle brackets. */
+  messageId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+  /** Files on the email. Inline pictures (signatures, logos) have a contentId. */
+  attachments: (MediaRef & { contentId: string | null; inline: boolean; sizeBytes: number })[];
+  /** An automatic email: out-of-office, delivery report, mailing list. Never answered automatically. */
+  automatic: boolean;
+};
 
 export type ProviderError = {
   code: number;
@@ -365,7 +394,21 @@ export type CallEvent =
   | CallRecordingEvent
   | CallTranscriptEvent;
 
+/**
+ * An address can't be messaged on this channel any more: it bounced for good, the person marked an
+ * email as spam, or they unsubscribed. Relay stops sending them marketing on this channel account.
+ */
+export type ContactUnreachableEvent = Routed & {
+  kind: "contact.unreachable";
+  /** The channel id of the person (email: the address). */
+  externalId: string;
+  reason: "bounced" | "complained" | "unsubscribed";
+  detail: string | null;
+  at: Date;
+};
+
 export type NormalizedEvent =
+  | ContactUnreachableEvent
   | CallEvent
   | MessageEditedEvent
   | MessageRevokedEvent
@@ -465,6 +508,20 @@ export type OutboundMessage = (
   | { type: "interactive"; kind: "call_permission_request"; body: string }
   /** A map pin. */
   | { type: "location"; latitude: number; longitude: number; name?: string; address?: string }
+  /** An email: subject, body and files. Threaded under the email it answers, when there is one. */
+  | {
+      type: "email";
+      subject: string;
+      html: string;
+      text: string;
+      cc?: string[];
+      bcc?: string[];
+      attachments?: { bytes: Uint8Array; mimeType: string; fileName: string }[];
+      inReplyTo?: string | null;
+      references?: string[];
+      /** Extra headers (List-Unsubscribe for broadcasts). */
+      headers?: Record<string, string>;
+    }
 ) & {
   /** Provider id of the message being replied to. */
   replyToExternalId?: string;

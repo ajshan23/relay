@@ -36,7 +36,18 @@ export function createWebhookProcessor({
       .limit(1);
     if (!event) return;
     try {
-      const result = await ingest(channels().parse(event.provider, event.payload));
+      // Some webhooks only point at their content (SES: the email in S3). Fetch it once and keep it on
+      // the stored event, so a replay needs nothing from the provider.
+      let payload = event.payload;
+      const prepared = await channels().prepare(event.provider, payload);
+      if (prepared) {
+        payload = prepared;
+        await db
+          .update(schema.webhookEvent)
+          .set({ payload: prepared as Record<string, unknown> })
+          .where(eq(schema.webhookEvent.id, event.id));
+      }
+      const result = await ingest(channels().parse(event.provider, payload));
       // The AI agent picks up: now, or after the team's browsers rang a while.
       for (const v of result.voiceAnswers) {
         await mediaQueue.add(

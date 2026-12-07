@@ -1,0 +1,409 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createSign } from "node:crypto";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { emailAdapter, textToHtml } from "../src/email/adapter";
+import {
+  cleanMessageId,
+  inboundLocalPart,
+  messageIdList,
+  normalizeEmail,
+  sesMessageIdOf,
+} from "../src/email/address";
+import {
+  emailMediaId,
+  parseEmailMediaId,
+  parseRawEmail,
+  parseSesWebhook,
+  rawEmailAttachment,
+  type SesReceivedPayload,
+} from "../src/email/parse";
+import { htmlToText, replyPart } from "../src/email/reply";
+import { composeRawEmail, createSesClient } from "../src/email/ses";
+import { isSnsCertUrl, type SnsMessage, snsStringToSign, verifySnsMessage } from "../src/email/sns";
+
+const crlf = (s: string) => s.replace(/\r?\n/g, "\r\n");
+
+const gmailReply = crlf(`From: Asha Menon <Asha.Menon@gmail.com>
+To: support@lumen.test
+Subject: Re: Your appointment
+Date: Mon, 7 Dec 2026 10:15:00 +0530
+Message-ID: <CAJx123@mail.gmail.com>
+In-Reply-To: <0109018abc-1111-2222@ap-south-1.amazonses.com>
+References: <first@lumen.test> <0109018abc-1111-2222@ap-south-1.amazonses.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: multipart/alternative; boundary="b2"
+
+--b2
+Content-Type: text/plain; charset="UTF-8"
+
+Can we move it to Thursday at 4?
+
+Thanks,
+Asha
+
+On Sun, 6 Dec 2026 at 18:02, Lumen Clinics <support@lumen.test> wrote:
+> Your appointment is on Wednesday at 11.
+> See you then.
+
+--b2
+Content-Type: text/html; charset="UTF-8"
+
+<div dir="ltr">Can we move it to Thursday at 4?<br><br>Thanks,<br>Asha</div><blockquote>Your appointment is on Wednesday at 11.</blockquote>
+
+--b2--
+
+--b1
+Content-Type: application/pdf; name="report.pdf"
+Content-Disposition: attachment; filename="report.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJcfsj6IK
+--b1--
+`);
+
+const outlookReply = crlf(`From: "Ravi K" <ravi@contoso.com>
+To: lumen-ab12cd@in.operium.pro
+Subject: RE: Invoice
+Message-ID: <AM0PR01@outlook.com>
+Content-Type: text/plain; charset="utf-8"
+
+Please send the invoice again.
+
+Regards
+Ravi
+
+From: Lumen Clinics <support@lumen.test>
+Sent: Monday, December 7, 2026 9:00 AM
+To: Ravi K <ravi@contoso.com>
+Subject: Invoice
+
+Here is your invoice.
+`);
+
+const outOfOffice = crlf(`From: Sam <sam@example.com>
+To: lumen-ab12cd@in.operium.pro
+Subject: Automatic reply: Invoice
+Auto-Submitted: auto-replied
+Message-ID: <ooo1@example.com>
+Content-Type: text/plain
+
+I'm away until Monday.
+`);
+
+describe("email addresses", () => {
+  it("keeps addresses in one form", () => {
+    assert.equal(normalizeEmail(" <Asha.Menon@Gmail.com> "), "asha.menon@gmail.com");
+    assert.equal(normalizeEmail("not an email"), null);
+    assert.equal(normalizeEmail("a@b"), null);
+  });
+  it("reads message ids and finds our SES id in a reply", () => {
+    assert.equal(cleanMessageId(" <abc@x.com> "), "abc@x.com");
+    assert.deepEqual(messageIdList("<a@x> <b@y>"), ["a@x", "b@y"]);
+    assert.equal(sesMessageIdOf("0109018abc@ap-south-1.amazonses.com"), "0109018abc");
+    assert.equal(sesMessageIdOf("0109018abc@email.amazonses.com"), "0109018abc");
+    assert.equal(sesMessageIdOf("CAJx@mail.gmail.com"), "CAJx@mail.gmail.com");
+  });
+  it("makes a readable, unique channel address", () => {
+    const a = inboundLocalPart("Lumen Clinics — Marina");
+    assert.match(a, /^lumen-clinics-marina-[a-z0-9]{6}$/);
+    assert.notEqual(a, inboundLocalPart("Lumen Clinics — Marina"));
+  });
+});
+
+describe("reply text", () => {
+  it("cuts the Gmail quote", () => {
+    assert.equal(
+      replyPart("Thursday works.\n\nOn Sun, 6 Dec 2026 at 18:02, Lumen <a@b.c> wrote:\n> old"),
+      "Thursday works.",
+    );
+  });
+  it("cuts an 'On … wrote:' line that wrapped onto two lines", () => {
+    assert.equal(
+      replyPart("Yes.\n\nOn Sun, 6 Dec 2026 at 18:02, Lumen Clinics\n<a@b.c> wrote:\n> old"),
+      "Yes.",
+    );
+  });
+  it("cuts the Outlook header block but not a sentence that starts with From:", () => {
+    assert.equal(replyPart("Ok\n\nFrom: Lumen <a@b.c>\nSent: Monday\nTo: me\nSubject: x\n\nold"), "Ok");
+    assert.equal(replyPart("From: tomorrow I am free.\nThanks"), "From: tomorrow I am free.\nThanks");
+  });
+  it("cuts phone sign-offs and the signature separator", () => {
+    assert.equal(replyPart("See you\n\nSent from my iPhone"), "See you");
+    assert.equal(replyPart("See you\n-- \nAsha Menon\nCEO"), "See you");
+  });
+  it("keeps the text when everything is a quote", () => {
+    assert.equal(replyPart("> only a quote"), "> only a quote");
+  });
+  it("turns HTML into text", () => {
+    assert.equal(
+      htmlToText("<p>Hi&nbsp;there</p><ul><li>one</li></ul><style>x{}</style>"),
+      "Hi there\n• one",
+    );
+  });
+});
+
+describe("parsing raw emails", () => {
+  it("reads a Gmail reply with a file", async () => {
+    const e = await parseRawEmail(Buffer.from(gmailReply));
+    assert.equal(e.subject, "Re: Your appointment");
+    assert.equal(e.text, "Can we move it to Thursday at 4?\n\nThanks,\nAsha");
+    assert.match(e.fullText ?? "", /Wednesday at 11/);
+    assert.match(e.html ?? "", /Thursday at 4/);
+    assert.deepEqual(e.from, { address: "asha.menon@gmail.com", name: "Asha Menon" });
+    assert.equal(e.messageId, "CAJx123@mail.gmail.com");
+    assert.equal(e.inReplyTo, "0109018abc-1111-2222@ap-south-1.amazonses.com");
+    assert.deepEqual(e.references, ["first@lumen.test", "0109018abc-1111-2222@ap-south-1.amazonses.com"]);
+    assert.equal(e.automatic, false);
+    assert.equal(e.attachments.length, 1);
+    assert.equal(e.attachments[0]?.fileName, "report.pdf");
+    assert.equal(e.attachments[0]?.mimeType, "application/pdf");
+    const file = await rawEmailAttachment(Buffer.from(gmailReply), 0);
+    assert.equal(Buffer.from(file.bytes).subarray(0, 8).toString(), "%PDF-1.4");
+  });
+  it("reads an Outlook reply", async () => {
+    const e = await parseRawEmail(Buffer.from(outlookReply));
+    assert.equal(e.text, "Please send the invoice again.\n\nRegards\nRavi");
+    assert.equal(e.html, null);
+  });
+  it("marks out-of-office replies as automatic", async () => {
+    assert.equal((await parseRawEmail(Buffer.from(outOfOffice))).automatic, true);
+  });
+  it("round-trips what we send, with threading headers and a file", async () => {
+    const raw = await composeRawEmail({
+      from: '"Lumen" <support@lumen.test>',
+      to: ["asha@gmail.com"],
+      cc: ["ravi@contoso.com"],
+      subject: "Re: Your appointment",
+      html: "<p>Thursday at 4 is booked.</p>",
+      text: "Thursday at 4 is booked.",
+      inReplyTo: "CAJx123@mail.gmail.com",
+      references: ["first@lumen.test", "CAJx123@mail.gmail.com"],
+      headers: { "List-Unsubscribe": "<https://x.test/u/1>" },
+      attachments: [{ bytes: new TextEncoder().encode("hello"), mimeType: "text/plain", fileName: "a.txt" }],
+      messageId: "msg_1@in.operium.pro",
+    });
+    const e = await parseRawEmail(raw);
+    assert.equal(e.inReplyTo, "CAJx123@mail.gmail.com");
+    assert.deepEqual(e.references, ["first@lumen.test", "CAJx123@mail.gmail.com"]);
+    assert.deepEqual(e.cc, [{ address: "ravi@contoso.com", name: null }]);
+    assert.equal(e.messageId, "msg_1@in.operium.pro");
+    assert.equal(e.automatic, true); // List-Unsubscribe makes it bulk mail.
+    assert.equal(e.attachments[0]?.fileName, "a.txt");
+  });
+});
+
+describe("SES notifications", () => {
+  const where = { bucket: "relay-inbound-mail", key: "inbound/abc" };
+  const received = async (raw: string, verdicts: Partial<SesReceivedPayload["receipt"]> = {}) =>
+    ({
+      notificationType: "Received",
+      mail: {
+        messageId: "sesin-1",
+        timestamp: "2026-12-07T04:45:00.000Z",
+        source: "x",
+        destination: ["lumen-ab12cd@in.operium.pro"],
+      },
+      receipt: {
+        recipients: ["Lumen-AB12CD@in.operium.pro", "other-zz@in.operium.pro"],
+        spamVerdict: { status: "PASS" },
+        virusVerdict: { status: "PASS" },
+        action: { type: "S3", bucketName: where.bucket, objectKey: where.key },
+        ...verdicts,
+      },
+      parsed: await parseRawEmail(Buffer.from(raw)),
+    }) satisfies SesReceivedPayload;
+
+  it("turns a received email into one message per Relay inbox", async () => {
+    const events = parseSesWebhook(await received(gmailReply));
+    assert.equal(events.length, 2);
+    const e = events[0];
+    assert.ok(e && e.kind === "message.received");
+    assert.equal(e.accountExternalId, "lumen-ab12cd@in.operium.pro");
+    assert.equal(e.from.externalId, "asha.menon@gmail.com");
+    assert.equal(e.externalId, "CAJx123@mail.gmail.com");
+    assert.equal(e.context.replyToExternalId, "0109018abc-1111-2222");
+    assert.ok(e.content.type === "email");
+    assert.equal(e.content.attachments[0]?.providerMediaId, emailMediaId(where, 0));
+  });
+  it("drops spam and viruses, and waits for the parsed email", async () => {
+    assert.equal(parseSesWebhook(await received(gmailReply, { spamVerdict: { status: "FAIL" } })).length, 0);
+    const { parsed: _, ...unprepared } = await received(gmailReply);
+    assert.equal(parseSesWebhook(unprepared).length, 0);
+  });
+  it("reads file ids back", () => {
+    assert.deepEqual(parseEmailMediaId("email:bucket/in/a/b#3"), {
+      bucket: "bucket",
+      key: "in/a/b",
+      index: 3,
+    });
+    assert.equal(parseEmailMediaId("wamid.x"), null);
+  });
+
+  const sent = (eventType: string, extra: Record<string, unknown> = {}) => ({
+    eventType,
+    mail: {
+      messageId: "0109018abc",
+      timestamp: "2026-12-07T05:00:00.000Z",
+      destination: ["asha@gmail.com"],
+      tags: { relay_message: ["msg_1"], relay_inbox: ["lumen-ab12cd"], relay_domain: ["in.operium.pro"] },
+    },
+    ...extra,
+  });
+
+  it("maps delivery news to message statuses", () => {
+    const [d] = parseSesWebhook(
+      sent("Delivery", { delivery: { timestamp: "2026-12-07T05:00:02.000Z", recipients: [] } }),
+    );
+    assert.ok(d && d.kind === "message.status");
+    assert.equal(d.status, "delivered");
+    assert.equal(d.ourMessageId, "msg_1");
+    assert.equal(d.accountExternalId, "lumen-ab12cd@in.operium.pro");
+    const [o] = parseSesWebhook(sent("Open", { open: { timestamp: "2026-12-07T06:00:00.000Z" } }));
+    assert.ok(o && o.kind === "message.status" && o.status === "read");
+  });
+  it("fails a hard bounce and stops sending to the address; ignores a soft one", () => {
+    const hard = parseSesWebhook(
+      sent("Bounce", {
+        bounce: {
+          bounceType: "Permanent",
+          bounceSubType: "NoEmail",
+          timestamp: "2026-12-07T05:00:03.000Z",
+          bouncedRecipients: [{ emailAddress: "asha@gmail.com", diagnosticCode: "550 5.1.1 user unknown" }],
+        },
+      }),
+    );
+    assert.equal(hard.length, 2);
+    assert.ok(hard[0]?.kind === "message.status" && hard[0].status === "failed");
+    assert.ok(hard[1]?.kind === "contact.unreachable" && hard[1].reason === "bounced");
+    const soft = parseSesWebhook(
+      sent("Bounce", {
+        bounce: {
+          bounceType: "Transient",
+          bounceSubType: "MailboxFull",
+          timestamp: "x",
+          bouncedRecipients: [],
+        },
+      }),
+    );
+    assert.equal(soft.length, 0);
+  });
+  it("records a spam complaint", () => {
+    const [c] = parseSesWebhook(
+      sent("Complaint", {
+        complaint: {
+          timestamp: "2026-12-07T07:00:00.000Z",
+          complainedRecipients: [{ emailAddress: "Asha@gmail.com" }],
+        },
+      }),
+    );
+    assert.ok(
+      c?.kind === "contact.unreachable" && c.reason === "complained" && c.externalId === "asha@gmail.com",
+    );
+  });
+  it("ignores emails not sent by an email channel", () => {
+    assert.equal(
+      parseSesWebhook({ eventType: "Delivery", mail: { messageId: "x", timestamp: "", destination: [] } })
+        .length,
+      0,
+    );
+  });
+});
+
+describe("email adapter without AWS keys", () => {
+  const ses = createSesClient({ region: "ap-south-1", inboundDomain: "in.operium.pro" });
+  const adapter = emailAdapter(ses);
+  const account = {
+    externalId: "lumen-ab12cd@in.operium.pro",
+    credentials: { accessToken: "" },
+    providerMeta: { inboundAddress: "lumen-ab12cd@in.operium.pro", fromName: "Lumen" },
+  };
+  it("sends (printed, not sent) and returns an id", async () => {
+    const r = await adapter.send(
+      account,
+      { kind: "direct", phone: null, userId: "asha@gmail.com" },
+      { type: "email", subject: "Hi", html: "", text: "Hello" },
+      "msg_1",
+    );
+    assert.match(r.externalId, /^local-/);
+  });
+  it("refuses a recipient that isn't an email address", async () => {
+    await assert.rejects(
+      adapter.send(
+        account,
+        { kind: "direct", phone: "9715", userId: null },
+        { type: "text", text: "x" },
+        "m",
+      ),
+    );
+  });
+  it("makes HTML from plain text, safely", () => {
+    assert.equal(
+      textToHtml("a<b>\nhttps://x.test/a"),
+      '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5">a&lt;b&gt;<br><a href="https://x.test/a">https://x.test/a</a></div>',
+    );
+  });
+});
+
+describe("SNS signatures", () => {
+  it("only trusts SNS certificate addresses", () => {
+    assert.equal(
+      isSnsCertUrl("https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-abc.pem"),
+      true,
+    );
+    assert.equal(isSnsCertUrl("http://sns.ap-south-1.amazonaws.com/x.pem"), false);
+    assert.equal(isSnsCertUrl("https://sns.ap-south-1.amazonaws.com.evil.com/x.pem"), false);
+    assert.equal(isSnsCertUrl("https://evil.com/sns.ap-south-1.amazonaws.com/x.pem"), false);
+  });
+
+  it("verifies a signed notification and rejects a changed one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sns-"));
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        join(dir, "k.pem"),
+        "-out",
+        join(dir, "c.pem"),
+        "-days",
+        "1",
+        "-subj",
+        "/CN=sns.amazonaws.com",
+      ],
+      { stdio: "ignore" },
+    );
+    const key = readFileSync(join(dir, "k.pem"), "utf8");
+    const certPem = readFileSync(join(dir, "c.pem"), "utf8");
+    const base: SnsMessage = {
+      Type: "Notification",
+      MessageId: "m-1",
+      TopicArn: "arn:aws:sns:ap-south-1:1:relay-ses",
+      Message: '{"eventType":"Delivery"}',
+      Timestamp: "2026-12-07T05:00:00.000Z",
+      SignatureVersion: "2",
+      Signature: "",
+      SigningCertURL: "https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-test.pem",
+    };
+    const signer = createSign("RSA-SHA256");
+    signer.update(snsStringToSign(base));
+    const signed = { ...base, Signature: signer.sign(key, "base64") };
+    const fetcher = (async () => new Response(certPem)) as unknown as typeof fetch;
+    assert.equal(await verifySnsMessage(signed, fetcher), true);
+    assert.equal(await verifySnsMessage({ ...signed, Message: '{"eventType":"Bounce"}' }, fetcher), false);
+    assert.equal(
+      await verifySnsMessage({ ...signed, SigningCertURL: "https://evil.com/x.pem" }, fetcher),
+      false,
+    );
+  });
+});

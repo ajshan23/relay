@@ -9,6 +9,7 @@ import {
   type ChannelRegistry,
   type ContactChangedEvent,
   type ContactsSyncedEvent,
+  type ContactUnreachableEvent,
   type GroupEvent,
   type HistoryProgressEvent,
   identityScope,
@@ -26,7 +27,7 @@ import {
   toStoredStatus,
   windowExpiresAt,
 } from "@relay/channels";
-import { type InboxEvent, messagePreview, newId } from "@relay/core";
+import { ALWAYS_OPEN, type InboxEvent, messagePreview, newId } from "@relay/core";
 import type { InboundEventPayload } from "@relay/core/automations";
 import { optOutReply } from "@relay/core/contacts";
 import { type AnyColumn, and, type createDb, eq, inArray, ne, or, schema, sql } from "@relay/db";
@@ -172,19 +173,24 @@ export function createIngest(
     // New customer: the contact and its identity are created together. If another worker created the
     // same identity a moment earlier, this transaction is rolled back so no empty contact is left behind.
     // Someone added by hand or imported with this number joins that contact instead of becoming a new one.
-    const [known] = from.phone
-      ? await db
-          .select({ id: schema.contact.id })
-          .from(schema.contact)
-          .where(
-            and(
-              eq(schema.contact.organizationId, account.organizationId),
-              eq(schema.contact.branchId, branchId),
-              eq(schema.contact.phone, from.phone),
-            ),
-          )
-          .limit(1)
-      : [];
+    // Email: the address is the id. Someone added with this email joins that contact.
+    const email = account.type === "email" ? from.externalId : null;
+    const [known] =
+      from.phone || email
+        ? await db
+            .select({ id: schema.contact.id })
+            .from(schema.contact)
+            .where(
+              and(
+                eq(schema.contact.organizationId, account.organizationId),
+                eq(schema.contact.branchId, branchId),
+                email
+                  ? sql`lower(${schema.contact.email}) = ${email}`
+                  : eq(schema.contact.phone, from.phone ?? ""),
+              ),
+            )
+            .limit(1)
+        : [];
     const created = await db
       .transaction(async (tx) => {
         const contactId = known?.id ?? newId("contact");
@@ -194,6 +200,7 @@ export function createIngest(
             organizationId: account.organizationId,
             name: from.profileName,
             phone: from.phone,
+            email,
             branchId,
           });
         const [row] = await tx
@@ -349,6 +356,14 @@ export function createIngest(
     return kind === "group" ? (caps?.groups?.replyWindowHours ?? null) : (caps?.replyWindowHours ?? null);
   }
 
+  /** When the reply window closes after a customer message: never, on channels without one (email). */
+  function windowAfter(account: Account, kind: "direct" | "group", at: Date) {
+    const caps = registry.get(account.type)?.capabilities;
+    const hours = windowHours(account, kind);
+    if (hours !== null) return windowExpiresAt(at, hours);
+    return caps && !caps.templatesOutsideWindow && kind === "direct" ? ALWAYS_OPEN : null;
+  }
+
   async function messageIdByExternal(accountId: string, externalId: string | null) {
     if (!externalId) return null;
     const [row] = await db
@@ -388,8 +403,11 @@ export function createIngest(
       : await messageIdByExternal(account.id, event.context.replyToExternalId);
     const media =
       !isReaction && "media" in event.content && event.content.media.providerMediaId ? event.content : null;
-    const hours = windowHours(account, event.conversation.kind);
-    const window = hours === null ? null : windowExpiresAt(sentAt, hours);
+    // An email's files (several per message).
+    const emailFiles = !isReaction && event.content.type === "email" ? event.content.attachments : [];
+    // Out-of-office replies and other automatic mail are kept, but don't reopen a closed conversation.
+    const automatic = !isReaction && event.content.type === "email" && event.content.automatic;
+    const window = windowAfter(account, event.conversation.kind, sentAt);
 
     // The message, the conversation update and the attachment are saved together or not at all,
     // so a retry after a failure redoes everything instead of seeing a "duplicate" and stopping.
@@ -417,13 +435,24 @@ export function createIngest(
         .returning({ id: schema.message.id });
       if (!inserted.length) return []; // Already stored: a repeated webhook.
       touched(conversation);
+      // The first email shows the business that forwarding works.
+      if (account.type === "email" && !account.providerMeta.firstReceivedAt) {
+        await tx
+          .update(schema.channelAccount)
+          .set({
+            providerMeta: sql`${schema.channelAccount.providerMeta} || ${JSON.stringify({ firstReceivedAt: sentAt.toISOString() })}::jsonb`,
+          } as never)
+          .where(eq(schema.channelAccount.id, account.id));
+        accounts.clear();
+      }
       await tx
         .update(schema.contact)
         .set({ lastMessageAt: latest(schema.contact.lastMessageAt, sentAt) })
         .where(eq(schema.contact.id, identity.contactId));
 
       // "STOP" in a one-to-one chat opts them out of marketing on this channel; "START" undoes it.
-      if (!isReaction && event.conversation.kind !== "group") {
+      // (Email has unsubscribe links instead.)
+      if (!isReaction && event.conversation.kind !== "group" && account.type !== "email") {
         const said =
           event.content.type === "text"
             ? event.content.text
@@ -456,9 +485,13 @@ export function createIngest(
       await tx
         .update(schema.conversation)
         .set({
-          status: "open",
-          // The customer wrote: a snoozed conversation comes back now.
-          snoozedUntil: null,
+          ...(automatic
+            ? {}
+            : {
+                status: "open" as const,
+                // The customer wrote: a snoozed conversation comes back now.
+                snoozedUntil: null,
+              }),
           lastMessageAt: latest(schema.conversation.lastMessageAt, sentAt),
           lastInboundAt: latest(schema.conversation.lastInboundAt, sentAt),
           ...(window ? { windowExpiresAt: latest(schema.conversation.windowExpiresAt, window) } : {}),
@@ -473,7 +506,14 @@ export function createIngest(
         .where(eq(schema.conversation.id, conversation.id));
 
       // Automations hear about the message in the same transaction (Kairos rows commit with it).
-      if (hooks.onInbound && !isReaction && event.conversation.kind !== "group" && conversation.contactId) {
+      // Not on email yet: automations and the AI agent answer WhatsApp chats only for now.
+      if (
+        hooks.onInbound &&
+        !isReaction &&
+        event.conversation.kind !== "group" &&
+        account.type !== "email" &&
+        conversation.contactId
+      ) {
         const c = event.content as {
           type: string;
           text?: string;
@@ -522,6 +562,21 @@ export function createIngest(
         });
       }
 
+      if (emailFiles.length) {
+        const rows = emailFiles.map((f) => ({
+          id: newId("attachment"),
+          organizationId: account.organizationId,
+          messageId: id,
+          kind: fileKind(f.mimeType),
+          mimeType: f.mimeType,
+          fileName: f.fileName ?? (f.inline ? "picture" : "file"),
+          sizeBytes: f.sizeBytes,
+          sha256: f.sha256,
+          providerMediaId: f.providerMediaId,
+        }));
+        await tx.insert(schema.attachment).values(rows);
+        return rows.map((r) => r.id);
+      }
       if (!media || !("media" in media)) return [];
       const attachmentId = newId("attachment");
       await tx.insert(schema.attachment).values({
@@ -538,6 +593,51 @@ export function createIngest(
     });
     if (heard) hooks.afterInbound?.();
     return saved;
+  }
+
+  /**
+   * An address can't be messaged any more (email: hard bounce, spam complaint, unsubscribe): the
+   * contact is opted out of this channel account, so broadcasts skip them.
+   */
+  async function unreachable(account: Account, event: ContactUnreachableEvent) {
+    const [person] = await db
+      .select({ contactId: schema.contactIdentity.contactId })
+      .from(schema.contactIdentity)
+      .where(
+        and(
+          eq(schema.contactIdentity.organizationId, account.organizationId),
+          eq(schema.contactIdentity.branchId, account.branchId),
+          eq(schema.contactIdentity.channelType, account.type),
+          eq(schema.contactIdentity.externalId, event.externalId),
+        ),
+      )
+      .limit(1);
+    const contactId =
+      person?.contactId ??
+      (
+        await db
+          .select({ id: schema.contact.id })
+          .from(schema.contact)
+          .where(
+            and(
+              eq(schema.contact.organizationId, account.organizationId),
+              eq(schema.contact.branchId, account.branchId),
+              sql`lower(${schema.contact.email}) = ${event.externalId}`,
+            ),
+          )
+          .limit(1)
+      )[0]?.id;
+    if (!contactId) return;
+    await db
+      .insert(schema.contactOptOut)
+      .values({
+        id: newId("contactOptOut"),
+        organizationId: account.organizationId,
+        contactId,
+        channelAccountId: account.id,
+        source: event.reason,
+      })
+      .onConflictDoNothing();
   }
 
   /** Moves an outbound message's status forward. Matched by provider id, or by our own id echoed back. */
@@ -1517,6 +1617,7 @@ export function createIngest(
       }
       if (event.kind === "message.received" || event.kind === "reaction")
         result.media.push(...(await received(account, event)));
+      else if (event.kind === "contact.unreachable") await unreachable(account, event);
       else if (event.kind === "message.status") await status(account, event);
       else if (event.kind === "contact.changed") await contactChanged(account, event);
       else if (event.kind === "message.edited" || event.kind === "message.revoked")
@@ -1546,4 +1647,13 @@ export function createIngest(
 function adIdOf(referral: Record<string, unknown> | null): string | null {
   const id = referral?.source_id;
   return typeof id === "string" && id ? id : null;
+}
+
+/** Where an email file shows in the chat: pictures and videos inline, everything else as a file. */
+function fileKind(mimeType: string | null): "image" | "video" | "audio" | "document" {
+  const m = (mimeType ?? "").toLowerCase();
+  if (m.startsWith("image/")) return "image";
+  if (m.startsWith("video/")) return "video";
+  if (m.startsWith("audio/")) return "audio";
+  return "document";
 }

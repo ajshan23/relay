@@ -43,6 +43,12 @@ export function previewText(content: Record<string, unknown>): string | null {
     }
     case "order":
       return str(content.text);
+    case "email": {
+      // "Subject — first words", so the list shows what the email is about.
+      const subject = str(content.subject);
+      const text = str(content.text)?.replace(/\s+/g, " ") ?? null;
+      return [subject, text].filter(Boolean).join(" — ") || null;
+    }
     case "template":
       return str(content.body);
     case "call":
@@ -88,6 +94,12 @@ export function messagePreview(
 
 /** What a teammate is doing in a conversation. "left" clears them. */
 export type PresenceState = "viewing" | "typing" | "left";
+
+/**
+ * Channels with no reply window (email) still fill window_expires_at, with this far-away time, so
+ * every "is the window open?" check treats their conversations as always open.
+ */
+export const ALWAYS_OPEN = new Date("2100-01-01T00:00:00.000Z");
 
 export type InboxEvent =
   /** Anything on the conversation changed: new message, assignee, status, window. */
