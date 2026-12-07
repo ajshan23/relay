@@ -57,13 +57,13 @@ JVBERi0xLjQKJcfsj6IK\r
 `;
 
 /** What SES would send after saving the email: here the email sits in Relay's own storage. */
-async function receive(raw: string, key: string) {
+async function receive(raw: string, key: string, to = INBOX) {
   await fileStorage().put(key, new TextEncoder().encode(raw));
   const payload = {
     notificationType: "Received",
-    mail: { messageId: key, timestamp: new Date().toISOString(), source: "x", destination: [INBOX] },
+    mail: { messageId: key, timestamp: new Date().toISOString(), source: "x", destination: [to] },
     receipt: {
-      recipients: [INBOX],
+      recipients: [to],
       spamVerdict: { status: "PASS" },
       virusVerdict: { status: "PASS" },
       action: { type: "S3", bucketName: LOCAL_MAIL_BUCKET, objectKey: key },
@@ -261,5 +261,39 @@ describe("email channel", () => {
         ),
       );
     assert.equal(optOuts[0]?.source, "bounced");
+  });
+});
+
+describe("email received directly (the business's MX points at SES)", () => {
+  const OWN = `support@lumen-${T}.test`;
+  const setMeta = (domainStatus: string) =>
+    db
+      .update(schema.channelAccount)
+      .set({
+        providerMeta: { inboundAddress: INBOX, fromName: "Lumen support", fromAddress: OWN, domainStatus },
+      })
+      .where(eq(schema.channelAccount.id, ids.channel));
+  const count = async () =>
+    (await db.select().from(schema.message).where(eq(schema.message.channelAccountId, ids.channel))).length;
+
+  it("is not delivered while the domain isn't verified", async () => {
+    await setMeta("pending");
+    const before = await count();
+    const result = await receive(eml(`d1-${T}`), `inbound-mail/test/${T}-d1.eml`, OWN);
+    assert.equal(result.unrouted, 1);
+    assert.equal(await count(), before);
+  });
+
+  it("lands in the inbox whose verified own address it was sent to", async () => {
+    await setMeta("verified");
+    const before = await count();
+    const result = await receive(eml(`d2-${T}`), `inbound-mail/test/${T}-d2.eml`, OWN.toUpperCase());
+    assert.equal(result.unrouted, 0);
+    assert.equal(await count(), before + 1);
+  });
+
+  it("is not delivered for another address on the same domain", async () => {
+    const result = await receive(eml(`d3-${T}`), `inbound-mail/test/${T}-d3.eml`, `sales@lumen-${T}.test`);
+    assert.equal(result.unrouted, 1);
   });
 });

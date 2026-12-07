@@ -30,7 +30,14 @@ export type EmailMeta = {
   domainCheckedAt?: string | null;
   signature?: string | null;
   firstReceivedAt?: string | null;
+  receiveMx?: string | null;
 };
+
+/** An MX record's value is "10 host": DNS panels ask for the priority and the server separately. */
+function splitMx(r: { type: string; value: string }): { value: string; priority: string | null } {
+  const m = r.type === "MX" ? /^(\d+)\s+(\S+)$/.exec(r.value.trim()) : null;
+  return m ? { value: m[2] as string, priority: m[1] as string } : { value: r.value, priority: null };
+}
 
 const emailMeta = (ch: ChannelSummary) => (ch.providerMeta ?? {}) as EmailMeta;
 
@@ -307,6 +314,13 @@ export function EmailSettingsDialog({
               </>
             )}
           </p>
+          {m.fromAddress && m.receiveMx ? (
+            <ReceiveDirectly
+              address={m.fromAddress}
+              mx={m.receiveMx}
+              verified={m.domainStatus === "verified"}
+            />
+          ) : null}
         </section>
 
         <section className="flex flex-col gap-3">
@@ -347,23 +361,32 @@ export function EmailSettingsDialog({
                     </tr>
                   </thead>
                   <tbody>
-                    {m.domainRecords.map((r) => (
-                      <tr key={`${r.type}-${r.name}-${r.value}`} className="border-t border-border align-top">
-                        <td className="px-3 py-2">{r.type}</td>
-                        <td className="px-3 py-2">
-                          <div className="flex items-center gap-1">
-                            <code className="break-all font-mono">{r.name}</code>
-                            <CopyButton value={r.name} label="record name" />
-                          </div>
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="flex items-center gap-1">
-                            <code className="break-all font-mono">{r.value}</code>
-                            <CopyButton value={r.value} label="record value" />
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                    {m.domainRecords.map((r) => {
+                      const mx = splitMx(r);
+                      return (
+                        <tr
+                          key={`${r.type}-${r.name}-${r.value}`}
+                          className="border-t border-border align-top"
+                        >
+                          <td className="px-3 py-2">{r.type}</td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-1">
+                              <code className="break-all font-mono">{r.name}</code>
+                              <CopyButton value={r.name} label="record name" />
+                            </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-1">
+                              <code className="break-all font-mono">{mx.value}</code>
+                              <CopyButton value={mx.value} label="record value" />
+                            </div>
+                            {mx.priority ? (
+                              <p className="text-xs text-muted-foreground">Priority {mx.priority}</p>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -395,5 +418,94 @@ export function EmailSettingsDialog({
         </section>
       </div>
     </Modal>
+  );
+}
+
+/**
+ * Instead of forwarding: the business points its domain's MX at Amazon SES, so email to its own
+ * address reaches Relay directly. Only for a domain used for nothing else, since every mailbox on it
+ * moves to Relay, and only once the domain is verified (that is what proves it is theirs).
+ */
+function ReceiveDirectly({ address, mx, verified }: { address: string; mx: string; verified: boolean }) {
+  const [open, setOpen] = useState(false);
+  const domain = address.slice(address.lastIndexOf("@") + 1);
+  return (
+    <div className="mt-1 rounded-md border border-border">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        <span>
+          <span className="font-medium">Or receive directly at {address}</span>
+          <span className="block text-xs text-muted-foreground">
+            No forwarding: for a domain you don't use for any other email.
+          </span>
+        </span>
+        <Icon
+          name="chevronDown"
+          size="xs"
+          className={`text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+      {open ? (
+        <div className="flex flex-col gap-2 border-t border-border px-3 py-3">
+          <p className="text-muted-foreground">
+            Replace the MX records of <span className="text-foreground">{domain}</span> with this one. All
+            email to {domain} then comes to Relay, and only {address} lands in this inbox: other addresses on{" "}
+            {domain} stop receiving email, so don't do this if your team has mailboxes there.
+          </p>
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full text-left text-[13px]">
+              <thead className="bg-muted/40 text-xs text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Type</th>
+                  <th className="px-3 py-2 font-medium">Name</th>
+                  <th className="px-3 py-2 font-medium">Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="border-t border-border align-top">
+                  <td className="px-3 py-2">MX</td>
+                  <td className="px-3 py-2">
+                    <div className="flex items-center gap-1">
+                      <code className="break-all font-mono">{domain}</code>
+                      <CopyButton value={domain} label="record name" />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      The domain itself (often "@" or left empty)
+                    </p>
+                  </td>
+                  <td className="px-3 py-2">
+                    <div className="flex items-center gap-1">
+                      <code className="break-all font-mono">{mx}</code>
+                      <CopyButton value={mx} label="record value" />
+                    </div>
+                    <p className="text-xs text-muted-foreground">Priority 10</p>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="flex items-center gap-2 text-xs">
+            {verified ? (
+              <>
+                <Icon name="check" size="xs" className="text-good" />
+                Your domain is verified: once the MX record is in place, email to {address} arrives here.
+              </>
+            ) : (
+              <>
+                <Icon name="clock" size="xs" className="text-muted-foreground" />
+                <span className="text-muted-foreground">
+                  Works once your domain is verified (step 2). Until then, email sent directly is not
+                  delivered.
+                </span>
+              </>
+            )}
+          </p>
+        </div>
+      ) : null}
+    </div>
   );
 }

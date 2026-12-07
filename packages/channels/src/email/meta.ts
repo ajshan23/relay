@@ -9,6 +9,11 @@ export type EmailProviderMeta = {
   domainStatus?: "pending" | "verified" | "failed" | "not_started" | null;
   domainRecords?: { type: "CNAME" | "MX" | "TXT"; name: string; value: string }[];
   domainCheckedAt?: string | null;
+  /**
+   * Where the business points its domain's MX to receive at fromAddress directly instead of forwarding
+   * (inbound-smtp.<region>.amazonaws.com). Works once the domain is verified.
+   */
+  receiveMx?: string | null;
   /** Added under every reply written in the inbox (plain text, line breaks kept). */
   signature?: string | null;
   /** The first email that arrived: forwarding works. */

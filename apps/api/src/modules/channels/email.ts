@@ -1,6 +1,6 @@
 import { type EmailProviderMeta, emailDomain, inboundLocalPart, normalizeEmail } from "@relay/channels";
 import { encryptSecret, newId } from "@relay/core";
-import { and, eq, schema } from "@relay/db";
+import { and, eq, schema, sql } from "@relay/db";
 import { Hono } from "hono";
 import { z } from "zod";
 import { channels as registry } from "../../channels";
@@ -13,7 +13,9 @@ import { type BranchEnv, requireBranch } from "../contacts/shared";
  * Email channels. Adding one gives the branch its own address on the inbound domain
  * (lumen-x7k2qd@in.operium.pro); the business forwards its support address there. To reply from its
  * own address, it adds the DKIM records SES gives for its domain; until they check out, replies go out
- * from the Relay address.
+ * from the Relay address. Instead of forwarding, a business can point its domain's MX at SES: the
+ * receipt rule takes mail for every verified domain, and the worker hands an email to the inbox whose
+ * verified own address it was sent to. A domain belongs to one business (addressTaken).
  */
 
 const createBody = z.object({
@@ -73,6 +75,8 @@ export function emailChannelRoutes(ctx: AppContext) {
     if ("error" in parsed) return parsed.error;
     const from = checkFromAddress(parsed.data.fromAddress);
     if ("error" in from) return fail(c, 422, "invalid_from", from.error);
+    const takenCreate = from.address ? await addressTaken(ctx, access.orgId, from.address, null) : null;
+    if (takenCreate) return fail(c, 409, "address_taken", takenCreate);
 
     const ses = registry().ses;
     const domain = ses.config.inboundDomain;
@@ -133,6 +137,8 @@ export function emailChannelRoutes(ctx: AppContext) {
     if (body.fromAddress !== undefined) {
       const from = checkFromAddress(body.fromAddress);
       if ("error" in from) return fail(c, 422, "invalid_from", from.error);
+      const taken = from.address ? await addressTaken(ctx, access.orgId, from.address, account.id) : null;
+      if (taken) return fail(c, 409, "address_taken", taken);
       const sameDomain =
         !!from.address && !!meta.fromAddress && emailDomain(from.address) === emailDomain(meta.fromAddress);
       meta.fromAddress = from.address;
@@ -162,6 +168,8 @@ export function emailChannelRoutes(ctx: AppContext) {
     if (!account) return fail(c, 404, "not_found");
     const meta = { ...(account.providerMeta as unknown as EmailProviderMeta) };
     if (!meta.fromAddress) return fail(c, 422, "no_address", "Add your own address first.");
+    const taken = await addressTaken(ctx, access.orgId, meta.fromAddress, account.id);
+    if (taken) return fail(c, 409, "address_taken", taken);
     Object.assign(meta, await domainCheck(meta.fromAddress));
     const [row] = await ctx.db
       .update(ca)
@@ -184,14 +192,41 @@ async function find(ctx: AppContext, orgId: string, id: string) {
   return row ?? null;
 }
 
+/**
+ * A domain belongs to one business, and an address to one inbox. SES keeps one identity per domain for
+ * all of Relay, so without this a second business could send as (and, with direct receiving, read the
+ * mail of) a domain someone else verified. Returns the reason it's taken, or null.
+ */
+async function addressTaken(ctx: AppContext, orgId: string, address: string, exceptId: string | null) {
+  const ca = schema.channelAccount;
+  const rows = await ctx.db
+    .select({ id: ca.id, organizationId: ca.organizationId, meta: ca.providerMeta })
+    .from(ca)
+    .where(
+      and(
+        eq(ca.type, "email"),
+        sql`split_part(lower(${ca.providerMeta}->>'fromAddress'), '@', 2) = ${emailDomain(address)}`,
+      ),
+    );
+  for (const row of rows) {
+    if (row.id === exceptId) continue;
+    if (row.organizationId !== orgId) return "This domain is already connected to another Relay account.";
+    if ((row.meta as Partial<EmailProviderMeta>).fromAddress?.toLowerCase() === address)
+      return "Another inbox already uses this address.";
+  }
+  return null;
+}
+
 /** Starts or re-reads SES's check of the business's domain. A failure is shown, not thrown. */
 async function domainCheck(fromAddress: string): Promise<Partial<EmailProviderMeta>> {
   try {
-    const check = await registry().ses.checkDomain(emailDomain(fromAddress));
+    const ses = registry().ses;
+    const check = await ses.checkDomain(emailDomain(fromAddress));
     return {
       domainStatus: check.status,
       domainRecords: check.records,
       domainCheckedAt: new Date().toISOString(),
+      receiveMx: `inbound-smtp.${ses.config.region}.amazonaws.com`,
     };
   } catch (err) {
     console.error("[email] domain check", err);

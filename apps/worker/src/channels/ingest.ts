@@ -106,7 +106,7 @@ export function createIngest(
     const key = `${event.channel}:${event.accountExternalId}`;
     const cached = accounts.get(key);
     if (cached && cached.until > Date.now()) return cached.account;
-    const [row] = await db
+    let [row] = await db
       .select()
       .from(schema.channelAccount)
       .where(
@@ -116,6 +116,22 @@ export function createIngest(
         ),
       )
       .limit(1);
+    // Received directly (the business's MX points at SES): the email is to the inbox's own address,
+    // which counts only once its domain passed the DKIM check, so nobody can claim someone else's mail.
+    if (!row && event.channel === "email" && event.kind === "message.received")
+      [row] = await db
+        .select()
+        .from(schema.channelAccount)
+        .where(
+          and(
+            eq(schema.channelAccount.type, "email"),
+            ne(schema.channelAccount.status, "disconnected"),
+            sql`${schema.channelAccount.providerMeta}->>'fromAddress' = ${event.accountExternalId}`,
+            sql`${schema.channelAccount.providerMeta}->>'domainStatus' = 'verified'`,
+          ),
+        )
+        .orderBy(schema.channelAccount.createdAt)
+        .limit(1);
     if (!row || row.status === "disconnected") {
       accounts.delete(key);
       return null;
