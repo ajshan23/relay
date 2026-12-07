@@ -25,6 +25,12 @@ export {
 } from "./email/parse";
 export { htmlToText, replyPart } from "./email/reply";
 export {
+  type BroadcastEmailInput,
+  broadcastEmailContent,
+  fillEmail,
+  unsubscribeFooter,
+} from "./email/broadcast";
+export {
   composeRawEmail,
   createSesClient,
   type DomainCheck,

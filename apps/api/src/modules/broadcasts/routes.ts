@@ -1,3 +1,4 @@
+import { broadcastEmailContent, htmlToText } from "@relay/channels";
 import { messagePreview, newId } from "@relay/core";
 import { planDays, retryOf, templateMessage, valuesFor } from "@relay/core/broadcasts";
 import { numbersFor } from "@relay/core/permissions";
@@ -24,7 +25,7 @@ import {
   type BroadcastSchedule,
   defaultBroadcastRules,
 } from "@relay/db/schema";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { accountRef, channels } from "../../channels";
 import type { AppContext } from "../../context";
@@ -657,7 +658,14 @@ export function broadcastRoutes(ctx: AppContext) {
           .limit(1)
       : [];
     if (account?.status !== "active") problems.push("The channel isn't connected.");
-    if (account && bc.content.kind === "template") {
+    if (account?.type === "email") {
+      if (bc.content.kind !== "email") problems.push("Write the email first.");
+      else {
+        if (!bc.content.subject.trim()) problems.push("Add a subject.");
+        if (!htmlToText(bc.content.html).trim()) problems.push("Write the email.");
+      }
+    } else if (bc.content.kind === "email") problems.push("Emails go out from an email inbox. Pick one.");
+    else if (account && bc.content.kind === "template") {
       const [copy] = await ctx.db
         .select({ status: schema.templateChannel.status, content: schema.messageTemplate.content })
         .from(schema.templateChannel)
@@ -843,7 +851,7 @@ export function broadcastRoutes(ctx: AppContext) {
     const cv = schema.conversation;
     const ct = schema.contact;
     const rows = await ctx.db
-      .select({ id: ct.id, name: ct.name, phone: ct.phone, lastMessageAt: cv.lastMessageAt })
+      .select({ id: ct.id, name: ct.name, phone: ct.phone, email: ct.email, lastMessageAt: cv.lastMessageAt })
       .from(cv)
       .innerJoin(ct, eq(ct.id, cv.contactId))
       .where(
@@ -852,7 +860,11 @@ export function broadcastRoutes(ctx: AppContext) {
           eq(cv.branchId, c.var.branchId),
           eq(cv.kind, "direct"),
           q
-            ? or(sql`${ct.name} ilike ${`%${q}%`}`, sql`${ct.phone} like ${`%${q.replace(/\D/g, "")}%`}`)
+            ? or(
+                sql`${ct.name} ilike ${`%${q}%`}`,
+                sql`${ct.email} ilike ${`%${q}%`}`,
+                q.replace(/\D/g, "") ? sql`${ct.phone} like ${`%${q.replace(/\D/g, "")}%`}` : undefined,
+              )
             : undefined,
         ),
       )
@@ -871,6 +883,7 @@ export function broadcastRoutes(ctx: AppContext) {
       z.object({ contactIds: z.array(z.string()).min(1).max(5), variant: z.enum(["A", "B"]).default("A") }),
     );
     if ("error" in parsed) return parsed.error;
+    if (bc.content.kind === "email") return testEmail(c, bc, parsed.data.contactIds);
     if (bc.content.kind !== "template") return fail(c, 422, "invalid_input", "Only templates can be tested.");
     const spec = parsed.data.variant === "B" && bc.content.variantB ? bc.content.variantB : bc.content;
     const [template] = await ctx.db
@@ -946,6 +959,82 @@ export function broadcastRoutes(ctx: AppContext) {
     }
     return c.json({ sent, problems });
   });
+
+  /** A test of an email broadcast: the real email (unsubscribe link included), "[Test]" in the subject. */
+  async function testEmail(c: Context<BranchEnv>, bc: typeof b.$inferSelect, contactIds: string[]) {
+    if (bc.content.kind !== "email" || !bc.channelAccountId) return fail(c, 422, "invalid_input");
+    const [account] = await ctx.db
+      .select()
+      .from(schema.channelAccount)
+      .where(eq(schema.channelAccount.id, bc.channelAccountId))
+      .limit(1);
+    if (account?.type !== "email") return fail(c, 422, "invalid_input", "Pick an email inbox first.");
+    const cv = schema.conversation;
+    const chats = await ctx.db
+      .select({ conversation: cv, contact: schema.contact, address: schema.contactIdentity.externalId })
+      .from(cv)
+      .innerJoin(schema.contact, eq(schema.contact.id, cv.contactId))
+      .innerJoin(schema.contactIdentity, eq(schema.contactIdentity.id, cv.contactIdentityId))
+      .where(
+        and(
+          eq(cv.channelAccountId, account.id),
+          eq(cv.branchId, c.var.branchId),
+          eq(cv.kind, "direct"),
+          inArray(cv.contactId, contactIds),
+        ),
+      );
+    if (!chats.length)
+      return fail(c, 422, "invalid_input", "Choose people who have a conversation on this inbox.");
+    const meta = account.providerMeta as { fromName?: string | null };
+    const sent: string[] = [];
+    for (const { conversation, contact, address } of chats) {
+      const id = newId("message");
+      const content = broadcastEmailContent({
+        subject: bc.content.subject,
+        html: bc.content.html,
+        contact,
+        address,
+        channelAccountId: account.id,
+        sender: meta.fromName || account.displayName,
+        broadcastName: bc.name,
+        webUrl: ctx.config.WEB_URL,
+        secret: ctx.config.BETTER_AUTH_SECRET,
+        test: true,
+      });
+      const now = new Date();
+      await ctx.db.transaction(async (tx) => {
+        await tx.insert(schema.message).values({
+          id,
+          organizationId: bc.organizationId,
+          conversationId: conversation.id,
+          channelAccountId: conversation.channelAccountId,
+          direction: "outbound",
+          senderType: "user",
+          senderUserId: c.var.access.userId,
+          type: "email",
+          content,
+          status: "queued",
+          sentAt: now,
+        });
+        await tx
+          .update(cv)
+          .set({
+            lastMessageAt: now,
+            lastMessagePreview: messagePreview("email", content, "outbound", null),
+            updatedAt: now,
+          })
+          .where(eq(cv.id, conversation.id));
+      });
+      await enqueue(
+        ctx.queues.outbox,
+        "send",
+        { messageId: id },
+        { jobId: id, attempts: 3, backoff: { type: "exponential", delay: 3_000 }, removeOnComplete: true },
+      );
+      sent.push(contact.name ?? address);
+    }
+    return c.json({ sent, problems: [] as string[] });
+  }
 
   app.post("/:id/winner", async (c) => {
     const access = c.var.access;

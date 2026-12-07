@@ -57,6 +57,10 @@ export const pauseText: Record<string, string> = {
   account: "Meta restricted the account.",
   error_rate: "Too many messages were failing, so sending stopped to protect the number.",
   list_deleted: "A list it used was deleted before it started.",
+  bounce_rate:
+    "Too many emails bounced (addresses that don't exist). Remove old or made-up addresses from the list, then resume.",
+  complaint_rate:
+    "People marked the email as spam. Send only to people who asked for your emails, then resume.",
 };
 
 /** Why someone wasn't sent to. */

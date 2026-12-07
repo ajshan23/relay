@@ -51,7 +51,11 @@ export function BroadcastDetail({ id }: { id: string }) {
           <span className="flex flex-col">
             <span className="font-medium">{row.original.name ?? "—"}</span>
             <span className="text-xs text-muted-foreground">
-              {row.original.address.startsWith("none:") ? "No number" : `+${row.original.address}`}
+              {row.original.address.startsWith("none:")
+                ? "No address"
+                : row.original.address.includes("@")
+                  ? row.original.address
+                  : `+${row.original.address}`}
             </span>
           </span>
         ),
@@ -99,6 +103,7 @@ export function BroadcastDetail({ id }: { id: string }) {
     parent,
     templateNames,
   } = data.data;
+  const isEmail = b.channelType === "email";
   const done = b.total - b.pending;
   const act = (action: "pause" | "resume" | "stop", ok: string) =>
     actions.act.mutate(
@@ -182,7 +187,9 @@ export function BroadcastDetail({ id }: { id: string }) {
       <PageHeader
         title={b.name}
         breadcrumb={[{ label: "Broadcasts", href: "/broadcasts" }, { label: b.name }]}
-        description={`${channelNames[b.channelType] ?? b.channelType}${template ? ` · ${template.name}` : ""}`}
+        description={`${channelNames[b.channelType] ?? b.channelType}${
+          template ? ` · ${template.name}` : b.content.kind === "email" ? ` · ${b.content.subject}` : ""
+        }`}
         actions={buttons}
       />
       <div className="flex flex-col gap-6 px-5 sm:px-8">
@@ -230,10 +237,14 @@ export function BroadcastDetail({ id }: { id: string }) {
               ? ` · up to ${b.schedule.perDay.toLocaleString()} a day`
               : b.schedule.endBy
                 ? ` · finishing by ${new Date(b.schedule.endBy).toLocaleDateString()}`
-                : " · up to 75% of the daily limit"}
-            {b.schedule.retry?.enabled === false
-              ? " · people Meta holds back aren't retried"
-              : ` · people Meta holds back are retried up to ${b.schedule.retry?.attempts ?? 1}×`}
+                : isEmail
+                  ? " · as fast as Amazon SES allows"
+                  : " · up to 75% of the daily limit"}
+            {isEmail
+              ? ""
+              : b.schedule.retry?.enabled === false
+                ? " · people Meta holds back aren't retried"
+                : ` · people Meta holds back are retried up to ${b.schedule.retry?.attempts ?? 1}×`}
           </p>
           {retrying.count ? (
             <p className="text-sm text-muted-foreground">
@@ -355,9 +366,15 @@ export function BroadcastDetail({ id }: { id: string }) {
         <StatGroup>
           <Stat label="Sent" value={b.sent.toLocaleString()} note={pct(b.sent, b.total - b.skipped)} />
           <Stat label="Delivered" value={b.delivered.toLocaleString()} note={pct(b.delivered, b.sent)} />
-          <Stat label="Read" value={b.read.toLocaleString()} note={pct(b.read, b.delivered)} />
+          <Stat
+            label={isEmail ? "Opened" : "Read"}
+            value={b.read.toLocaleString()}
+            note={pct(b.read, b.delivered)}
+          />
           <Stat label="Replied" value={b.replied.toLocaleString()} note={pct(b.replied, b.delivered)} />
-          <Stat label="Held back" value={b.heldBack.toLocaleString()} note="by Meta, not retried" />
+          {isEmail ? null : (
+            <Stat label="Held back" value={b.heldBack.toLocaleString()} note="by Meta, not retried" />
+          )}
           <Stat label="Failed" value={b.failed.toLocaleString()} />
           <Stat label="Skipped" value={b.skipped.toLocaleString()} />
         </StatGroup>
@@ -398,8 +415,8 @@ export function BroadcastDetail({ id }: { id: string }) {
                   ["", "All"],
                   ["pending", "Waiting"],
                   ["delivered", "Delivered"],
-                  ["read", "Read"],
-                  ["held_back", "Held back"],
+                  ["read", isEmail ? "Opened" : "Read"],
+                  ...(isEmail ? [] : [["held_back", "Held back"]]),
                   ["failed", "Failed"],
                   ["skipped", "Skipped"],
                 ].map(([v, l]) => (

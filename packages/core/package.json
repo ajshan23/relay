@@ -21,7 +21,8 @@
     "./google-tasks": "./src/google-tasks.ts",
     "./net": "./src/net.ts",
     "./permissions": "./src/permissions.ts",
-    "./plans": "./src/plans.ts"
+    "./plans": "./src/plans.ts",
+    "./unsubscribe": "./src/unsubscribe.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

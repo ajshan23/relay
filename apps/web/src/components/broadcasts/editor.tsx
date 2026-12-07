@@ -51,7 +51,7 @@ const channelCards: { type: string; icon: IconName; text: string; soon?: boolean
     text: "An approved template, with a photo, video or file if it has one.",
   },
   { type: "sms", icon: "message", text: "A short text message to phone numbers.", soon: true },
-  { type: "email", icon: "mail", text: "An email with a subject and a formatted body.", soon: true },
+  { type: "email", icon: "mail", text: "An email with a subject, from one of your email inboxes." },
 ];
 
 type Pace = "auto" | "perDay" | "endBy";
@@ -86,7 +86,41 @@ type Form = {
   followWho: FollowUp["who"];
   followTemplateId: string;
   followValues: Record<string, ValueSpec>;
+  /** Email broadcasts: the subject and the body as written (made into simple HTML when saved). */
+  subject: string;
+  body: string;
 };
+
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch] ?? ch);
+
+/** The written body as email HTML: paragraphs, line breaks and clickable links. */
+export function emailHtml(text: string) {
+  return text
+    .trim()
+    .split(/\n{2,}/)
+    .map((para) => {
+      const inner = escapeHtml(para)
+        .replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, '<a href="$1">$1</a>')
+        .replace(/\n/g, "<br>");
+      return `<p style="margin:0 0 14px">${inner}</p>`;
+    })
+    .join("");
+}
+
+/** Back from that HTML to the text to edit (for drafts). */
+function emailText(html: string) {
+  return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>\s*/gi, "\n\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .trim();
+}
 
 type TemplateOption = Options["templates"][number];
 
@@ -146,26 +180,33 @@ function fromBroadcast(b: Broadcast | undefined): Form {
     followWho: b?.followUp?.who ?? "not_read",
     followTemplateId: b?.followUp?.templateId ?? "",
     followValues: b?.followUp?.values ?? {},
+    subject: b?.content.kind === "email" ? b.content.subject : "",
+    body: b?.content.kind === "email" ? emailText(b.content.html) : "",
   };
 }
 
 function toInput(f: Form): BroadcastInput {
+  const isEmail = f.channelType === "email";
   return {
     name: f.name.trim(),
     channelAccountId: f.channelAccountId,
-    content: {
-      kind: "template",
-      templateId: f.templateId,
-      values: f.values,
-      variantB: f.abOn && f.templateB ? { templateId: f.templateB, values: f.valuesB } : null,
-    },
+    content: isEmail
+      ? { kind: "email", subject: f.subject.trim(), html: emailHtml(f.body) }
+      : {
+          kind: "template",
+          templateId: f.templateId,
+          values: f.values,
+          variantB: f.abOn && f.templateB ? { templateId: f.templateB, values: f.valuesB } : null,
+        },
     audience: { listIds: f.listIds, excludeListIds: f.excludeListIds },
     followUp:
-      f.followOn && f.followTemplateId
+      !isEmail && f.followOn && f.followTemplateId
         ? { hours: f.followHours, who: f.followWho, templateId: f.followTemplateId, values: f.followValues }
         : null,
     test:
-      f.abOn && f.templateB ? { share: f.abShare, decideAfterHours: f.abHours, metric: f.abMetric } : null,
+      !isEmail && f.abOn && f.templateB
+        ? { share: f.abShare, decideAfterHours: f.abHours, metric: f.abMetric }
+        : null,
     schedule: {
       startAt: f.startMode === "later" && f.startAt ? new Date(f.startAt).toISOString() : null,
       window: f.windowOn ? { days: f.days, from: f.from, to: f.to } : null,
@@ -228,20 +269,29 @@ function Editor({ initial, id: initialId, options }: { initial: Form; id?: strin
       set({ channelAccountId: accounts[0].id });
   }, [accounts, form.channelAccountId]);
 
+  const isEmail = form.channelType === "email";
   const problems: Record<Step, string | null> = {
-    channel: !form.channelAccountId ? "Choose a number." : null,
+    channel: !form.channelAccountId ? (isEmail ? "Choose an email inbox." : "Choose a number.") : null,
     audience: !form.listIds.length ? "Choose at least one list." : null,
-    message: !template
-      ? "Choose an approved template."
-      : unfilled(template, form.values)
-        ? "Fill in every detail."
-        : form.abOn && unfilled(templateB, form.valuesB)
-          ? "Choose template B and fill in its details."
-          : form.followOn && unfilled(followTemplate, form.followValues)
-            ? "Choose the follow-up template and fill in its details."
-            : !form.name.trim()
-              ? "Give the broadcast a name."
-              : null,
+    message: isEmail
+      ? !form.subject.trim()
+        ? "Add a subject."
+        : !form.body.trim()
+          ? "Write the email."
+          : !form.name.trim()
+            ? "Give the broadcast a name."
+            : null
+      : !template
+        ? "Choose an approved template."
+        : unfilled(template, form.values)
+          ? "Fill in every detail."
+          : form.abOn && unfilled(templateB, form.valuesB)
+            ? "Choose template B and fill in its details."
+            : form.followOn && unfilled(followTemplate, form.followValues)
+              ? "Choose the follow-up template and fill in its details."
+              : !form.name.trim()
+                ? "Give the broadcast a name."
+                : null,
     schedule:
       form.startMode === "later" && !form.startAt
         ? "Pick when to start."
@@ -348,7 +398,14 @@ function Editor({ initial, id: initialId, options }: { initial: Form; id?: strin
                       type="button"
                       disabled={disabled}
                       onClick={() =>
-                        set({ channelType: card.type, channelAccountId: "", templateId: "", values: {} })
+                        set({
+                          channelType: card.type,
+                          channelAccountId: "",
+                          templateId: "",
+                          values: {},
+                          // A/B tests and follow-ups use templates (WhatsApp only for now).
+                          ...(card.type === "email" ? { abOn: false, followOn: false } : {}),
+                        })
                       }
                       className={cn(
                         "flex flex-col gap-2 rounded-lg border p-4 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60",
@@ -375,17 +432,17 @@ function Editor({ initial, id: initialId, options }: { initial: Form; id?: strin
                 <div className="flex max-w-md flex-col gap-1.5">
                   <span className="text-sm font-medium">Send from</span>
                   <SelectField
-                    aria-label="Number"
+                    aria-label={isEmail ? "Email inbox" : "Number"}
                     value={form.channelAccountId}
                     onValueChange={(v) => set({ channelAccountId: v, templateId: "", values: {} })}
-                    placeholder="Choose a number"
+                    placeholder={isEmail ? "Choose an email inbox" : "Choose a number"}
                     options={accounts.map((a) => ({
                       value: a.id,
                       label: `${a.name}${a.phone ? ` · ${a.phone}` : ""}`,
                       disabled: a.status !== "active",
                     }))}
                   />
-                  {account ? <AccountHealth account={account} /> : null}
+                  {account && !isEmail ? <AccountHealth account={account} /> : null}
                 </div>
               ) : null}
             </div>
@@ -421,7 +478,11 @@ function Editor({ initial, id: initialId, options }: { initial: Form; id?: strin
             <div className="flex flex-col gap-5">
               <Heading
                 title="What does it say?"
-                text="WhatsApp broadcasts send a template Meta approved for this number."
+                text={
+                  isEmail
+                    ? "An email from your inbox. An unsubscribe link is added at the foot, and Gmail and Outlook show their own Unsubscribe button."
+                    : "WhatsApp broadcasts send a template Meta approved for this number."
+                }
               />
               <div className="flex max-w-md flex-col gap-1.5">
                 <label htmlFor="broadcast-name" className="text-sm font-medium">
@@ -434,99 +495,118 @@ function Editor({ initial, id: initialId, options }: { initial: Form; id?: strin
                   placeholder="November skin care offer"
                 />
               </div>
-              <TemplateFields
-                label={form.abOn ? "Template A" : "Template"}
-                templates={templates}
-                templateId={form.templateId}
-                values={form.values}
-                fields={options.fields}
-                onChange={(templateId, values) => set({ templateId, values })}
-              />
-
-              <Section
-                title="Test two templates first"
-                text="A small share gets template A, the same share gets B. After the test time, the one more people read (or replied to) goes to everyone else."
-                on={form.abOn}
-                onToggle={(abOn) => set({ abOn })}
-              >
-                <TemplateFields
-                  label="Template B"
-                  templates={templates.filter((t) => t.id !== form.templateId)}
-                  templateId={form.templateB}
-                  values={form.valuesB}
-                  fields={options.fields}
-                  onChange={(templateB, valuesB) => set({ templateB, valuesB })}
+              {isEmail ? (
+                <EmailFields
+                  subject={form.subject}
+                  body={form.body}
+                  sender={account?.name ?? "your business"}
+                  onChange={(patch) => set(patch)}
                 />
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  Test on
-                  <SelectField
-                    aria-label="Test group size"
-                    value={String(form.abShare)}
-                    onValueChange={(v) => set({ abShare: Number(v) })}
-                    options={[5, 10, 15, 20, 25].map((n) => ({ value: String(n), label: `${n}% + ${n}%` }))}
-                    className="w-32"
+              ) : null}
+              {isEmail ? null : (
+                <>
+                  <TemplateFields
+                    label={form.abOn ? "Template A" : "Template"}
+                    templates={templates}
+                    templateId={form.templateId}
+                    values={form.values}
+                    fields={options.fields}
+                    onChange={(templateId, values) => set({ templateId, values })}
                   />
-                  of people, pick the winner by
-                  <SelectField
-                    aria-label="Winner by"
-                    value={form.abMetric}
-                    onValueChange={(v) => set({ abMetric: v as "read" | "replied" })}
-                    options={[
-                      { value: "read", label: "most read" },
-                      { value: "replied", label: "most replies" },
-                    ]}
-                    className="w-40"
-                  />
-                  after
-                  <SelectField
-                    aria-label="Test time"
-                    value={String(form.abHours)}
-                    onValueChange={(v) => set({ abHours: Number(v) })}
-                    options={[1, 2, 4, 8, 12, 24].map((n) => ({
-                      value: String(n),
-                      label: `${n} hour${n > 1 ? "s" : ""}`,
-                    }))}
-                    className="w-32"
-                  />
-                </div>
-              </Section>
 
-              <Section
-                title="Follow up with people who didn't respond"
-                text="When the broadcast is done, a second template goes only to the people you choose. It's a broadcast of its own, with the same number, hours and pace."
-                on={form.followOn}
-                onToggle={(followOn) => set({ followOn })}
-              >
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <SelectField
-                    aria-label="Follow up after"
-                    value={String(form.followHours)}
-                    onValueChange={(v) => set({ followHours: Number(v) })}
-                    options={[6, 12, 24, 48, 72, 168].map((n) => ({
-                      value: String(n),
-                      label:
-                        n === 168 ? "1 week" : n >= 24 ? `${n / 24} day${n > 24 ? "s" : ""}` : `${n} hours`,
-                    }))}
-                    className="w-32"
-                  />
-                  later, send to people who
-                  <SelectField
-                    aria-label="Who gets the follow-up"
-                    value={form.followWho}
-                    onValueChange={(v) => set({ followWho: v as FollowUp["who"] })}
-                    options={Object.entries(followUpWho).map(([value, label]) => ({ value, label }))}
-                    className="w-60"
-                  />
-                </div>
-                <TemplateFields
-                  label="Follow-up template"
-                  templates={templates}
-                  templateId={form.followTemplateId}
-                  values={form.followValues}
-                  fields={options.fields}
-                  onChange={(followTemplateId, followValues) => set({ followTemplateId, followValues })}
-                />
-              </Section>
+                  <Section
+                    title="Test two templates first"
+                    text="A small share gets template A, the same share gets B. After the test time, the one more people read (or replied to) goes to everyone else."
+                    on={form.abOn}
+                    onToggle={(abOn) => set({ abOn })}
+                  >
+                    <TemplateFields
+                      label="Template B"
+                      templates={templates.filter((t) => t.id !== form.templateId)}
+                      templateId={form.templateB}
+                      values={form.valuesB}
+                      fields={options.fields}
+                      onChange={(templateB, valuesB) => set({ templateB, valuesB })}
+                    />
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      Test on
+                      <SelectField
+                        aria-label="Test group size"
+                        value={String(form.abShare)}
+                        onValueChange={(v) => set({ abShare: Number(v) })}
+                        options={[5, 10, 15, 20, 25].map((n) => ({
+                          value: String(n),
+                          label: `${n}% + ${n}%`,
+                        }))}
+                        className="w-32"
+                      />
+                      of people, pick the winner by
+                      <SelectField
+                        aria-label="Winner by"
+                        value={form.abMetric}
+                        onValueChange={(v) => set({ abMetric: v as "read" | "replied" })}
+                        options={[
+                          { value: "read", label: "most read" },
+                          { value: "replied", label: "most replies" },
+                        ]}
+                        className="w-40"
+                      />
+                      after
+                      <SelectField
+                        aria-label="Test time"
+                        value={String(form.abHours)}
+                        onValueChange={(v) => set({ abHours: Number(v) })}
+                        options={[1, 2, 4, 8, 12, 24].map((n) => ({
+                          value: String(n),
+                          label: `${n} hour${n > 1 ? "s" : ""}`,
+                        }))}
+                        className="w-32"
+                      />
+                    </div>
+                  </Section>
+
+                  <Section
+                    title="Follow up with people who didn't respond"
+                    text="When the broadcast is done, a second template goes only to the people you choose. It's a broadcast of its own, with the same number, hours and pace."
+                    on={form.followOn}
+                    onToggle={(followOn) => set({ followOn })}
+                  >
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      <SelectField
+                        aria-label="Follow up after"
+                        value={String(form.followHours)}
+                        onValueChange={(v) => set({ followHours: Number(v) })}
+                        options={[6, 12, 24, 48, 72, 168].map((n) => ({
+                          value: String(n),
+                          label:
+                            n === 168
+                              ? "1 week"
+                              : n >= 24
+                                ? `${n / 24} day${n > 24 ? "s" : ""}`
+                                : `${n} hours`,
+                        }))}
+                        className="w-32"
+                      />
+                      later, send to people who
+                      <SelectField
+                        aria-label="Who gets the follow-up"
+                        value={form.followWho}
+                        onValueChange={(v) => set({ followWho: v as FollowUp["who"] })}
+                        options={Object.entries(followUpWho).map(([value, label]) => ({ value, label }))}
+                        className="w-60"
+                      />
+                    </div>
+                    <TemplateFields
+                      label="Follow-up template"
+                      templates={templates}
+                      templateId={form.followTemplateId}
+                      values={form.followValues}
+                      fields={options.fields}
+                      onChange={(followTemplateId, followValues) => set({ followTemplateId, followValues })}
+                    />
+                  </Section>
+                </>
+              )}
             </div>
           ) : null}
 
@@ -876,6 +956,80 @@ function TemplateFields({
   );
 }
 
+/** The email's subject and body, with a preview of how it arrives. */
+function EmailFields({
+  subject,
+  body,
+  sender,
+  onChange,
+}: {
+  subject: string;
+  body: string;
+  sender: string;
+  onChange: (patch: { subject?: string; body?: string }) => void;
+}) {
+  const sample = (t: string) =>
+    t.replace(/\{\{\s*(first_name|name|email)\s*(?:\|([^}]*))?\}\}/gi, (_w, key: string) =>
+      key.toLowerCase() === "email"
+        ? "asha@example.com"
+        : key.toLowerCase() === "name"
+          ? "Asha Menon"
+          : "Asha",
+    );
+  return (
+    <div className="grid gap-5 lg:grid-cols-2">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="email-subject" className="text-sm font-medium">
+            Subject
+          </label>
+          <TextInput
+            id="email-subject"
+            value={subject}
+            maxLength={200}
+            onChange={(e) => onChange({ subject: e.target.value })}
+            placeholder="Your skin check-up is due, {{first_name|there}}"
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="email-body" className="text-sm font-medium">
+            Email
+          </label>
+          <textarea
+            id="email-body"
+            value={body}
+            onChange={(e) => onChange({ body: e.target.value })}
+            rows={12}
+            placeholder={
+              "Hi {{first_name|there}},\n\nWe're offering 20% off skin check-ups this month.\n\nBook here: https://lumen.example/book"
+            }
+            className="min-h-48 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          />
+          <p className="text-xs text-muted-foreground">
+            A blank line starts a new paragraph; links become clickable. Write {"{{first_name|there}}"} for
+            their first name ("there" when it's missing), {"{{name}}"} for the full name.
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium">Preview</span>
+        <div className="rounded-lg border bg-white p-4 text-sm text-neutral-900">
+          <p className="mb-1 text-xs text-neutral-500">From {sender}</p>
+          <p className="mb-3 font-semibold">{sample(subject) || "Subject"}</p>
+          <div
+            className="[&_a]:text-blue-700 [&_a]:underline"
+            // biome-ignore lint/security/noDangerouslySetInnerHtml: built from escaped text by emailHtml
+            dangerouslySetInnerHTML={{ __html: emailHtml(sample(body)) || "<p>…</p>" }}
+          />
+          <p className="mt-6 border-t pt-2 text-xs text-neutral-500">
+            You're getting this email from {sender}. <span className="underline">Unsubscribe</span>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AccountHealth({ account }: { account: Options["channels"][number] }) {
   const low = account.quality === "RED";
   return (
@@ -1056,6 +1210,7 @@ function ReviewStep({
       </div>
     );
   const skipped = estimate.skipped.noAddress + estimate.skipped.optedOut + estimate.skipped.duplicates;
+  const isEmail = form.channelType === "email";
   return (
     <div className="flex flex-col gap-5">
       <Heading title="Check and start" text="Nothing is sent until you start it." />
@@ -1067,11 +1222,23 @@ function ReviewStep({
       {skipped || estimate.rules.capped || estimate.rules.inLiveChat ? (
         <ul className="list-disc pl-5 text-sm text-muted-foreground">
           {estimate.skipped.optedOut ? (
-            <li>{estimate.skipped.optedOut} opted out of marketing on this number</li>
+            <li>
+              {estimate.skipped.optedOut}{" "}
+              {isEmail
+                ? "unsubscribed, bounced or marked your emails as spam"
+                : "opted out of marketing on this number"}
+            </li>
           ) : null}
-          {estimate.skipped.noAddress ? <li>{estimate.skipped.noAddress} have no phone number</li> : null}
+          {estimate.skipped.noAddress ? (
+            <li>
+              {estimate.skipped.noAddress} have no {isEmail ? "email address" : "phone number"}
+            </li>
+          ) : null}
           {estimate.skipped.duplicates ? (
-            <li>{estimate.skipped.duplicates} share a number with someone else in the lists (sent once)</li>
+            <li>
+              {estimate.skipped.duplicates} share {isEmail ? "an email address" : "a number"} with someone
+              else in the lists (sent once)
+            </li>
           ) : null}
           {estimate.rules.capped ? (
             <li>
@@ -1096,9 +1263,15 @@ function ReviewStep({
         <Row label="From">
           {account ? `${account.name}${account.phone ? ` · ${account.phone}` : ""}` : "—"}
         </Row>
-        <Row label="Template">
-          {form.abOn ? `A: ${template?.name ?? "—"} · B: ${templateB?.name ?? "—"}` : (template?.name ?? "—")}
-        </Row>
+        {isEmail ? (
+          <Row label="Subject">{form.subject || "—"}</Row>
+        ) : (
+          <Row label="Template">
+            {form.abOn
+              ? `A: ${template?.name ?? "—"} · B: ${templateB?.name ?? "—"}`
+              : (template?.name ?? "—")}
+          </Row>
+        )}
         {form.abOn ? (
           <Row label="A/B test">
             {`${form.abShare}% get A, ${form.abShare}% get B; after ${form.abHours} h the one with ${
@@ -1123,11 +1296,13 @@ function ReviewStep({
               ? "Spread to finish on time"
               : "No limit"}
         </Row>
-        <Row label="Held back by Meta">
-          {form.retryOn
-            ? `Tried again the next sending day, up to ${form.retryAttempts} time${form.retryAttempts > 1 ? "s" : ""}`
-            : "Not tried again"}
-        </Row>
+        {isEmail ? null : (
+          <Row label="Held back by Meta">
+            {form.retryOn
+              ? `Tried again the next sending day, up to ${form.retryAttempts} time${form.retryAttempts > 1 ? "s" : ""}`
+              : "Not tried again"}
+          </Row>
+        )}
         {form.followOn ? (
           <Row label="Follow-up">
             {`${followTemplate?.name ?? "—"}, ${form.followHours} h after it's done, to people who ${followUpWho[form.followWho]}`}
@@ -1162,11 +1337,12 @@ function ReviewStep({
         </div>
       ) : null}
 
-      {id ? <TestSend id={id} abOn={form.abOn} /> : null}
+      {id ? <TestSend id={id} abOn={form.abOn} email={isEmail} /> : null}
 
       <p className="text-xs text-muted-foreground">
-        It pauses by itself if Meta pauses the template, the number's quality drops, or many messages start
-        failing. You can pause or stop it at any time.
+        {isEmail
+          ? "It pauses by itself if more than 5% of emails bounce, people mark it as spam, or many emails start failing. You can pause or stop it at any time."
+          : "It pauses by itself if Meta pauses the template, the number's quality drops, or many messages start failing. You can pause or stop it at any time."}
       </p>
     </div>
   );
@@ -1181,10 +1357,12 @@ const planDate = (date: string) =>
   });
 
 /** Send the real message to a few people (who have a chat on the number) before starting. */
-function TestSend({ id, abOn }: { id: string; abOn: boolean }) {
+function TestSend({ id, abOn, email }: { id: string; abOn: boolean; email: boolean }) {
   const actions = useBroadcastActions();
   const [q, setQ] = useState("");
-  const [people, setPeople] = useState<{ id: string; name: string | null; phone: string | null }[]>([]);
+  const [people, setPeople] = useState<
+    { id: string; name: string | null; phone: string | null; email?: string | null }[]
+  >([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: testContacts is a plain function, new each render
@@ -1218,15 +1396,16 @@ function TestSend({ id, abOn }: { id: string; abOn: boolean }) {
       <div>
         <span className="block text-sm font-medium">Send a test first</span>
         <span className="block text-xs text-muted-foreground">
-          The real message, with real details, to up to 5 people who already have a chat on this number. It's
-          marked as a test and isn't counted in the broadcast.
+          {email
+            ? "The real email, with their name filled in, to up to 5 people who already have a conversation on this inbox. The subject starts with [Test] and it isn't counted in the broadcast."
+            : "The real message, with real details, to up to 5 people who already have a chat on this number. It's marked as a test and isn't counted in the broadcast."}
         </span>
       </div>
       <TextInput
         aria-label="Find someone"
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="Search by name or number"
+        placeholder={email ? "Search by name or email" : "Search by name or number"}
         className="max-w-sm"
       />
       <div className="flex flex-wrap gap-2">
@@ -1241,7 +1420,7 @@ function TestSend({ id, abOn }: { id: string; abOn: boolean }) {
               disabled={!on && chosen.length >= 5}
               onClick={() => setChosen(on ? chosen.filter((x) => x !== p.id) : [...chosen, p.id])}
             >
-              {p.name ?? p.phone}
+              {p.name ?? (email ? p.email : p.phone) ?? "Contact"}
             </Button>
           );
         })}

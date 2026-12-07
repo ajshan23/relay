@@ -8,6 +8,7 @@ import { agentRoutes } from "./modules/agents/routes";
 import { auth } from "./modules/auth/auth";
 import { authOptionsRoutes } from "./modules/auth/routes";
 import { linkRoutes } from "./modules/automations/links";
+import { unsubscribeRoutes } from "./modules/unsubscribe/routes";
 import { automationRoutes } from "./modules/automations/routes";
 import { googleCallbackRoutes } from "./modules/bookings/google";
 import { bookingRoutes } from "./modules/bookings/routes";
@@ -51,6 +52,8 @@ export function createApp(ctx: AppContext) {
   app.route("/webhooks/ses", sesWebhookRoutes(ctx));
   // Tracked links from automations' link buttons (public: customers' phones open them).
   app.route("/l", linkRoutes(ctx));
+  // Unsubscribe links in email broadcasts (public).
+  app.route("/u", unsubscribeRoutes(ctx));
   app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
   app.route("/api/auth-options", authOptionsRoutes());
   app.route("/api/me", meRoutes(ctx));

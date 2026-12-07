@@ -13,6 +13,8 @@ const nextConfig: NextConfig = {
       { source: "/api/:path*", destination: `${api}/api/:path*` },
       // Automations' tracked links (link buttons): counted by the API, which forwards to the page.
       { source: "/l/:code", destination: `${api}/l/:code` },
+      // Unsubscribe links in email broadcasts: the API shows the page and records the choice.
+      { source: "/u/:token", destination: `${api}/u/:token` },
     ];
   },
   // Uploads pass through the /api rewrite: allow the biggest file a channel takes (WhatsApp documents

@@ -1,4 +1,9 @@
-import { type BroadcastErrorAction, identityScope } from "@relay/channels";
+import {
+  type BroadcastErrorAction,
+  broadcastEmailContent,
+  type EmailProviderMeta,
+  identityScope,
+} from "@relay/channels";
 import { newId } from "@relay/core";
 import { templateMessage, valuesFor } from "@relay/core/broadcasts";
 import type { TemplateContent } from "@relay/core/templates";
@@ -51,6 +56,10 @@ const MAX_ATTEMPTS = 2;
 const BREAKER_WINDOW = 200;
 const BREAKER_MIN = 100;
 const BREAKER_RATIO = 0.2;
+/** Email: pause above these rates (Amazon SES reviews an account at 5% bounces and 0.1% complaints). */
+const EMAIL_BOUNCE_RATIO = 0.05;
+const EMAIL_COMPLAINT_RATIO = 0.001;
+const EMAIL_BREAKER_MIN = 100;
 
 export const outboxJobOptions = {
   attempts: 6,
@@ -65,10 +74,13 @@ export function createBroadcastEngine({
   db,
   redis,
   outbox,
+  email,
 }: {
   db: Db;
   redis: Redis;
   outbox: Queue<OutboxJob>;
+  /** Email broadcasts: where unsubscribe links point (the web app) and the key that signs them. */
+  email?: { webUrl: string; secret: string };
 }) {
   const b = schema.broadcast;
   const r = schema.broadcastRecipient;
@@ -317,6 +329,7 @@ export function createBroadcastEngine({
         return false;
       }
     }
+    if (account.type === "email" && !(await emailHealthy(bc, account))) return false;
     // Error-rate breaker: many recent failures mean something is wrong with the audience or setup.
     const recent = await db.execute<{ status: string; error_code: string | null }>(sql`
       select status, error_code from broadcast_recipient
@@ -337,6 +350,54 @@ export function createBroadcastEngine({
       }
     }
     return true;
+  }
+
+  /**
+   * Email: bounces and spam complaints. Too many of either and Amazon SES limits the whole account, so the
+   * broadcast pauses well before that (a bad list, usually). Bounces fail the message (code 550);
+   * complaints arrive later as an opt-out.
+   */
+  async function emailHealthy(bc: Broadcast, account: Account): Promise<boolean> {
+    const [x] = await db.execute<{ sent: number; bounced: number; complained: number }>(sql`
+      select
+        count(*) filter (where status in ('sent', 'delivered', 'read', 'failed'))::int as sent,
+        count(*) filter (where status = 'failed' and error_code = '550')::int as bounced,
+        (select count(*)::int from contact_opt_out o
+          where o.channel_account_id = ${account.id} and o.source = 'complained'
+            and o.contact_id in (select contact_id from broadcast_recipient where broadcast_id = ${bc.id})
+            and o.created_at >= (${(bc.startedAt ?? bc.createdAt).toISOString()}::timestamptz at time zone 'utc')) as complained
+      from broadcast_recipient where broadcast_id = ${bc.id}`);
+    if (!x || x.sent < EMAIL_BREAKER_MIN) return true;
+    if (x.bounced / x.sent > EMAIL_BOUNCE_RATIO) {
+      await pause(
+        bc.id,
+        "bounce_rate",
+        `${Math.round((x.bounced / x.sent) * 100)}% of emails bounced. Clean the list (old or made-up addresses), then resume.`,
+      );
+      return false;
+    }
+    if (x.complained >= 2 && x.complained / x.sent > EMAIL_COMPLAINT_RATIO) {
+      await pause(
+        bc.id,
+        "complaint_rate",
+        `${x.complained} people marked the email as spam. Send only to people who asked for your emails, then resume.`,
+      );
+      return false;
+    }
+    return true;
+  }
+
+  /** Amazon SES's sending speed for this account (emails a second), checked hourly. */
+  let sesRate: { at: number; perSecond: number } | null = null;
+  async function emailPerSecond(fallback: number) {
+    if (sesRate && Date.now() - sesRate.at < 60 * 60_000) return sesRate.perSecond;
+    const max = await channels()
+      .ses.maxSendRate()
+      .catch(() => null);
+    // Leave room for replies from the inbox, which share the same speed.
+    const perSecond = max ? Math.max(1, Math.floor(max * 0.8)) : fallback;
+    sesRate = { at: Date.now(), perSecond };
+    return perSecond;
   }
 
   /** Refreshes the channel's daily limit and quality from the provider (at start, then hourly). */
@@ -435,7 +496,8 @@ export function createBroadcastEngine({
         : dailyLimit - (await portfolioUsed(bc.organizationId, account.type));
     // The number's speed, minus a back-off when the channel asked to slow down.
     const slow = await redis.get(`bc:slow:${account.id}`);
-    const speed = caps.perSecond * TICK_SECONDS * (slow ? 0.25 : 1);
+    const perSecond = account.type === "email" ? await emailPerSecond(caps.perSecond) : caps.perSecond;
+    const speed = perSecond * TICK_SECONDS * (slow ? 0.25 : 1);
     return Math.max(0, Math.floor(Math.min(paced, room, speed, perDay - usedToday)));
   }
 
@@ -448,10 +510,13 @@ export function createBroadcastEngine({
       .where(and(eq(ci.contactId, contactId), eq(ci.channelType, account.type), eq(ci.branchId, bc.branchId)))
       .limit(1);
     if (!identity) {
-      const scope = identityScope(
-        account.providerMeta,
-        String((account.providerMeta as { wabaId?: string }).wabaId ?? account.externalId),
-      );
+      const isEmail = account.type === "email";
+      const scope = isEmail
+        ? "email"
+        : identityScope(
+            account.providerMeta,
+            String((account.providerMeta as { wabaId?: string }).wabaId ?? account.externalId),
+          );
       await db
         .insert(ci)
         .values({
@@ -462,7 +527,7 @@ export function createBroadcastEngine({
           channelType: account.type,
           scope,
           externalId: address,
-          phone: address,
+          ...(isEmail ? { username: address } : { phone: address }),
         })
         .onConflictDoNothing();
       [identity] = await db
@@ -529,6 +594,7 @@ export function createBroadcastEngine({
         order by id limit ${n} for update skip locked)
       returning id, contact_id, address, variant`);
     if (!claimed.length) return 0;
+    if (bc.content.kind === "email") return dispatchEmail(bc, account, claimed);
     if (bc.content.kind !== "template") {
       for (const rec of claimed)
         await db
@@ -673,6 +739,128 @@ export function createBroadcastEngine({
           senderType: "system",
           senderUserId: bc.createdByUserId,
           type: "template",
+          content: messageContent,
+          status: "queued",
+          sentAt: new Date(),
+          broadcastId: bc.id,
+        });
+        await tx.update(r).set({ messageId, updatedAt: new Date() }).where(eq(r.id, rec.id));
+      });
+      queue.push(messageId);
+    }
+    if (queue.length)
+      await outbox.addBulk(
+        queue.map((id) => ({
+          name: "send",
+          data: { messageId: id },
+          opts: { jobId: id, ...outboxJobOptions },
+        })),
+      );
+    return queue.length;
+  }
+
+  /**
+   * Email broadcasts: one email per person, with their name filled in, an unsubscribe link at the foot
+   * and the List-Unsubscribe headers (Gmail and Outlook show their own Unsubscribe button). Everyone who
+   * unsubscribed, bounced or complained is skipped: email broadcasts are always marketing.
+   */
+  async function dispatchEmail(
+    bc: Broadcast,
+    account: Account,
+    claimed: { id: string; contact_id: string | null; address: string }[],
+  ) {
+    if (bc.content.kind !== "email") return 0;
+    const content = bc.content;
+    const contactIds = claimed.map((x) => x.contact_id).filter((x): x is string => !!x);
+    const contacts = new Map(
+      contactIds.length
+        ? (await db.select().from(schema.contact).where(inArray(schema.contact.id, contactIds))).map((c) => [
+            c.id,
+            c,
+          ])
+        : [],
+    );
+    const optedOut = new Set(
+      contactIds.length
+        ? (
+            await db
+              .select({ id: schema.contactOptOut.contactId })
+              .from(schema.contactOptOut)
+              .where(
+                and(
+                  inArray(schema.contactOptOut.contactId, contactIds),
+                  sql`(${schema.contactOptOut.channelAccountId} is null or ${schema.contactOptOut.channelAccountId} = ${account.id})`,
+                ),
+              )
+          ).map((x) => x.id)
+        : [],
+    );
+    const rules = await rulesOf(bc.organizationId);
+    const live = new Set<string>();
+    if (rules.skipLiveChats && contactIds.length) {
+      const rows = await db
+        .selectDistinct({ id: schema.conversation.contactId })
+        .from(schema.conversation)
+        .where(
+          and(
+            inArray(schema.conversation.contactId, contactIds),
+            eq(schema.conversation.status, "open"),
+            sql`${schema.conversation.assignedUserId} is not null`,
+          ),
+        );
+      for (const x of rows) if (x.id) live.add(x.id);
+    }
+    const skip = (id: string, reason: string) =>
+      db.update(r).set({ status: "skipped", skipReason: reason, updatedAt: new Date() }).where(eq(r.id, id));
+    const meta = account.providerMeta as Partial<EmailProviderMeta>;
+    const sender = meta.fromName || account.displayName;
+
+    const queue: string[] = [];
+    for (const rec of claimed) {
+      const contact = rec.contact_id ? contacts.get(rec.contact_id) : undefined;
+      if (!contact) {
+        await skip(rec.id, "contact_deleted");
+        continue;
+      }
+      if (optedOut.has(contact.id)) {
+        await skip(rec.id, "opted_out");
+        continue;
+      }
+      if (live.has(contact.id)) {
+        await skip(rec.id, "in_live_chat");
+        continue;
+      }
+      if (!email) {
+        await skip(rec.id, "unsupported");
+        continue;
+      }
+      const chat = await chatFor(bc, account, contact.id, rec.address);
+      if (!chat) {
+        await skip(rec.id, "no_address");
+        continue;
+      }
+      const messageContent = broadcastEmailContent({
+        subject: content.subject,
+        html: content.html,
+        contact,
+        address: rec.address,
+        channelAccountId: account.id,
+        sender,
+        broadcastName: bc.name,
+        webUrl: email.webUrl,
+        secret: email.secret,
+      });
+      const messageId = newId("message");
+      await db.transaction(async (tx) => {
+        await tx.insert(schema.message).values({
+          id: messageId,
+          organizationId: bc.organizationId,
+          conversationId: chat.id,
+          channelAccountId: account.id,
+          direction: "outbound",
+          senderType: "system",
+          senderUserId: bc.createdByUserId,
+          type: "email",
           content: messageContent,
           status: "queued",
           sentAt: new Date(),

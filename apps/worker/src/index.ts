@@ -331,7 +331,12 @@ for (const [name, every] of [
       { name, opts: { removeOnComplete: 20, removeOnFail: 50 } },
     )
     .catch((err) => console.error("broadcast scheduler", err));
-const broadcastEngine = createBroadcastEngine({ db, redis: connection, outbox: outboxQueue });
+const broadcastEngine = createBroadcastEngine({
+  db,
+  redis: connection,
+  outbox: outboxQueue,
+  email: { webUrl: config.WEB_URL, secret: config.BETTER_AUTH_SECRET },
+});
 const broadcasts = new Worker(
   queues.broadcasts,
   async (job) => (job.name === "reconcile" ? broadcastEngine.reconcile() : broadcastEngine.tick()),

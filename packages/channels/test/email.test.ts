@@ -407,3 +407,30 @@ describe("SNS signatures", () => {
     );
   });
 });
+
+it("broadcast emails: names filled (escaped in HTML), unsubscribe link and headers", async () => {
+  const { broadcastEmailContent, fillEmail } = await import("../src/email/broadcast");
+  assert.equal(fillEmail("Hi {{first_name|there}}", { name: null, email: null }, false), "Hi there");
+  assert.equal(fillEmail("Hi {{ first_name }}", { name: "Asha Menon", email: null }, false), "Hi Asha");
+  assert.equal(fillEmail("{{name}}", { name: "<b>Bo</b>", email: null }, true), "&lt;b&gt;Bo&lt;/b&gt;");
+  assert.equal(fillEmail("{{unknown}}", { name: "A", email: null }, false), "{{unknown}}");
+  const c = broadcastEmailContent({
+    subject: "Offer for {{first_name|you}}",
+    html: "<p>Hi {{first_name}}</p>",
+    contact: { id: "ct_1", name: "Asha Menon", email: "asha@example.test" },
+    address: "asha@example.test",
+    channelAccountId: "ch_1",
+    sender: "Lumen",
+    broadcastName: "Dec",
+    webUrl: "https://app.test/",
+    secret: "s".repeat(40),
+    test: true,
+  }) as { subject: string; html: string; text: string; headers: Record<string, string>; test?: boolean };
+  assert.equal(c.subject, "[Test] Offer for Asha");
+  assert.match(c.html, /^<p>Hi Asha<\/p>/);
+  assert.match(c.html, /href="https:\/\/app\.test\/u\/[\w-]+\.[\w-]{22}"/);
+  assert.match(c.headers["List-Unsubscribe"] ?? "", /^<https:\/\/app\.test\/u\//);
+  assert.equal(c.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
+  assert.match(c.text, /Unsubscribe/);
+  assert.equal(c.test, true);
+});
