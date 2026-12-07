@@ -8,7 +8,6 @@ import { agentRoutes } from "./modules/agents/routes";
 import { auth } from "./modules/auth/auth";
 import { authOptionsRoutes } from "./modules/auth/routes";
 import { linkRoutes } from "./modules/automations/links";
-import { unsubscribeRoutes } from "./modules/unsubscribe/routes";
 import { automationRoutes } from "./modules/automations/routes";
 import { googleCallbackRoutes } from "./modules/bookings/google";
 import { bookingRoutes } from "./modules/bookings/routes";
@@ -32,6 +31,7 @@ import { quickReplyRoutes } from "./modules/quick-replies/routes";
 import { settingsRoutes } from "./modules/settings/routes";
 import { roleRoutes, teamRoutes } from "./modules/team/routes";
 import { templateRoutes } from "./modules/templates/routes";
+import { unsubscribeRoutes } from "./modules/unsubscribe/routes";
 import { metaWebhookRoutes } from "./modules/webhooks/meta";
 import { sesWebhookRoutes } from "./modules/webhooks/ses";
 

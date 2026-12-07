@@ -38,7 +38,13 @@ export const viewLabels: Record<InboxView, string> = {
 
 /** Display only: which logo to show for a channel type. Behaviour never depends on it. */
 export const channelIcon = (type: string): IconName =>
-  type === "whatsapp" ? "whatsapp" : type === "instagram" ? "instagram" : type === "email" ? "mail" : "website";
+  type === "whatsapp"
+    ? "whatsapp"
+    : type === "instagram"
+      ? "instagram"
+      : type === "email"
+        ? "mail"
+        : "website";
 
 type Props = {
   filter: ListFilter;

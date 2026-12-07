@@ -258,7 +258,8 @@ export function ChannelsSettings() {
                       </ItemTitle>
                       <ItemDescription>
                         {ch.type === "email"
-                          ? (ch.displayPhone ?? (meta as { inboundAddress?: string } | undefined)?.inboundAddress)
+                          ? (ch.displayPhone ??
+                            (meta as { inboundAddress?: string } | undefined)?.inboundAddress)
                           : (ch.displayPhone ?? ch.type)}
                         {branchName(ch.branchId) ? ` · ${branchName(ch.branchId)}` : ""}
                         {facts.length ? ` · ${facts.join(" · ")}` : ""}
@@ -362,7 +363,11 @@ export function ChannelsSettings() {
         </p>
       ) : null}
       {connect.dialog}
-      <AddEmailDialog open={addingEmail} onOpenChange={setAddingEmail} onCreated={(ch) => setEmailOpenId(ch.id)} />
+      <AddEmailDialog
+        open={addingEmail}
+        onOpenChange={setAddingEmail}
+        onCreated={(ch) => setEmailOpenId(ch.id)}
+      />
       <EmailSettingsDialog
         channel={emailOpen}
         onOpenChange={(open) => !open && setEmailOpenId(null)}

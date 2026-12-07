@@ -13,6 +13,12 @@ export {
 } from "./adapter";
 export { textToHtml } from "./email/adapter";
 export * from "./email/address";
+export {
+  type BroadcastEmailInput,
+  broadcastEmailContent,
+  fillEmail,
+  unsubscribeFooter,
+} from "./email/broadcast";
 export { emailCapabilities } from "./email/capabilities";
 export { type EmailProviderMeta, emailSender } from "./email/meta";
 export {
@@ -24,12 +30,6 @@ export {
   type SesReceivedPayload,
 } from "./email/parse";
 export { htmlToText, replyPart } from "./email/reply";
-export {
-  type BroadcastEmailInput,
-  broadcastEmailContent,
-  fillEmail,
-  unsubscribeFooter,
-} from "./email/broadcast";
 export {
   composeRawEmail,
   createSesClient,
