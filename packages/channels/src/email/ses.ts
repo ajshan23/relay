@@ -217,8 +217,13 @@ export function sesError(err: unknown): Error {
 }
 
 function sesMessage(name: string, message: string): string {
-  if (name === "MessageRejected" && /not verified/i.test(message))
-    return "Amazon SES refused it: the sending address or domain isn't verified yet (or SES is still in its sandbox).";
+  if (name === "MessageRejected" && /not verified/i.test(message)) {
+    // "Email address is not verified. The following identities failed the check in region X: a@b.com"
+    const failed = /failed the check in region [^:]+:\s*(.+)$/i.exec(message)?.[1]?.trim();
+    return failed
+      ? `Amazon SES refused it: ${failed} isn't verified. While SES is in its sandbox it only sends to verified addresses; otherwise the sending domain still needs its DNS check.`
+      : "Amazon SES refused it: the sending address or domain isn't verified yet (or SES is still in its sandbox).";
+  }
   if (name === "AccountSuspendedException") return "Amazon SES has paused sending on this AWS account.";
   if (name === "SendingPausedException") return "Sending is paused on the SES configuration set.";
   return message;

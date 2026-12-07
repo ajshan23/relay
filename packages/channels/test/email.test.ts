@@ -466,3 +466,18 @@ describe("SES clients", () => {
     }
   });
 });
+
+describe("SES errors", () => {
+  it("names the address SES refused", async () => {
+    const { sesError } = await import("../src/email/ses");
+    const err = sesError(
+      Object.assign(
+        new Error(
+          "Email address is not verified. The following identities failed the check in region AP-SOUTH-1: someone@gmail.com",
+        ),
+        { name: "MessageRejected", $metadata: { httpStatusCode: 400 } },
+      ),
+    );
+    assert.match(err.message, /someone@gmail\.com isn't verified/);
+  });
+});
