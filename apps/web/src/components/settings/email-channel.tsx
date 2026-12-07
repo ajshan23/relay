@@ -1,0 +1,384 @@
+"use client";
+
+import { Field } from "@relay/ui/components/field";
+import { Icon } from "@relay/ui/components/icon";
+import { Modal, ModalActions } from "@relay/ui/components/modal";
+import { Tag } from "@relay/ui/components/tag";
+import { TextInput } from "@relay/ui/components/text-input";
+import { notify } from "@relay/ui/components/toast";
+import { Button } from "@relay/ui/ui/button";
+import { Textarea } from "@relay/ui/ui/textarea";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { keys } from "@/components/inbox/queries";
+import type { ChannelSummary } from "@/components/inbox/types";
+import { useBranch } from "@/components/shell/branch-context";
+import { ApiError, api } from "@/lib/api";
+
+/**
+ * Email channels in Settings → Channels. Adding one gives the branch its own Relay address; the
+ * business forwards its support address to it. Replying from their own address needs three DNS
+ * records (DKIM) on their domain; until those check out, replies go out from the Relay address.
+ */
+
+export type EmailMeta = {
+  inboundAddress?: string;
+  fromAddress?: string | null;
+  fromName?: string | null;
+  domainStatus?: "pending" | "verified" | "failed" | "not_started" | null;
+  domainRecords?: { type: string; name: string; value: string }[];
+  domainCheckedAt?: string | null;
+  signature?: string | null;
+  firstReceivedAt?: string | null;
+};
+
+const emailMeta = (ch: ChannelSummary) => (ch.providerMeta ?? {}) as EmailMeta;
+
+/** One line under an email channel in the list. */
+export function emailFacts(ch: ChannelSummary): string[] {
+  const m = emailMeta(ch);
+  const facts: string[] = [];
+  if (!m.firstReceivedAt) facts.push("Waiting for the first email");
+  if (m.fromAddress && m.domainStatus !== "verified") facts.push("Replies from the Relay address until DNS checks out");
+  return facts;
+}
+
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      aria-label={`Copy ${label}`}
+      onClick={() => {
+        void navigator.clipboard.writeText(value).then(() => {
+          setDone(true);
+          setTimeout(() => setDone(false), 1500);
+        });
+      }}
+    >
+      <Icon name={done ? "check" : "copy"} size="sm" />
+      {done ? "Copied" : "Copy"}
+    </Button>
+  );
+}
+
+/** "Add email": a name for the inbox and, optionally, the business's own address. */
+export function AddEmailDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (channel: ChannelSummary) => void;
+}) {
+  const { branch } = useBranch();
+  const qc = useQueryClient();
+  const [fromName, setFromName] = useState("");
+  const [fromAddress, setFromAddress] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setFromName(branch.name);
+      setFromAddress("");
+      setError(null);
+    }
+  }, [open, branch.name]);
+
+  const create = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<{ channel: ChannelSummary }>(
+        `/channels/email?branch=${encodeURIComponent(branch.id)}`,
+        { method: "POST", json: { fromName, ...(fromAddress.trim() ? { fromAddress } : {}) } },
+      );
+      await qc.invalidateQueries({ queryKey: keys.channels() });
+      notify.success("Email inbox added", { description: emailMeta(res.channel).inboundAddress });
+      onOpenChange(false);
+      onCreated(res.channel);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't add the inbox. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Add email"
+      description={`Customers' emails arrive in ${branch.name}'s inbox, and your team replies from Relay.`}
+      footer={
+        <ModalActions>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button onClick={() => void create()} disabled={busy || !fromName.trim()}>
+            Add inbox
+          </Button>
+        </ModalActions>
+      }
+    >
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void create();
+        }}
+      >
+        <Field label="Name customers see" hint="Shown as the sender of your emails, like “Lumen Clinics Support”.">
+          <TextInput value={fromName} onChange={(e) => setFromName(e.target.value)} maxLength={80} autoFocus />
+        </Field>
+        <Field
+          label="Your support address"
+          optional
+          hint="The address customers write to today, like support@yourshop.com. You can add it later."
+          error={error}
+        >
+          <TextInput
+            type="email"
+            value={fromAddress}
+            onChange={(e) => setFromAddress(e.target.value)}
+            placeholder="support@yourshop.com"
+          />
+        </Field>
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}
+
+const statusTag: Record<string, { label: string; tone: "good" | "warning" | "danger" | "plain" }> = {
+  verified: { label: "Verified", tone: "good" },
+  pending: { label: "Waiting for DNS", tone: "warning" },
+  not_started: { label: "Waiting for DNS", tone: "warning" },
+  failed: { label: "Records not found", tone: "danger" },
+};
+
+/** Everything about one email inbox: forwarding, the business's own address and DNS, the signature. */
+export function EmailSettingsDialog({
+  channel,
+  onOpenChange,
+  canManage,
+}: {
+  channel: ChannelSummary | null;
+  onOpenChange: (open: boolean) => void;
+  canManage: boolean;
+}) {
+  const qc = useQueryClient();
+  const m = channel ? emailMeta(channel) : {};
+  const [fromName, setFromName] = useState("");
+  const [fromAddress, setFromAddress] = useState("");
+  const [signature, setSignature] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<"save" | "check" | null>(null);
+
+  useEffect(() => {
+    if (!channel) return;
+    const meta = emailMeta(channel);
+    setFromName(meta.fromName ?? channel.displayName);
+    setFromAddress(meta.fromAddress ?? "");
+    setSignature(meta.signature ?? "");
+    setError(null);
+  }, [channel]);
+
+  if (!channel) return null;
+  const inbound = m.inboundAddress ?? "";
+  const update = (next: ChannelSummary) =>
+    qc.setQueryData<ChannelSummary[]>(keys.channels(), (list) =>
+      list?.map((c) => (c.id === next.id ? { ...c, ...next } : c)),
+    );
+
+  const save = async () => {
+    setBusy("save");
+    setError(null);
+    try {
+      const res = await api<{ channel: ChannelSummary }>(`/channels/email/${channel.id}`, {
+        method: "PATCH",
+        json: { fromName, fromAddress: fromAddress.trim() || null, signature: signature.trim() || null },
+      });
+      update(res.channel);
+      notify.success("Saved", { description: res.channel.displayName });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const check = async () => {
+    setBusy("check");
+    try {
+      const res = await api<{ channel: ChannelSummary }>(`/channels/email/${channel.id}/check-domain`, {
+        method: "POST",
+      });
+      update(res.channel);
+      const status = emailMeta(res.channel).domainStatus;
+      if (status === "verified") notify.success("Your domain is verified", { description: "Replies now go out from your own address." });
+      else notify.info("Not verified yet", { description: "DNS changes can take up to an hour. Try again later." });
+    } catch (err) {
+      notify.error("Couldn't check", { description: err instanceof ApiError ? err.message : undefined });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const tag = m.fromAddress ? statusTag[m.domainStatus ?? "pending"] : null;
+  const sendingFrom = m.domainStatus === "verified" && m.fromAddress ? m.fromAddress : inbound;
+
+  return (
+    <Modal
+      open={!!channel}
+      onOpenChange={onOpenChange}
+      size="lg"
+      title={channel.displayName}
+      description="Email inbox settings"
+      footer={
+        canManage ? (
+          <ModalActions>
+            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+              Close
+            </Button>
+            <Button onClick={() => void save()} disabled={busy !== null || !fromName.trim()}>
+              Save
+            </Button>
+          </ModalActions>
+        ) : undefined
+      }
+    >
+      <div className="flex flex-col gap-6">
+        <section className="flex flex-col gap-2">
+          <h3 className="font-medium">1. Forward your emails to Relay</h3>
+          <p className="text-muted-foreground">
+            In your email provider, forward everything sent to your support address to this address:
+          </p>
+          <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2">
+            <code className="min-w-0 flex-1 truncate font-mono text-[13px]">{inbound}</code>
+            <CopyButton value={inbound} label="forwarding address" />
+          </div>
+          <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+            <li>
+              <span className="text-foreground">Gmail / Google Workspace:</span> Settings → Forwarding and
+              POP/IMAP → Add a forwarding address. Google sends a confirmation code: it arrives in this inbox
+              in Relay.
+            </li>
+            <li>
+              <span className="text-foreground">Outlook / Microsoft 365:</span> Settings → Mail → Forwarding →
+              Enable forwarding (or an admin adds a mail flow rule).
+            </li>
+            <li>
+              <span className="text-foreground">Others (Zoho, cPanel, GoDaddy):</span> add a forwarder from your
+              support address to the address above.
+            </li>
+          </ul>
+          <p className="flex items-center gap-2 text-xs">
+            {m.firstReceivedAt ? (
+              <>
+                <Icon name="check" size="xs" className="text-good" />
+                Forwarding works: the first email arrived {new Date(m.firstReceivedAt).toLocaleString()}.
+              </>
+            ) : (
+              <>
+                <Icon name="clock" size="xs" className="text-muted-foreground" />
+                <span className="text-muted-foreground">
+                  Waiting for the first email. Send one to your support address to test it.
+                </span>
+              </>
+            )}
+          </p>
+        </section>
+
+        <section className="flex flex-col gap-3">
+          <h3 className="flex items-center gap-2 font-medium">
+            2. Reply from your own address
+            {tag ? <Tag tone={tag.tone}>{tag.label}</Tag> : null}
+          </h3>
+          <Field label="Name customers see">
+            <TextInput value={fromName} onChange={(e) => setFromName(e.target.value)} disabled={!canManage} />
+          </Field>
+          <Field
+            label="Your support address"
+            hint="Gmail and other free addresses can't be used: it needs your own domain."
+            error={error}
+          >
+            <TextInput
+              type="email"
+              value={fromAddress}
+              onChange={(e) => setFromAddress(e.target.value)}
+              placeholder="support@yourshop.com"
+              disabled={!canManage}
+            />
+          </Field>
+          {m.fromAddress && m.domainRecords?.length ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-muted-foreground">
+                {m.domainStatus === "verified"
+                  ? "These records are in place. Keep them: removing them stops replies from your own address."
+                  : "Add these records where your domain's DNS is managed (GoDaddy, Cloudflare, Namecheap…), then check. It can take a few minutes after you add them."}
+              </p>
+              <div className="overflow-x-auto rounded-md border border-border">
+                <table className="w-full text-left text-[13px]">
+                  <thead className="bg-muted/40 text-xs text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">Type</th>
+                      <th className="px-3 py-2 font-medium">Name</th>
+                      <th className="px-3 py-2 font-medium">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {m.domainRecords.map((r) => (
+                      <tr key={`${r.type}-${r.name}-${r.value}`} className="border-t border-border align-top">
+                        <td className="px-3 py-2">{r.type}</td>
+                        <td className="px-3 py-2">
+                          <div className="flex items-center gap-1">
+                            <code className="break-all font-mono">{r.name}</code>
+                            <CopyButton value={r.name} label="record name" />
+                          </div>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex items-center gap-1">
+                            <code className="break-all font-mono">{r.value}</code>
+                            <CopyButton value={r.value} label="record value" />
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {canManage && m.domainStatus !== "verified" ? (
+                <div>
+                  <Button size="sm" variant="outline" onClick={() => void check()} disabled={busy !== null}>
+                    Check again
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <p className="text-xs text-muted-foreground">
+            Replies go out from <span className="text-foreground">{sendingFrom}</span>.
+          </p>
+        </section>
+
+        <section className="flex flex-col gap-2">
+          <h3 className="font-medium">3. Signature</h3>
+          <Field label="Added under every reply" hideLabel>
+            <Textarea
+              value={signature}
+              onChange={(e) => setSignature(e.target.value)}
+              rows={4}
+              placeholder={"Lumen Clinics\n+971 4 000 0000 · lumenclinics.com"}
+              disabled={!canManage}
+            />
+          </Field>
+        </section>
+      </div>
+    </Modal>
+  );
+}

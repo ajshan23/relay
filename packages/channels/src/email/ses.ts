@@ -108,11 +108,15 @@ export function createSesClient(config: SesConfig): SesClient {
       if (!live)
         return {
           status: "pending",
-          records: [1, 2, 3].map((n) => ({
-            type: "CNAME" as const,
-            name: `relaydev${n}._domainkey.${domain}`,
-            value: `relaydev${n}.dkim.amazonses.com`,
-          })),
+          records: [
+            ...[1, 2, 3].map((n) => ({
+              type: "CNAME" as const,
+              name: `relaydev${n}._domainkey.${domain}`,
+              value: `relaydev${n}.dkim.amazonses.com`,
+            })),
+            { type: "MX" as const, name: `bounce.${domain}`, value: `10 feedback-smtp.${config.region}.amazonses.com` },
+            { type: "TXT" as const, name: `bounce.${domain}`, value: '"v=spf1 include:amazonses.com ~all"' },
+          ],
         };
       try {
         let identity = await sesClient()

@@ -30,6 +30,7 @@ import { ApiError, api } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { CallRecordingRow } from "./call-recording-row";
 import { useConnectWhatsApp } from "./connect-whatsapp";
+import { AddEmailDialog, EmailSettingsDialog, emailFacts } from "./email-channel";
 
 /**
  * Settings → Channels: the business's connected channels. Owners and admins connect a WhatsApp number
@@ -111,6 +112,9 @@ export function ChannelsSettings() {
   const [confirm, confirmDialog] = useConfirm();
   const connect = useConnectWhatsApp();
   const [saving, setSaving] = useState<string | null>(null);
+  const [addingEmail, setAddingEmail] = useState(false);
+  const [emailOpenId, setEmailOpenId] = useState<string | null>(null);
+  const emailOpen = channels.data?.find((c) => c.id === emailOpenId) ?? null;
 
   const refresh = () => qc.invalidateQueries({ queryKey: keys.channels() });
 
@@ -194,13 +198,20 @@ export function ChannelsSettings() {
     }
   };
 
-  const connectButton =
-    canManageOrg && connect.available ? (
-      <Button onClick={() => connect.start()} disabled={connect.loading || connect.busy}>
-        <Icon name="whatsapp" />
-        Connect WhatsApp
+  const connectButton = canManageOrg ? (
+    <div className="flex flex-wrap gap-2">
+      <Button variant="outline" onClick={() => setAddingEmail(true)}>
+        <Icon name="mail" />
+        Add email
       </Button>
-    ) : null;
+      {connect.available ? (
+        <Button onClick={() => connect.start()} disabled={connect.loading || connect.busy}>
+          <Icon name="whatsapp" />
+          Connect WhatsApp
+        </Button>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <Section
@@ -219,7 +230,7 @@ export function ChannelsSettings() {
         <EmptyState
           icon="message"
           title="No channels yet"
-          description="Connect your WhatsApp number to start talking to customers here. You can keep using the WhatsApp Business app on your phone."
+          description="Connect your WhatsApp number or your support email to start talking to customers here. You can keep using the WhatsApp Business app on your phone."
           action={connectButton}
         />
       ) : (
@@ -230,7 +241,8 @@ export function ChannelsSettings() {
               const can = ch.canShowRead !== false;
               const tag = statusTag[ch.status];
               const meta = ch.providerMeta;
-              const facts = ch.type === "whatsapp" ? whatsappFacts(meta) : [];
+              const facts =
+                ch.type === "whatsapp" ? whatsappFacts(meta) : ch.type === "email" ? emailFacts(ch) : [];
               const viaSignup = meta?.onboarding?.method === "embedded_signup";
               return (
                 <Fragment key={ch.id}>
@@ -245,7 +257,9 @@ export function ChannelsSettings() {
                         {tag ? <Tag tone={tag.tone}>{tag.label}</Tag> : null}
                       </ItemTitle>
                       <ItemDescription>
-                        {ch.displayPhone ?? ch.type}
+                        {ch.type === "email"
+                          ? (ch.displayPhone ?? (meta as { inboundAddress?: string } | undefined)?.inboundAddress)
+                          : (ch.displayPhone ?? ch.type)}
                         {branchName(ch.branchId) ? ` · ${branchName(ch.branchId)}` : ""}
                         {facts.length ? ` · ${facts.join(" · ")}` : ""}
                       </ItemDescription>
@@ -255,6 +269,11 @@ export function ChannelsSettings() {
                       <CoexistenceProgress meta={meta} />
                     </ItemContent>
                     <ItemActions className="ml-auto">
+                      {ch.type === "email" && ch.status !== "disconnected" ? (
+                        <Button size="sm" variant="outline" onClick={() => setEmailOpenId(ch.id)}>
+                          Settings
+                        </Button>
+                      ) : null}
                       {canManageOrg && ch.status === "setting_up" ? (
                         <Button size="sm" onClick={() => void finishSetup(ch)} disabled={saving === ch.id}>
                           Finish setup
@@ -285,7 +304,7 @@ export function ChannelsSettings() {
                         </Button>
                       ) : null}
                     </ItemActions>
-                    {ch.status === "active" ? (
+                    {ch.status === "active" && ch.type !== "email" ? (
                       <ItemFooter className="flex-col items-stretch gap-3 sm:pl-12">
                         <label className="flex w-full items-center justify-between gap-4">
                           <span className="min-w-0">
@@ -343,6 +362,12 @@ export function ChannelsSettings() {
         </p>
       ) : null}
       {connect.dialog}
+      <AddEmailDialog open={addingEmail} onOpenChange={setAddingEmail} onCreated={(ch) => setEmailOpenId(ch.id)} />
+      <EmailSettingsDialog
+        channel={emailOpen}
+        onOpenChange={(open) => !open && setEmailOpenId(null)}
+        canManage={canManageOrg}
+      />
       {confirmDialog}
     </Section>
   );
