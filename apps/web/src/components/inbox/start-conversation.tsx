@@ -24,20 +24,23 @@ import type { ChannelSummary } from "./types";
  * outside WhatsApp's 24-hour window has to be a template.
  */
 
-/** WhatsApp numbers this branch can start chats from (none when their role can't start chats). */
-export function useBranchNumbers() {
+/**
+ * Channels this branch can start chats from (none when their role can't start chats): WhatsApp numbers by
+ * default; the new-conversation dialog also offers email inboxes.
+ */
+export function useBranchNumbers(types: readonly string[] = ["whatsapp"]) {
   const { branch } = useBranch();
   const { can } = useMe();
   const canStart = can("chats.start", branch.id);
   const channels = useChannels();
-  const numbers = useMemo(
-    () =>
-      (channels.data ?? []).filter(
-        (c: ChannelSummary) =>
-          canStart && c.type === "whatsapp" && c.status === "active" && c.branchId === branch.id,
-      ),
-    [channels.data, branch.id, canStart],
-  );
+  const kinds = types.join(",");
+  const numbers = useMemo(() => {
+    const wanted = kinds.split(",");
+    return (channels.data ?? []).filter(
+      (c: ChannelSummary) =>
+        canStart && wanted.includes(c.type) && c.status === "active" && c.branchId === branch.id,
+    );
+  }, [channels.data, branch.id, canStart, kinds]);
   return { numbers, loading: channels.isPending };
 }
 
@@ -51,6 +54,7 @@ export function useStartConversation() {
     channelAccountId: string;
     contactId?: string;
     phone?: string;
+    email?: string;
     name?: string;
   }) => {
     setBusy(true);
@@ -76,6 +80,8 @@ export function useStartConversation() {
 
 const phoneDigits = (s: string) => s.replace(/[^\d]/g, "");
 const looksLikePhone = (s: string) => /^\+?[\d\s()-]{8,}$/.test(s.trim()) && phoneDigits(s).length >= 8;
+const looksLikeEmail = (s: string) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s.trim());
+export const STARTABLE = ["whatsapp", "email"] as const;
 
 export function NewConversationDialog({
   open,
@@ -85,7 +91,7 @@ export function NewConversationDialog({
   onOpenChange: (o: boolean) => void;
 }) {
   const { branch } = useBranch();
-  const { numbers, loading } = useBranchNumbers();
+  const { numbers, loading } = useBranchNumbers(STARTABLE);
   const { start, busy } = useStartConversation();
   const [channelId, setChannelId] = useState<string>("");
   const [query, setQuery] = useState("");
@@ -112,7 +118,9 @@ export function NewConversationDialog({
     page: 1,
     pageSize: 6,
   });
-  const typedPhone = looksLikePhone(query) ? phoneDigits(query) : null;
+  const isEmail = numbers.find((n) => n.id === channelId)?.type === "email";
+  const typedPhone = !isEmail && looksLikePhone(query) ? phoneDigits(query) : null;
+  const typedEmail = isEmail && looksLikeEmail(query) ? query.trim().toLowerCase() : null;
   // The search is fuzzy; a contact with exactly the typed number comes first.
   const rows = open
     ? [...(contacts.data?.contacts ?? [])].sort(
@@ -120,7 +128,7 @@ export function NewConversationDialog({
       )
     : [];
 
-  const go = async (input: { contactId?: string; phone?: string }) => {
+  const go = async (input: { contactId?: string; phone?: string; email?: string }) => {
     if (!channelId) return;
     if (await start({ channelAccountId: channelId, ...input })) onOpenChange(false);
   };
@@ -130,7 +138,7 @@ export function NewConversationDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="New conversation"
-      description={`Message someone on WhatsApp from ${branch.name}.`}
+      description={`Message someone on WhatsApp or by email from ${branch.name}.`}
       size="md"
       footer={
         <ModalActions>
@@ -143,7 +151,7 @@ export function NewConversationDialog({
       <div className="flex flex-col gap-4 px-6 pb-5">
         {!loading && !numbers.length ? (
           <p className="text-sm text-muted-foreground">
-            This branch has no active WhatsApp number. Connect one in Settings → Channels.
+            This branch has no active WhatsApp number or email inbox. Add one in Settings → Channels.
           </p>
         ) : (
           <>
@@ -151,12 +159,12 @@ export function NewConversationDialog({
               <Label htmlFor="new-chat-from">Send from</Label>
               <SelectField
                 id="new-chat-from"
-                aria-label="WhatsApp number to send from"
+                aria-label="Number or inbox to send from"
                 value={channelId}
                 onValueChange={setChannelId}
                 options={numbers.map((n) => ({
                   value: n.id,
-                  label: `${n.displayName}${n.displayPhone ? ` · ${n.displayPhone}` : ""}`,
+                  label: `${n.type === "email" ? "Email · " : ""}${n.displayName}${n.displayPhone ? ` · ${n.displayPhone}` : ""}`,
                 }))}
               />
             </div>
@@ -165,11 +173,16 @@ export function NewConversationDialog({
               <Input
                 id="new-chat-to"
                 autoFocus
-                placeholder="Search a contact, or type a number with country code"
+                placeholder={
+                  isEmail
+                    ? "Search a contact, or type an email address"
+                    : "Search a contact, or type a number with country code"
+                }
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && typedPhone) void go({ phone: typedPhone });
+                  if (e.key === "Enter" && typedEmail) void go({ email: typedEmail });
                 }}
               />
             </div>
@@ -192,6 +205,24 @@ export function NewConversationDialog({
                   </span>
                 </button>
               ) : null}
+              {typedEmail ? (
+                <button
+                  type="button"
+                  disabled={busy || !channelId}
+                  onClick={() => void go({ email: typedEmail })}
+                  className="flex items-center gap-3 rounded-md px-2 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
+                >
+                  <span className="inline-flex size-8 items-center justify-center rounded-full bg-muted">
+                    <Icon name="mail" size="sm" />
+                  </span>
+                  <span className="flex flex-col">
+                    <span className="font-medium">Email {typedEmail}</span>
+                    <span className="text-xs text-muted-foreground">
+                      Adds them as a contact in {branch.name} if they aren't one yet
+                    </span>
+                  </span>
+                </button>
+              ) : null}
               {rows.map((r) => (
                 <button
                   key={r.id}
@@ -206,24 +237,30 @@ export function NewConversationDialog({
                       {r.name ?? (r.phone ? `+${r.phone}` : "Unnamed contact")}
                     </span>
                     <span className="truncate text-xs text-muted-foreground">
-                      {r.phone
-                        ? `+${r.phone}`
-                        : r.channels.find((ch) => ch.username)?.username
-                          ? `@${r.channels.find((ch) => ch.username)?.username}`
-                          : "No phone number"}
+                      {isEmail
+                        ? (r.email ?? "No email address")
+                        : r.phone
+                          ? `+${r.phone}`
+                          : r.channels.find((ch) => ch.username)?.username
+                            ? `@${r.channels.find((ch) => ch.username)?.username}`
+                            : "No phone number"}
                     </span>
                   </span>
                 </button>
               ))}
-              {!typedPhone && !rows.length && debounced ? (
+              {!typedPhone && !typedEmail && !rows.length && debounced ? (
                 <p className="px-2 py-2 text-sm text-muted-foreground">
-                  No contact matches “{debounced}”. Type their number with the country code instead.
+                  No contact matches “{debounced}”.{" "}
+                  {isEmail
+                    ? "Type their email address instead."
+                    : "Type their number with the country code instead."}
                 </p>
               ) : null}
             </div>
             <p className="text-xs text-muted-foreground">
-              WhatsApp lets businesses start a chat with an approved template. Once they reply, you can write
-              freely for 24 hours.
+              {isEmail
+                ? "The conversation opens and you write the first email there."
+                : "WhatsApp lets businesses start a chat with an approved template. Once they reply, you can write freely for 24 hours."}
             </p>
           </>
         )}

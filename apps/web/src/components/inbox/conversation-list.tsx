@@ -22,7 +22,7 @@ import { useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
 import { listTime, members, previewLine } from "./format";
 import { type ListFilter, useChannels, useConversations, useCounts } from "./queries";
-import { NewConversationDialog, useBranchNumbers } from "./start-conversation";
+import { NewConversationDialog, STARTABLE, useBranchNumbers } from "./start-conversation";
 import type { ConversationRow, InboxView } from "./types";
 
 export const viewLabels: Record<InboxView, string> = {
@@ -59,7 +59,7 @@ export function ConversationList({ filter, selectedId, onSelect, onViewChange, o
   const channels = useChannels();
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [composing, setComposing] = useState(false);
-  const { numbers } = useBranchNumbers();
+  const { numbers } = useBranchNumbers(STARTABLE);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.conversations) ?? [], [list.data]);
   const shown = unreadOnly ? rows.filter((r) => r.unreadCount > 0 || r.id === selectedId) : rows;
   const channelName = channels.data?.find((c) => c.id === filter.channel)?.displayName;

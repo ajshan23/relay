@@ -24,6 +24,7 @@ import { UnsupportedMessageBubble } from "@/components/ui/whatsapp/unsupported-m
 import { VideoBubble } from "@/components/ui/whatsapp/video-bubble";
 import { VoiceMessageBubble } from "@/components/ui/whatsapp/voice-message-bubble";
 import { cn } from "@/lib/utils";
+import { EmailMessage } from "./email-message";
 import { clockTime, failureText, fileSize, kindWord } from "./format";
 import type { Message as Msg } from "./types";
 
@@ -289,6 +290,7 @@ export function MessageBubble({
     );
   }
   if (m.type === "call") return <CallCard message={m} />;
+  if (m.type === "email") return <EmailMessage message={m} onRetry={onRetry} />;
   if (m.type === "interactive" && m.content.kind === "call_permission_reply")
     return <CallPermissionLine message={m} />;
   const out = m.direction === "outbound";

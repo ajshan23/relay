@@ -67,6 +67,7 @@ const kindWords: Record<string, string> = {
   unsupported: "Unsupported message",
   template: "Template",
   call: "Voice call",
+  email: "Email",
 };
 
 /** One line for the conversation list. */
@@ -74,7 +75,7 @@ const kindWords: Record<string, string> = {
 export function previewLine(p: Preview | null, kind: "direct" | "group", myName?: string | null) {
   if (!p) return "No messages yet";
   const what =
-    p.type === "text" || ((p.type === "call" || p.type === "call_permission") && p.text)
+    p.type === "text" || p.type === "email" || ((p.type === "call" || p.type === "call_permission") && p.text)
       ? (p.text ?? "")
       : p.text
         ? `${kindWords[p.type] ?? "Message"}: ${p.text}`
@@ -101,6 +102,9 @@ export function failureText(m: Message) {
     authFailed: "Not sent: the channel's access was refused. Reconnect the channel.",
     rateLimited: "Not sent: the channel was busy. Try again.",
     unknown: "May not have been sent: the channel didn't answer in time.",
+    bounced: "Not delivered: the address doesn't exist or refused the email.",
+    complained: "Not sent: this person marked your emails as spam.",
+    unsubscribed: "Not sent: this person unsubscribed from your emails.",
   };
   const fromChannel = m.error?.errors?.[0]?.message ?? m.error?.message;
   return (reason && known[reason]) ?? (fromChannel ? `Not sent: ${fromChannel}` : "Not sent.");

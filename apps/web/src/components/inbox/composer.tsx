@@ -22,6 +22,7 @@ import { useQuickReplies } from "@/components/quick-replies/queries";
 import { ApiError } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
+import { EmailComposer } from "./email-composer";
 import { fileSize, kindWord, windowLeft } from "./format";
 import { reportTyping } from "./presence";
 import {
@@ -210,7 +211,7 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: attach reads the latest props on each drop
   useEffect(() => {
-    if (!dropped) return;
+    if (!dropped || (detail.channel.type === "email" && !note)) return; // the email composer takes it
     void attach(dropped);
     onDroppedHandled();
   }, [dropped]);
@@ -340,6 +341,35 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
       </div>
     );
   }
+
+  // Email conversations get a mail composer (subject, cc, files); notes stay the same.
+  if (detail.channel.type === "email" && !note)
+    return (
+      <EmailComposer
+        detail={detail}
+        dropped={dropped}
+        onDroppedHandled={onDroppedHandled}
+        modeSwitch={
+          detail.canNote ? (
+            <Segmented
+              size="sm"
+              aria-label="Reply or internal note"
+              value={mode}
+              onChange={(m) => {
+                setMode(m);
+                setToken(null);
+                requestAnimationFrame(() => input.current?.focus());
+              }}
+              options={[
+                { value: "reply", label: "Reply" },
+                { value: "note", label: "Note", icon: <Icon name="lock" size="xs" /> },
+              ]}
+              className="mr-1"
+            />
+          ) : null
+        }
+      />
+    );
 
   const closingSoon =
     !!detail.conversation.windowExpiresAt &&

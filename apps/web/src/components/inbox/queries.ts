@@ -443,3 +443,33 @@ export function useDeleteNote(conversationId: string) {
     onSettled: () => refreshNewest(qc, conversationId),
   });
 }
+
+export type EmailInput = {
+  subject: string;
+  text: string;
+  cc: string[];
+  bcc: string[];
+  uploadIds: string[];
+};
+
+/** Writes an email in an email conversation. The thread refreshes when the server has it. */
+export function useSendEmail(conversationId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: EmailInput) =>
+      api<{ message: { id: string } }>(`/conversations/${conversationId}/emails`, {
+        method: "POST",
+        json: {
+          subject: input.subject.trim() || undefined,
+          text: input.text,
+          cc: input.cc.length ? input.cc : undefined,
+          bcc: input.bcc.length ? input.bcc : undefined,
+          uploadIds: input.uploadIds.length ? input.uploadIds : undefined,
+        },
+      }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: keys.messages(conversationId) });
+      void qc.invalidateQueries({ queryKey: keys.lists() });
+    },
+  });
+}

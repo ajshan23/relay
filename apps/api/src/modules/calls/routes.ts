@@ -98,7 +98,7 @@ export function callRoutes(ctx: AppContext) {
         contactName:
           r?.contactName ??
           r?.profileName ??
-          (r?.username ? `@${r.username}` : null) ??
+          (r?.username ? (r.username.includes("@") ? r.username : `@${r.username}`) : null) ??
           r?.contactPhone ??
           "Customer",
         contactPhone: r?.contactPhone ?? null,

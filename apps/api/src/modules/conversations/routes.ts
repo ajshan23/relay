@@ -256,7 +256,7 @@ export function conversationRoutes(ctx: AppContext) {
               : (r.contactName ??
                 r.profileName ??
                 r.phone ??
-                (r.username ? `@${r.username}` : null) ??
+                (r.username ? (r.username.includes("@") ? r.username : `@${r.username}`) : null) ??
                 "WhatsApp user"),
           activityAt: iso(activityAt),
           assignee: assignedUserId ? { id: assignedUserId, name: assigneeName, image: assigneeImage } : null,
@@ -373,7 +373,11 @@ export function conversationRoutes(ctx: AppContext) {
             : (contact?.name ??
               contact?.identities[0]?.profileName ??
               contact?.identities[0]?.phone ??
-              (contact?.identities[0]?.username ? `@${contact.identities[0].username}` : null) ??
+              (contact?.identities[0]?.username
+                ? contact.identities[0].username.includes("@")
+                  ? contact.identities[0].username
+                  : `@${contact.identities[0].username}`
+                : null) ??
               "WhatsApp user"),
       },
       channel: {
@@ -862,6 +866,7 @@ export function conversationRoutes(ctx: AppContext) {
               fileName: schema.attachment.fileName,
               sizeBytes: schema.attachment.sizeBytes,
               status: schema.attachment.status,
+              providerMediaId: schema.attachment.providerMediaId,
               /** A small chat preview exists (GET /api/attachments/:id?preview=1). */
               hasPreview: sql<boolean>`${schema.storedFile.previewKey} is not null`,
               width: schema.storedFile.width,
@@ -973,7 +978,12 @@ export function conversationRoutes(ctx: AppContext) {
         readAt: m.readAt,
         attachments: files
           .filter((f) => f.messageId === m.id)
-          .map(({ messageId: _, ...f }) => ({ ...f, url: `/api/attachments/${f.id}` })),
+          // An email file keeps its place in the email ("email:…#n"), so inline pictures can be matched.
+          .map(({ messageId: _, providerMediaId, ...f }) => ({
+            ...f,
+            url: `/api/attachments/${f.id}`,
+            ...(providerMediaId?.startsWith("email:") ? { emailRef: providerMediaId } : {}),
+          })),
         reactions: [...(reactionsOf.get(m.id)?.values() ?? [])],
         replyTo: (() => {
           const q = quoted.find((x) => x.id === m.replyToMessageId);

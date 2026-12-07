@@ -50,12 +50,23 @@ export function DetailsPanel({ detail: d, open, onOpenChange }: Props) {
         <dl className="flex flex-col divide-y">
           {!isGroup
             ? d.contact?.identities.map((i) => (
-                <Row key={i.id} label={i.channelType === "whatsapp" ? "WhatsApp" : i.channelType}>
+                <Row
+                  key={i.id}
+                  label={
+                    i.channelType === "whatsapp"
+                      ? "WhatsApp"
+                      : i.channelType === "email"
+                        ? "Email"
+                        : i.channelType
+                  }
+                >
                   {i.phone
                     ? `+${i.phone.replace(/^\+/, "")}`
-                    : i.username
-                      ? `@${i.username}`
-                      : (i.profileName ?? "Phone hidden")}
+                    : i.channelType === "email" && i.username
+                      ? i.username
+                      : i.username
+                        ? `@${i.username}`
+                        : (i.profileName ?? "Phone hidden")}
                 </Row>
               ))
             : null}
@@ -67,11 +78,13 @@ export function DetailsPanel({ detail: d, open, onOpenChange }: Props) {
           <Row label="Handled by">{d.assignee?.name ?? "Unassigned"}</Row>
           <Row label="Status">{c.status === "open" ? "Open" : "Closed"}</Row>
           {c.lastInboundAt ? <Row label="Last message from them">{listTime(c.lastInboundAt)}</Row> : null}
-          <Row label="Reply window">
-            {c.windowOpen && c.windowExpiresAt
-              ? `Open until ${new Date(c.windowExpiresAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
-              : "Closed"}
-          </Row>
+          {d.capabilities?.replyWindowHours === null ? null : (
+            <Row label="Reply window">
+              {c.windowOpen && c.windowExpiresAt
+                ? `Open until ${new Date(c.windowExpiresAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
+                : "Closed"}
+            </Row>
+          )}
         </dl>
 
         {!isGroup && d.contact ? <TagsRow conversationId={c.id} contact={d.contact} /> : null}

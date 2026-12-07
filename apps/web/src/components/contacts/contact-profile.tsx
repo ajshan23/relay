@@ -211,7 +211,9 @@ export function ContactProfile({
                     {i.phone
                       ? `+${i.phone}`
                       : i.username
-                        ? `@${i.username}`
+                        ? i.username.includes("@")
+                          ? i.username
+                          : `@${i.username}`
                         : (i.profileName ?? i.channelType)}
                   </span>
                   {i.profileName && (i.phone || i.username) ? (

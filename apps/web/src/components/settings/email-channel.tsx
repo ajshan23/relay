@@ -39,7 +39,8 @@ export function emailFacts(ch: ChannelSummary): string[] {
   const m = emailMeta(ch);
   const facts: string[] = [];
   if (!m.firstReceivedAt) facts.push("Waiting for the first email");
-  if (m.fromAddress && m.domainStatus !== "verified") facts.push("Replies from the Relay address until DNS checks out");
+  if (m.fromAddress && m.domainStatus !== "verified")
+    facts.push("Replies from the Relay address until DNS checks out");
   return facts;
 }
 
@@ -132,8 +133,16 @@ export function AddEmailDialog({
           void create();
         }}
       >
-        <Field label="Name customers see" hint="Shown as the sender of your emails, like “Lumen Clinics Support”.">
-          <TextInput value={fromName} onChange={(e) => setFromName(e.target.value)} maxLength={80} autoFocus />
+        <Field
+          label="Name customers see"
+          hint="Shown as the sender of your emails, like “Lumen Clinics Support”."
+        >
+          <TextInput
+            value={fromName}
+            onChange={(e) => setFromName(e.target.value)}
+            maxLength={80}
+            autoFocus
+          />
         </Field>
         <Field
           label="Your support address"
@@ -220,8 +229,14 @@ export function EmailSettingsDialog({
       });
       update(res.channel);
       const status = emailMeta(res.channel).domainStatus;
-      if (status === "verified") notify.success("Your domain is verified", { description: "Replies now go out from your own address." });
-      else notify.info("Not verified yet", { description: "DNS changes can take up to an hour. Try again later." });
+      if (status === "verified")
+        notify.success("Your domain is verified", {
+          description: "Replies now go out from your own address.",
+        });
+      else
+        notify.info("Not verified yet", {
+          description: "DNS changes can take up to an hour. Try again later.",
+        });
     } catch (err) {
       notify.error("Couldn't check", { description: err instanceof ApiError ? err.message : undefined });
     } finally {
@@ -273,8 +288,8 @@ export function EmailSettingsDialog({
               Enable forwarding (or an admin adds a mail flow rule).
             </li>
             <li>
-              <span className="text-foreground">Others (Zoho, cPanel, GoDaddy):</span> add a forwarder from your
-              support address to the address above.
+              <span className="text-foreground">Others (Zoho, cPanel, GoDaddy):</span> add a forwarder from
+              your support address to the address above.
             </li>
           </ul>
           <p className="flex items-center gap-2 text-xs">

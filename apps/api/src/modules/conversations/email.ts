@@ -62,7 +62,7 @@ export type EmailCompose =
 
 export async function composeEmail(
   ctx: AppContext,
-  conversation: { id: string; organizationId: string },
+  conversation: { id: string; organizationId: string; contactIdentityId: string | null },
   account: typeof schema.channelAccount.$inferSelect,
   body: z.infer<typeof emailBody>,
 ): Promise<EmailCompose> {
@@ -111,6 +111,17 @@ export async function composeEmail(
       return { ok: false, code: "too_big", message: "Files on one email can be up to 25 MB together." };
   }
 
+  // Who it goes to, kept on the message so the thread can show it.
+  const to: Addr[] = [];
+  if (conversation.contactIdentityId) {
+    const [identity] = await ctx.db
+      .select({ address: schema.contactIdentity.externalId, name: schema.contactIdentity.profileName })
+      .from(schema.contactIdentity)
+      .where(eq(schema.contactIdentity.id, conversation.contactIdentityId))
+      .limit(1);
+    if (identity) to.push({ address: identity.address, name: identity.name });
+  }
+
   const references = last?.messageId ? [...(last.references ?? []), last.messageId].slice(-20) : [];
   return {
     ok: true,
@@ -120,6 +131,7 @@ export async function composeEmail(
       subject,
       text,
       html,
+      to,
       cc,
       bcc,
       inReplyTo: last?.messageId ?? null,

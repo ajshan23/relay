@@ -114,7 +114,11 @@ export function createSesClient(config: SesConfig): SesClient {
               name: `relaydev${n}._domainkey.${domain}`,
               value: `relaydev${n}.dkim.amazonses.com`,
             })),
-            { type: "MX" as const, name: `bounce.${domain}`, value: `10 feedback-smtp.${config.region}.amazonses.com` },
+            {
+              type: "MX" as const,
+              name: `bounce.${domain}`,
+              value: `10 feedback-smtp.${config.region}.amazonses.com`,
+            },
             { type: "TXT" as const, name: `bounce.${domain}`, value: '"v=spf1 include:amazonses.com ~all"' },
           ],
         };

@@ -156,6 +156,8 @@ export type Attachment = {
   hasPreview?: boolean;
   width?: number | null;
   height?: number | null;
+  /** An email's file: its place in the email, to match inline pictures (cid:). */
+  emailRef?: string;
 };
 
 export type Message = {
