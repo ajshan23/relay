@@ -434,3 +434,35 @@ it("broadcast emails: names filled (escaped in HTML), unsubscribe link and heade
   assert.match(c.text, /Unsubscribe/);
   assert.equal(c.test, true);
 });
+
+describe("SES clients", () => {
+  it("read received emails from AWS S3 even when AWS_ENDPOINT_URL_S3 points file storage elsewhere", async () => {
+    const { S3Client, GetObjectCommand } = await import("@aws-sdk/client-s3");
+    const { awsClientConfig } = await import("../src/email/ses");
+    const before = process.env.AWS_ENDPOINT_URL_S3;
+    process.env.AWS_ENDPOINT_URL_S3 = "https://example.storage.neon.invalid";
+    try {
+      const s3 = new S3Client(
+        awsClientConfig({
+          region: "ap-south-1",
+          accessKeyId: "x",
+          secretAccessKey: "y",
+          inboundDomain: "in.example.com",
+        }),
+      );
+      let host = "";
+      s3.middlewareStack.add(
+        () => async (args) => {
+          host = (args.request as { hostname: string }).hostname;
+          throw new Error("stop");
+        },
+        { step: "finalizeRequest" },
+      );
+      await assert.rejects(s3.send(new GetObjectCommand({ Bucket: "relay-inbound-mail", Key: "inbound/a" })));
+      assert.equal(host, "relay-inbound-mail.s3.ap-south-1.amazonaws.com");
+    } finally {
+      if (before === undefined) delete process.env.AWS_ENDPOINT_URL_S3;
+      else process.env.AWS_ENDPOINT_URL_S3 = before;
+    }
+  });
+});

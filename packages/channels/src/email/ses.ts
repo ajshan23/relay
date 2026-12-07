@@ -60,17 +60,16 @@ export type SesClient = {
 
 export function createSesClient(config: SesConfig): SesClient {
   const live = !!(config.accessKeyId && config.secretAccessKey);
-  const credentials = live
-    ? { accessKeyId: config.accessKeyId as string, secretAccessKey: config.secretAccessKey as string }
-    : undefined;
   let ses: SESv2Client | undefined;
   let s3: S3Client | undefined;
+  // Always real AWS: the server's AWS_ENDPOINT_URL_S3 points Relay's file storage at Neon, and the AWS
+  // SDK would otherwise send these clients there too (the received email is in SES's own S3 bucket).
   const sesClient = () => {
-    if (!ses) ses = new SESv2Client({ region: config.region, credentials, maxAttempts: 2 });
+    if (!ses) ses = new SESv2Client({ ...awsClientConfig(config), maxAttempts: 2 });
     return ses;
   };
   const s3Client = () => {
-    if (!s3) s3 = new S3Client({ region: config.region, credentials });
+    if (!s3) s3 = new S3Client(awsClientConfig(config));
     return s3;
   };
 
@@ -184,6 +183,15 @@ export function createSesClient(config: SesConfig): SesClient {
       }
     },
   };
+}
+
+/** Client settings for the SES and S3 clients: AWS itself, whatever AWS_ENDPOINT_URL* the server sets. */
+export function awsClientConfig(config: SesConfig) {
+  const credentials =
+    config.accessKeyId && config.secretAccessKey
+      ? { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey }
+      : undefined;
+  return { region: config.region, credentials, ignoreConfiguredEndpointUrls: true };
 }
 
 /** SES tag values allow letters, digits, "_", "-", "." and "@" is not one of them. */
