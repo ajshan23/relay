@@ -14,7 +14,7 @@ import type { Redis } from "ioredis";
 
 type Db = ReturnType<typeof createDb>["db"];
 
-const webhookJobOptions = {
+export const webhookJobOptions = {
   attempts: 6,
   backoff: { type: "exponential", delay: 2_000 },
   removeOnComplete: true,

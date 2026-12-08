@@ -31,6 +31,7 @@ export {
 } from "./email/parse";
 export { htmlToText, replyPart } from "./email/reply";
 export {
+  awsClientConfig,
   composeRawEmail,
   createSesClient,
   type DomainCheck,

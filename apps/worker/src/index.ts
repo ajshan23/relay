@@ -11,7 +11,8 @@ import {
   modelFor,
   speechConfigured,
 } from "@relay/agent";
-import { type ExportJob, env, fileStorage, queues, type SignalJob } from "@relay/core";
+import { snsTopics } from "@relay/channels";
+import { type ExportJob, env, fileStorage, queues, type SignalJob, sesConfig } from "@relay/core";
 import { and, calendarDepsFrom, createDb, eq, schema, settleCreditOverage } from "@relay/db";
 import { catalogEmbeddingDimensions } from "@relay/db/schema";
 import { createEmailSender, type EmailJob, providerFromEnv } from "@relay/email";
@@ -32,6 +33,7 @@ import { type MediaJob as CatalogMediaJob, createCatalogMediaProcessor } from ".
 import { createMediaProcessor } from "./channels/media";
 import { createOnboardingProcessor, type OnboardingJob } from "./channels/onboarding";
 import { createOutboxProcessor, type OutboxJob } from "./channels/outbox";
+import { createSesQueueReader, createSqs } from "./channels/ses-queue";
 import { createSignalProcessor } from "./channels/signals";
 import { createTemplateProcessor, type TemplateJob } from "./channels/templates";
 import { createWebhookProcessor, type MediaJob, type WebhookJob } from "./channels/webhooks";
@@ -192,6 +194,23 @@ const webhooks = new Worker<WebhookJob>(
     concurrency: 10,
   },
 );
+/*
+ * SES news from the SQS queue: the copy of what SNS also sends the webhook, kept for days, so emails
+ * that arrived while the API was down still come in. Needs the queue and the SES keys.
+ */
+const ses = sesConfig(config);
+const sesQueueJobs = new Queue<WebhookJob>(queues.webhooks, { connection });
+const stopSesQueue =
+  config.SES_SQS_QUEUE_URL && ses.accessKeyId && ses.secretAccessKey
+    ? createSesQueueReader({
+        db,
+        sqs: createSqs(ses, config.SES_SQS_QUEUE_URL),
+        webhooks: sesQueueJobs,
+        topics: snsTopics(config.SES_SNS_TOPIC_ARNS),
+      }).start()
+    : null;
+if (!stopSesQueue) console.log("ses queue reader off (no SES_SQS_QUEUE_URL or SES keys)");
+
 /* Outbound channel messages, with per-number throttling and safe retries. */
 const outbox = new Worker<OutboxJob>(queues.outbox, createOutboxProcessor({ db, redis: connection }), {
   connection,
@@ -509,6 +528,7 @@ health.listen(port, config.HOST, () => console.log(`worker health on ${config.HO
 async function shutdown() {
   health.close();
   stopBookingReminders();
+  await stopSesQueue?.();
   // Automations first: running steps finish (up to 25 s) and the rest is handed back.
   await automations.kairos.close();
   await Promise.all([
@@ -536,6 +556,7 @@ async function shutdown() {
     templatesQueue.close(),
     mediaQueue.close(),
     webhookQueue.close(),
+    sesQueueJobs.close(),
     sweepOutbox.close(),
   ]);
   connection.disconnect();

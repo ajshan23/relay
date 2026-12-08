@@ -114,6 +114,22 @@ Subscribe the webhook to **both** topics: **Create subscription** → Protocol *
 - Put both topic ARNs in `SES_SNS_TOPIC_ARNS` (step 8), so the webhook ignores any other topic, even a
   correctly signed one.
 
+### 4b. A queue behind the webhook, so nothing is lost while the API is down
+
+SNS retries an HTTPS endpoint for only about a minute. If the API is down longer than that (a restart
+that hangs, a server problem), the email is in S3 but Relay never hears of it. So both topics also feed
+an SQS queue, which keeps messages for 14 days, and the worker reads it (`SES_SQS_QUEUE_URL`, step 8).
+Both copies carry the same SNS message id, so whichever arrives second is ignored.
+
+- SQS → **Create queue** → Standard, `relay-ses-notifications-dlq`, retention 14 days.
+- Then `relay-ses-notifications`: retention 14 days, visibility timeout 120 s, encryption SSE-SQS,
+  **dead-letter queue** `relay-ses-notifications-dlq` after 10 receives.
+- Its access policy allows `sns.amazonaws.com` to `sqs:SendMessage` when `aws:SourceArn` is one of the
+  two topics.
+- On each topic: **Create subscription** → Protocol **Amazon SQS** → the queue, **raw message delivery
+  off** (the worker checks SNS's signature too). Same-account SQS subscriptions confirm themselves.
+- Cost: the worker's long polling is about 130,000 requests a month, inside SQS's free million.
+
 ## 5. Receive `in.operium.pro`
 
 SES → **Email receiving** → **Create rule set** `relay`, then **Set as active**.
@@ -180,6 +196,12 @@ IAM → **Users** → `relay-ses` (no console access) → attach an inline polic
       "Effect": "Allow",
       "Action": "s3:GetObject",
       "Resource": "arn:aws:s3:::relay-inbound-mail/inbound/*"
+    },
+    {
+      "Sid": "ReadNotificationQueue",
+      "Effect": "Allow",
+      "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"],
+      "Resource": "arn:aws:sqs:ap-south-1:ACCOUNT_ID:relay-ses-notifications"
     }
   ]
 }
@@ -197,7 +219,11 @@ AWS_SES_SECRET_ACCESS_KEY=…        # from step 7
 SES_CONFIGURATION_SET=relay
 SES_SNS_TOPIC_ARNS=arn:aws:sns:ap-south-1:ACCOUNT_ID:relay-ses-inbound,arn:aws:sns:ap-south-1:ACCOUNT_ID:relay-ses-events
 EMAIL_INBOUND_DOMAIN=in.operium.pro
+SES_SQS_QUEUE_URL=https://sqs.ap-south-1.amazonaws.com/ACCOUNT_ID/relay-ses-notifications
 ```
+
+The worker log shows `ses queue reader ready`, or `ses queue reader off` when the queue URL or the keys
+are missing.
 
 Also check that these are already set:
 
@@ -234,3 +260,7 @@ If nothing arrives:
 - The SNS subscriptions must be **Confirmed**.
 - `SES_SNS_TOPIC_ARNS` must match the topics exactly.
 - The API log shows `[ses webhook]` lines for anything it refused.
+- The worker log shows `[ses queue] stored …` when the queue delivered something the webhook missed, and
+  `[ses queue] receive failed` when it can't read the queue (keys, permissions).
+- Messages in `relay-ses-notifications-dlq` failed to store 10 times: look at the worker log, fix, then
+  move them back with SQS's **Start DLQ redrive**.

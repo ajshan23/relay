@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto";
 import {
-  isSnsMessage,
+  checkSnsMessage,
   isSnsSubscribeUrl,
   LOCAL_MAIL_BUCKET,
   normalizeEmail,
   type SesReceivedPayload,
-  verifySnsMessage,
+  sesWebhookRecord,
+  snsTopics,
 } from "@relay/channels";
 import { fileStorage, newId } from "@relay/core";
 import { schema } from "@relay/db";
@@ -18,14 +18,12 @@ import { webhookJobOptions } from "./meta";
  * Amazon SES news for the email channel, delivered by Amazon SNS: received emails (a receipt rule saves
  * the email to S3 and notifies a topic) and delivery events (a configuration set's event destination).
  * Like the Meta webhook it only checks, stores and queues; the worker reads the email from S3.
- * Mounted at /webhooks/ses, outside /api, because SNS calls the API directly.
+ * Mounted at /webhooks/ses, outside /api, because SNS calls the API directly. The worker reads the same
+ * messages from an SQS queue as well (channels/ses-queue.ts), for when this endpoint was down.
  */
 export function sesWebhookRoutes(ctx: AppContext) {
   const app = new Hono();
-  const topics = (ctx.config.SES_SNS_TOPIC_ARNS ?? "")
-    .split(",")
-    .map((t) => t.trim())
-    .filter(Boolean);
+  const topics = snsTopics(ctx.config.SES_SNS_TOPIC_ARNS);
 
   app.post("/", async (c) => {
     let body: unknown;
@@ -35,36 +33,31 @@ export function sesWebhookRoutes(ctx: AppContext) {
     } catch {
       return c.text("Body is not JSON", 400);
     }
-    if (!isSnsMessage(body)) return c.text("Not an SNS message", 400);
-    if (topics.length && !topics.includes(body.TopicArn)) return c.text("Unknown topic", 403);
-    let valid: boolean;
+    let check: Awaited<ReturnType<typeof checkSnsMessage>>;
     try {
-      valid = await verifySnsMessage(body);
+      check = await checkSnsMessage(body, topics);
     } catch (err) {
       // The certificate couldn't be fetched: SNS retries later.
       console.error("[ses webhook] certificate", err);
       return c.text("Try again", 503);
     }
-    if (!valid) return c.text("Invalid signature", 401);
+    if (!check.ok) return c.text(check.reason, check.status);
+    const message = check.message;
 
-    if (body.Type === "SubscriptionConfirmation") {
+    if (message.Type === "SubscriptionConfirmation") {
       // Saving the HTTPS subscription in SNS: confirming it is how SNS learns we want the messages.
-      if (body.SubscribeURL && isSnsSubscribeUrl(body.SubscribeURL)) {
-        const res = await fetch(body.SubscribeURL, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
-        console.log(`[ses webhook] subscription to ${body.TopicArn}: ${res?.ok ? "confirmed" : "failed"}`);
+      if (message.SubscribeURL && isSnsSubscribeUrl(message.SubscribeURL)) {
+        const res = await fetch(message.SubscribeURL, { signal: AbortSignal.timeout(10_000) }).catch(
+          () => null,
+        );
+        console.log(`[ses webhook] subscription to ${message.TopicArn}: ${res?.ok ? "confirmed" : "failed"}`);
         if (!res?.ok) return c.text("Could not confirm", 502);
       }
       return c.text("OK", 200);
     }
-    if (body.Type !== "Notification") return c.text("OK", 200);
-
-    let payload: Record<string, unknown>;
-    try {
-      payload = JSON.parse(body.Message) as Record<string, unknown>;
-    } catch {
-      return c.text("OK", 200); // A test message typed in the SNS console.
-    }
-    await store(ctx, payload, body.MessageId);
+    // Other types, and a test message typed in the SNS console (not JSON), have nothing to store.
+    if (message.Type !== "Notification" || !check.payload) return c.text("OK", 200);
+    await store(ctx, check.payload, message.MessageId);
     return c.text("OK", 200);
   });
 
@@ -99,15 +92,9 @@ export function sesWebhookRoutes(ctx: AppContext) {
 }
 
 async function store(ctx: AppContext, payload: Record<string, unknown>, snsMessageId: string) {
-  const object =
-    payload.notificationType === "Received"
-      ? "received"
-      : typeof payload.eventType === "string"
-        ? `event:${payload.eventType}`
-        : String(payload.notificationType ?? "other");
+  const { object, dedupeKey } = sesWebhookRecord(payload, snsMessageId);
   const id = newId("webhookEvent");
-  // SNS can deliver the same message twice: its id makes the second one a no-op.
-  const dedupeKey = createHash("sha256").update(snsMessageId).digest("hex");
+  // SNS can deliver the same message twice (and the worker's SQS copy too): its id makes the rest no-ops.
   const inserted = await ctx.db
     .insert(schema.webhookEvent)
     .values({ id, provider: "ses", object, dedupeKey, payload })

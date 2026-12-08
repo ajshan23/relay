@@ -1,9 +1,14 @@
-import { createVerify } from "node:crypto";
+import { createHash, createVerify } from "node:crypto";
 
 /*
  * Amazon SNS delivers SES news (received emails, delivery events) to our webhook. Every SNS message is
  * signed with a certificate SNS publishes; we check the signature before trusting anything in it.
  * https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html
+ *
+ * The same message reaches Relay two ways: over HTTPS (the webhook, instant) and through an SQS queue
+ * the worker reads (kept for days, so nothing is lost while the API is down). Both check it with
+ * checkSnsMessage and store it under sesWebhookRecord's dedupe key, so whichever copy comes second is
+ * a no-op.
  */
 
 export type SnsMessage = {
@@ -94,4 +99,59 @@ export async function verifySnsMessage(m: SnsMessage, fetcher: typeof fetch = fe
   } catch {
     return false;
   }
+}
+
+export type SnsCheck =
+  | {
+      ok: true;
+      message: SnsMessage;
+      /** The SES notification inside a Notification; null for other types or a body that isn't JSON. */
+      payload: Record<string, unknown> | null;
+    }
+  | { ok: false; status: 400 | 401 | 403; reason: string };
+
+/**
+ * Checks a message that claims to come from SNS: its shape, its topic (when `topics` is not empty) and
+ * its signature. Throws only when SNS's certificate can't be fetched (try again later).
+ */
+export async function checkSnsMessage(
+  body: unknown,
+  topics: string[],
+  verify: (m: SnsMessage) => Promise<boolean> = verifySnsMessage,
+): Promise<SnsCheck> {
+  if (!isSnsMessage(body)) return { ok: false, status: 400, reason: "Not an SNS message" };
+  if (topics.length && !topics.includes(body.TopicArn))
+    return { ok: false, status: 403, reason: "Unknown topic" };
+  if (!(await verify(body))) return { ok: false, status: 401, reason: "Invalid signature" };
+  let payload: Record<string, unknown> | null = null;
+  if (body.Type === "Notification") {
+    try {
+      const parsed = JSON.parse(body.Message) as unknown;
+      // A test message typed in the SNS console is plain text: nothing to store.
+      if (parsed && typeof parsed === "object") payload = parsed as Record<string, unknown>;
+    } catch {}
+  }
+  return { ok: true, message: body, payload };
+}
+
+/** The topics a deployment accepts, from SES_SNS_TOPIC_ARNS (comma-separated; empty: any that signs). */
+export function snsTopics(value: string | null | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+/**
+ * How an SES notification is stored (webhook_event.object and dedupeKey). The key comes from SNS's own
+ * message id, which is the same on every copy SNS delivers, by HTTPS or by SQS.
+ */
+export function sesWebhookRecord(payload: Record<string, unknown>, snsMessageId: string) {
+  const object =
+    payload.notificationType === "Received"
+      ? "received"
+      : typeof payload.eventType === "string"
+        ? `event:${payload.eventType}`
+        : String(payload.notificationType ?? "other");
+  return { object, dedupeKey: createHash("sha256").update(snsMessageId).digest("hex") };
 }

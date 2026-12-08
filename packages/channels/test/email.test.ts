@@ -23,7 +23,15 @@ import {
 } from "../src/email/parse";
 import { htmlToText, replyPart } from "../src/email/reply";
 import { composeRawEmail, createSesClient } from "../src/email/ses";
-import { isSnsCertUrl, type SnsMessage, snsStringToSign, verifySnsMessage } from "../src/email/sns";
+import {
+  checkSnsMessage,
+  isSnsCertUrl,
+  type SnsMessage,
+  sesWebhookRecord,
+  snsStringToSign,
+  snsTopics,
+  verifySnsMessage,
+} from "../src/email/sns";
 
 const crlf = (s: string) => s.replace(/\r?\n/g, "\r\n");
 
@@ -405,6 +413,53 @@ describe("SNS signatures", () => {
       await verifySnsMessage({ ...signed, SigningCertURL: "https://evil.com/x.pem" }, fetcher),
       false,
     );
+  });
+});
+
+describe("SNS messages, by webhook or by queue", () => {
+  const msg = (over: Partial<SnsMessage> = {}): SnsMessage => ({
+    Type: "Notification",
+    MessageId: "m-9",
+    TopicArn: "arn:aws:sns:ap-south-1:1:relay-ses-inbound",
+    Message: '{"notificationType":"Received"}',
+    Timestamp: "2026-12-08T05:00:00.000Z",
+    SignatureVersion: "2",
+    Signature: "x",
+    SigningCertURL: "https://sns.ap-south-1.amazonaws.com/c.pem",
+    ...over,
+  });
+  const yes = async () => true;
+  const topics = snsTopics(
+    " arn:aws:sns:ap-south-1:1:relay-ses-inbound , arn:aws:sns:ap-south-1:1:relay-ses-events,",
+  );
+
+  it("checks shape, topic and signature, and hands back the SES notification", async () => {
+    assert.equal(topics.length, 2);
+    assert.deepEqual(await checkSnsMessage({ hello: 1 }, topics, yes), {
+      ok: false,
+      status: 400,
+      reason: "Not an SNS message",
+    });
+    const other = await checkSnsMessage(msg({ TopicArn: "arn:aws:sns:ap-south-1:2:x" }), topics, yes);
+    assert.equal(other.ok ? 0 : other.status, 403);
+    const unsigned = await checkSnsMessage(msg(), topics, async () => false);
+    assert.equal(unsigned.ok ? 0 : unsigned.status, 401);
+    const good = await checkSnsMessage(msg(), topics, yes);
+    assert.ok(good.ok);
+    assert.deepEqual(good.payload, { notificationType: "Received" });
+    // Any signed topic when none are listed; a console test message (plain text) has no payload.
+    const typed = await checkSnsMessage(msg({ TopicArn: "arn:any", Message: "hello" }), [], yes);
+    assert.ok(typed.ok);
+    assert.equal(typed.payload, null);
+  });
+
+  it("stores every copy of one SNS message under the same key", () => {
+    const a = sesWebhookRecord({ notificationType: "Received" }, "m-9");
+    const b = sesWebhookRecord({ notificationType: "Received" }, "m-9");
+    assert.deepEqual(a, b);
+    assert.equal(a.object, "received");
+    assert.notEqual(sesWebhookRecord({ notificationType: "Received" }, "m-10").dedupeKey, a.dedupeKey);
+    assert.equal(sesWebhookRecord({ eventType: "Bounce" }, "m-11").object, "event:Bounce");
   });
 });
 

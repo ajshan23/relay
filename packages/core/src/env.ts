@@ -41,12 +41,15 @@ const schema = z.object({
    * emails come only from the dev route). EMAIL_INBOUND_DOMAIN: where each email channel gets its own
    * address (MX → SES). SES_CONFIGURATION_SET: its events (delivery, bounce, open) go to our SNS topic.
    * SES_SNS_TOPIC_ARNS: comma-separated topics the webhook accepts (empty: any topic that signs correctly).
+   * SES_SQS_QUEUE_URL: an SQS queue subscribed to the same topics; the worker reads it so news SNS couldn't
+   * deliver over HTTPS (the API was down) still arrives. Unset: the webhook alone.
    */
   AWS_SES_REGION: z.string().default("ap-south-1"),
   AWS_SES_ACCESS_KEY_ID: z.string().optional(),
   AWS_SES_SECRET_ACCESS_KEY: z.string().optional(),
   SES_CONFIGURATION_SET: z.string().optional(),
   SES_SNS_TOPIC_ARNS: z.string().optional(),
+  SES_SQS_QUEUE_URL: z.string().url().optional(),
   EMAIL_INBOUND_DOMAIN: z.string().default("in.operium.pro"),
   // 32 bytes, base64 (openssl rand -base64 32). Encrypts channel access tokens in the database.
   CHANNEL_SECRET_KEY: z.string().optional(),
