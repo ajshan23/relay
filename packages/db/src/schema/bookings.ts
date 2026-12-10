@@ -159,6 +159,50 @@ export const calendarConnection = pgTable("calendar_connection", {
     .default("pick_calendar"),
   lastError: text("last_error"),
   connectedByUserId: text("connected_by_user_id").references(() => user.id, { onDelete: "set null" }),
+  /**
+   * Reading the calendar's own meetings (for "Google Meet meeting" automations): Google's token for
+   * the next "what changed", and the change-notification channel Google pings (renewed before it ends).
+   */
+  syncToken: text("sync_token"),
+  syncedAt: timestamp("synced_at", { withTimezone: true }),
+  watchChannelId: text("watch_channel_id"),
+  watchResourceId: text("watch_resource_id"),
+  watchExpiresAt: timestamp("watch_expires_at", { withTimezone: true }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+/**
+ * A meeting in a branch's Google Calendar that Relay didn't make (Relay's own bookings have their own
+ * table): kept from the calendar's changes, so automations start when one is booked, moved or
+ * cancelled, and before it starts. Guests are matched to contacts by email when a run starts.
+ */
+export const calendarMeeting = pgTable(
+  "calendar_meeting",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    branchId: text("branch_id")
+      .notNull()
+      .references(() => branch.id, { onDelete: "cascade" }),
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => calendarConnection.id, { onDelete: "cascade" }),
+    googleEventId: text("google_event_id").notNull(),
+    status: text("status").$type<"confirmed" | "cancelled">().notNull(),
+    title: text("title").notNull().default(""),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    meetUrl: text("meet_url"),
+    guests: jsonb("guests").$type<{ email: string; name: string | null }[]>().notNull().default([]),
+    organizerEmail: text("organizer_email"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("calendar_meeting_event_uidx").on(t.connectionId, t.googleEventId),
+    index("calendar_meeting_branch_starts_idx").on(t.branchId, t.startsAt),
+  ],
+);

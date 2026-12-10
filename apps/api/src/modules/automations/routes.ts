@@ -21,11 +21,12 @@ import {
 } from "@relay/core/automations";
 import { numbersFor } from "@relay/core/permissions";
 import { type TemplateContent, templateVariables } from "@relay/core/templates";
-import { and, desc, eq, ilike, inArray, isNull, ne, or, schema, sql } from "@relay/db";
+import { and, calendarConnectionOf, desc, eq, ilike, inArray, isNull, ne, or, schema, sql } from "@relay/db";
 import type { RunStatus } from "@relay/kairos";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../context";
+import { enqueue } from "../../lib/enqueue";
 import { requireRoom } from "../../lib/plan";
 import { requireSession } from "../auth/session";
 import { type Access, can, fail, type Permission, requireOrg } from "../branches/access";
@@ -138,7 +139,7 @@ export function automationRoutes(ctx: AppContext) {
 
   /** What the editor and validation need: tags, fields, team and this number's templates. */
   async function options(orgId: string, branchId: string, channelAccountId: string | null) {
-    const [tags, fields, users, templates] = await Promise.all([
+    const [tags, fields, users, templates, calendar] = await Promise.all([
       ctx.db
         .select({ id: schema.tag.id, name: schema.tag.name, colour: schema.tag.colour })
         .from(schema.tag)
@@ -175,8 +176,11 @@ export function automationRoutes(ctx: AppContext) {
             )
             .where(eq(schema.messageTemplate.organizationId, orgId))
         : Promise.resolve([]),
+      calendarConnectionOf(ctx.db, orgId, branchId),
     ]);
     return {
+      /** The branch's Google Calendar, for meeting triggers. */
+      calendar: { connected: calendar?.status === "active", name: calendar?.calendarName ?? null },
       tags,
       fields,
       users,
@@ -204,6 +208,7 @@ export function automationRoutes(ctx: AppContext) {
       fields: new Set(opts.fields.map((f) => f.key)),
       assignees: new Set(opts.users.map((u) => u.id)),
       templates: new Map(opts.templates.map((t) => [t.id, t])),
+      calendarConnected: opts.calendar.connected,
     };
     const issues = validateDefinition(def, vctx);
     if (!automation.channelAccountId)
@@ -518,6 +523,14 @@ export function automationRoutes(ctx: AppContext) {
         .where(eq(a.id, row.id));
       return { ver, unchanged: false, status };
     });
+    // A meeting automation needs the branch's calendar read and watched now, not at the next sweep.
+    if (def.trigger.type === "google_meeting" && result.status === "live")
+      await enqueue(
+        ctx.queues.calendar,
+        "sweep",
+        {},
+        { jobId: `sweep_${Date.now()}`, removeOnComplete: 100 },
+      );
     return c.json({
       version: { id: result.ver.id, number: result.ver.number },
       unchanged: result.unchanged,

@@ -28,12 +28,15 @@ export type AutomationRunInput = {
   contactId: string;
   trigger: {
     /** "button": the customer tapped a button from an earlier run of this automation (see startAt). */
-    kind: "message" | "tag" | "manual" | "button";
+    /** "meeting": a Google Calendar meeting (meetingId) was booked, moved, cancelled or is about to start. */
+    kind: "message" | "tag" | "manual" | "button" | "meeting";
     messageId?: string;
     text?: string;
     adId?: string | null;
     tagId?: string;
     startedByUserId?: string;
+    meetingId?: string;
+    meetingEvent?: "booked" | "rescheduled" | "cancelled" | "starts_soon";
   };
   /**
    * Show "typing…" and pause before each message (the rule, frozen when the run starts). Runs that

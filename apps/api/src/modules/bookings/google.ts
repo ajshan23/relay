@@ -14,6 +14,7 @@ import {
   forgetGoogleBusy,
   gt,
   inArray,
+  resetCalendarMeetings,
   schema,
 } from "@relay/db";
 import { type Context, Hono } from "hono";
@@ -117,6 +118,14 @@ export function registerGoogleRoutes(app: Hono<BranchEnv>, ctx: AppContext) {
     const cal = conn.calendars.find((x) => x.id === parsed.data.calendarId);
     if (!cal) return fail(c, 422, "invalid_input", "That isn't one of your calendars.");
     const changed = conn.calendarId !== cal.id;
+    // Meetings read from the old calendar go; the new one is read afresh (nothing starts for what's there).
+    if (changed)
+      await resetCalendarMeetings(
+        ctx.db,
+        deps,
+        conn,
+        deps ? await accessTokenFor(ctx.db, deps, conn).catch(() => null) : null,
+      );
     await ctx.db
       .update(C)
       .set({
@@ -151,6 +160,13 @@ export function registerGoogleRoutes(app: Hono<BranchEnv>, ctx: AppContext) {
     if (!(await canManage(c))) return fail(c, 403, "forbidden");
     const conn = await calendarConnectionOf(ctx.db, c.var.access.orgId, c.var.branchId);
     if (!conn) return c.json({ ok: true });
+    // Stop Google's change pings while the token still works (the meetings go with the connection).
+    await resetCalendarMeetings(
+      ctx.db,
+      deps,
+      conn,
+      deps ? await accessTokenFor(ctx.db, deps, conn).catch(() => null) : null,
+    );
     if (deps && !(await googleAccountInUse(ctx, conn.accountEmail, { calendarId: conn.id })))
       await revokeGoogleToken(deps.google, decryptSecret(conn.refreshToken, deps.secretKey));
     await ctx.db.delete(C).where(eq(C.id, conn.id));
@@ -223,6 +239,13 @@ export function googleCallbackRoutes(ctx: AppContext) {
         updatedAt: new Date(),
       };
       const before = await calendarConnectionOf(ctx.db, state.o, state.b);
+      if (before && before.calendarId !== values.calendarId)
+        await resetCalendarMeetings(
+          ctx.db,
+          deps,
+          before,
+          await accessTokenFor(ctx.db, deps, before).catch(() => null),
+        );
       await ctx.db
         .insert(C)
         .values({ id: newId("calendarConnection"), ...values })

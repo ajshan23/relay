@@ -42,6 +42,22 @@ export function createFakeGoogle() {
     /** The scopes Google says it granted (people can untick one on the consent screen). */
     grantScope: "calendar",
     seq: 0,
+    /**
+     * Events made in Google itself (listed and watched, not written by Relay), with the change
+     * number each was last touched at: a sync token "st-N" returns what changed after N.
+     */
+    listed: [] as { event: Record<string, unknown> & { id: string }; changed: number }[],
+    listSeq: 0,
+    /** The next list with a sync token answers 410 (Google dropped the token). */
+    expireSyncToken: false,
+    channels: [] as { id: string; address: string; token: string; resourceId: string; stopped: boolean }[],
+  };
+  /** Adds or changes an event made in Google itself. */
+  const putEvent = (event: Record<string, unknown> & { id: string }) => {
+    const changed = ++state.listSeq;
+    const at = state.listed.findIndex((x) => x.event.id === event.id);
+    if (at >= 0) state.listed[at] = { event, changed };
+    else state.listed.push({ event, changed });
   };
   const reply = (status: number, body: unknown) =>
     new Response(typeof body === "string" ? body : JSON.stringify(body), {
@@ -157,6 +173,38 @@ export function createFakeGoogle() {
       if (!t) return reply(404, { error: "not found" });
       return reply(200, { id: t.id, status: t.status, ...(t.deleted ? { deleted: true } : {}) });
     }
+    if (url.pathname === "/calendar/v3/channels/stop" && method === "POST") {
+      const body = JSON.parse(String(init.body)) as { id: string; resourceId: string };
+      const ch = state.channels.find((x) => x.id === body.id && x.resourceId === body.resourceId);
+      if (!ch) return reply(404, { error: "not found" });
+      ch.stopped = true;
+      return new Response(null, { status: 204 });
+    }
+    if (/^\/calendar\/v3\/calendars\/[^/]+\/events\/watch$/.test(url.pathname) && method === "POST") {
+      const body = JSON.parse(String(init.body)) as { id: string; address: string; token: string };
+      const resourceId = `res-${++state.seq}`;
+      state.channels.push({ ...body, resourceId, stopped: false });
+      return reply(200, { id: body.id, resourceId, expiration: String(Date.now() + 7 * 86_400_000) });
+    }
+    if (/^\/calendar\/v3\/calendars\/[^/]+\/events$/.test(url.pathname) && method === "GET") {
+      const syncToken = url.searchParams.get("syncToken");
+      if (syncToken && state.expireSyncToken) {
+        state.expireSyncToken = false;
+        return reply(410, { error: { code: 410, message: "Sync token is no longer valid." } });
+      }
+      const after = syncToken ? Number(syncToken.slice(3)) : -1;
+      const timeMin = url.searchParams.get("timeMin");
+      const items = state.listed
+        .filter((x) => x.changed > after)
+        .map((x) => x.event)
+        .filter((e) => {
+          if (syncToken || !timeMin) return true;
+          // A full read leaves out what has already ended, and deleted events.
+          const end = (e.end as { dateTime?: string } | undefined)?.dateTime;
+          return e.status !== "cancelled" && (!end || end >= timeMin);
+        });
+      return reply(200, { items, nextSyncToken: `st-${state.listSeq}` });
+    }
     const m = /^\/calendar\/v3\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/.exec(url.pathname);
     if (m) {
       const calendarId = decodeURIComponent(m[1] as string);
@@ -212,5 +260,5 @@ export function createFakeGoogle() {
     fetch: fakeFetch,
     backoffMs: 0,
   };
-  return { state, config, fetch: fakeFetch };
+  return { state, config, fetch: fakeFetch, putEvent };
 }

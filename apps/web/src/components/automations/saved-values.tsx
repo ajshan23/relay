@@ -22,8 +22,8 @@ import type { EditorOptions } from "./queries";
 
 export type ValueKind = "text" | "number" | "date" | "location";
 export type SavedValue = { path: string; label: string; group: SavedGroup; kind: ValueKind };
-export type SavedGroup = "Answers" | "Worked out" | "Contact" | "Message" | "Other";
-export const savedGroups: SavedGroup[] = ["Answers", "Worked out", "Contact", "Message", "Other"];
+export type SavedGroup = "Answers" | "Worked out" | "Contact" | "Meeting" | "Message" | "Other";
+export const savedGroups: SavedGroup[] = ["Answers", "Worked out", "Contact", "Meeting", "Message", "Other"];
 
 const locationParts: [string, string, ValueKind][] = [
   ["map_link", "map link", "text"],
@@ -107,7 +107,23 @@ export function savedValues(def: AutomationDefinition, options?: EditorOptions):
   return [
     ...unique,
     ...contact,
-    { path: "trigger.text", label: "Message that started it", group: "Message", kind: "text" },
+    ...(def.trigger.type === "google_meeting"
+      ? ([
+          { path: "meeting.title", label: "Meeting title", group: "Meeting", kind: "text" },
+          { path: "meeting.when", label: "Meeting day and time", group: "Meeting", kind: "text" },
+          { path: "meeting.date", label: "Meeting day", group: "Meeting", kind: "text" },
+          { path: "meeting.time", label: "Meeting time", group: "Meeting", kind: "text" },
+          { path: "meeting.meet_link", label: "Google Meet link", group: "Meeting", kind: "text" },
+          { path: "meeting.organizer", label: "Organizer's email", group: "Meeting", kind: "text" },
+        ] satisfies SavedValue[])
+      : [
+          {
+            path: "trigger.text",
+            label: "Message that started it",
+            group: "Message",
+            kind: "text",
+          } as SavedValue,
+        ]),
     { path: "business.name", label: "Business name", group: "Other", kind: "text" },
     { path: "chat.assignee", label: "Assigned team member", group: "Other", kind: "text" },
   ];

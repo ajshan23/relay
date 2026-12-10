@@ -52,6 +52,8 @@ export type EditorOptions = {
     replyButtons: { index: number; title: string }[];
   }[];
   numbers: BranchNumber[];
+  /** The branch's Google Calendar (meeting triggers read it). */
+  calendar?: { connected: boolean; name: string | null };
 };
 
 export type RunSummary = {

@@ -27,7 +27,7 @@ import type { EditorOptions } from "./queries";
 import { BranchForm, ConditionForm } from "./rules-editor";
 import { TextWithVariables } from "./text-with-variables";
 import { UtilityForm } from "./utility-form";
-import { triggerLabels } from "./words";
+import { meetingEventLabels, minutesLabel, triggerLabels } from "./words";
 
 /*
  * The settings of the selected step (or the trigger), docked beside the canvas. Every change is
@@ -284,7 +284,9 @@ function TriggerForm({
                   ? { type }
                   : type === "tag_added"
                     ? { type, tagId: "" }
-                    : { type: "run_from_chat" },
+                    : type === "google_meeting"
+                      ? { type, event: "booked" }
+                      : { type: "run_from_chat" },
             )
           }
           options={Object.entries(triggerLabels).map(([value, label]) => ({ value, label }))}
@@ -371,11 +373,72 @@ function TriggerForm({
             options={(options?.tags ?? []).map((t) => ({ value: t.id, label: t.name }))}
           />
         </Field>
+      ) : trigger.type === "google_meeting" ? (
+        <MeetingTriggerForm trigger={trigger} options={options} onChange={onChange} />
       ) : (
         <p className="text-sm text-muted-foreground">
           Team members start it from a chat in the inbox (Run automation), for example to ask for feedback.
         </p>
       )}
+    </>
+  );
+}
+
+const beforeChoices = [5, 10, 15, 30, 60, 120, 1440];
+
+/** A meeting in the branch's Google Calendar: which moment, how long before, Meet links only. */
+function MeetingTriggerForm({
+  trigger,
+  options,
+  onChange,
+}: {
+  trigger: Extract<Trigger, { type: "google_meeting" }>;
+  options?: EditorOptions;
+  onChange: (t: Trigger) => void;
+}) {
+  const calendar = options?.calendar;
+  return (
+    <>
+      <Field label="When a meeting">
+        <SelectField
+          value={trigger.event}
+          onValueChange={(event) =>
+            onChange({
+              ...trigger,
+              event,
+              minutesBefore: event === "starts_soon" ? (trigger.minutesBefore ?? 30) : undefined,
+            })
+          }
+          options={Object.entries(meetingEventLabels).map(([value, label]) => ({
+            value: value as keyof typeof meetingEventLabels,
+            label,
+          }))}
+        />
+      </Field>
+      {trigger.event === "starts_soon" ? (
+        <Field label="How long before">
+          <SelectField
+            value={String(trigger.minutesBefore ?? 30)}
+            onValueChange={(v) => onChange({ ...trigger, minutesBefore: Number(v) })}
+            options={beforeChoices.map((m) => ({ value: String(m), label: minutesLabel(m) }))}
+          />
+        </Field>
+      ) : null}
+      <SwitchRow
+        label="Only meetings with a Google Meet link"
+        description="Off: any meeting with a time, like an in-person visit someone booked in Google."
+        checked={trigger.meetOnly !== false}
+        onCheckedChange={(v) => onChange({ ...trigger, meetOnly: v ? undefined : false })}
+      />
+      <p className="text-xs text-muted-foreground">
+        Meetings made in Google Calendar itself (Relay's own bookings have their own reminders). It runs for
+        each guest who is a contact here, matched by email, in their chat on this number. Use templates: the
+        guest may not have written in the last 24 hours. Use {"{{meeting.title}}"}, {"{{meeting.when}}"} and{" "}
+        {"{{meeting.meet_link}}"} in messages.
+      </p>
+      {calendar?.connected && calendar.name ? (
+        <p className="text-xs text-muted-foreground">Reads the “{calendar.name}” calendar.</p>
+      ) : null}
     </>
   );
 }

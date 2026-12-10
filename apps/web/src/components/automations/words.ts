@@ -39,7 +39,22 @@ export const triggerLabels: Record<AutomationDefinition["trigger"]["type"], stri
   ad_click: "Someone messages from an ad",
   tag_added: "A tag is added",
   run_from_chat: "A team member runs it from a chat",
+  google_meeting: "A Google Meet meeting",
 };
+
+export const meetingEventLabels = {
+  booked: "Is booked",
+  rescheduled: "Is moved to another time",
+  cancelled: "Is cancelled",
+  starts_soon: "Is about to start",
+} as const;
+
+/** "30 minutes", "2 hours", "1 day". */
+export function minutesLabel(m: number): string {
+  if (m % 1440 === 0) return m === 1440 ? "1 day" : `${m / 1440} days`;
+  if (m % 60 === 0) return m === 60 ? "1 hour" : `${m / 60} hours`;
+  return `${m} minutes`;
+}
 
 export function triggerSummary(def: AutomationDefinition, options?: EditorOptions): string {
   const t = def.trigger;
@@ -54,6 +69,11 @@ export function triggerSummary(def: AutomationDefinition, options?: EditorOption
   if (t.type === "tag_added") {
     const tag = options?.tags.find((x) => x.id === t.tagId);
     return tag ? `Tag “${tag.name}” added` : "Pick a tag";
+  }
+  if (t.type === "google_meeting") {
+    if (t.event === "starts_soon")
+      return t.minutesBefore ? `${minutesLabel(t.minutesBefore)} before a meeting` : "Pick how long before";
+    return `A meeting ${meetingEventLabels[t.event].toLowerCase()}`;
   }
   return "Started from a chat by a team member";
 }

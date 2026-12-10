@@ -52,6 +52,7 @@ export const idPrefixes = {
   booking: "bkg",
   bookingReminder: "bkr",
   calendarConnection: "cal",
+  calendarMeeting: "cmtg",
   taskConnection: "tsc",
   agentTask: "atk",
   role: "rol",

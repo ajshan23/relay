@@ -40,6 +40,12 @@ export const queues = {
   catalog: "catalog",
   /** Catalogue gallery files: "prepare" one upload for WhatsApp (job id the media id). */
   catalogMedia: "catalog-media",
+  /**
+   * Google Calendar meetings: "sync" reads one connection's changes (job id sync_<connection>_<5 s
+   * slot>, from Google's ping or the sweep); "sweep" every 15 minutes; "soon" every minute starts
+   * "before the meeting" automations.
+   */
+  calendar: "calendar",
 } as const;
 
 export type QueueName = (typeof queues)[keyof typeof queues];

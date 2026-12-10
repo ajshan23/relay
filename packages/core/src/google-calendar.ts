@@ -4,7 +4,8 @@
  * Plain fetch, injectable for tests; the addresses can point at a fake server in development.
  *
  * Scopes are the narrowest that work: pick a calendar, read busy times, and change events on
- * calendars the business owns.
+ * calendars the business owns. calendar.events.owned also lets Relay read that calendar's events and
+ * watch it for changes (meetings made in Google itself start "Google Meet meeting" automations).
  */
 
 export const googleCalendarScopes = [
@@ -414,6 +415,147 @@ export async function deleteGoogleEvent(
         headers: bearer(accessToken),
       },
     );
+  } catch (err) {
+    if (err instanceof GoogleError && err.kind === "not_found") return;
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------- meetings made in Google itself
+
+/** An event of the business's calendar as Google lists it (only the parts Relay reads). */
+export type GoogleCalendarEvent = {
+  id: string;
+  status?: string;
+  summary?: string;
+  description?: string;
+  location?: string;
+  hangoutLink?: string;
+  start?: { dateTime?: string; date?: string };
+  end?: { dateTime?: string; date?: string };
+  organizer?: { email?: string; displayName?: string; self?: boolean };
+  attendees?: {
+    email?: string;
+    displayName?: string;
+    self?: boolean;
+    resource?: boolean;
+    organizer?: boolean;
+    responseStatus?: string;
+  }[];
+  conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[] };
+};
+
+/** A meeting, as Relay keeps it: who is invited (not the business itself), when, and its Meet link. */
+export type GoogleMeeting = {
+  eventId: string;
+  status: "confirmed" | "cancelled";
+  title: string;
+  /** null for an all-day event (those aren't meetings and start nothing). */
+  startsAt: Date | null;
+  endsAt: Date | null;
+  meetUrl: string | null;
+  /** Guests other than the business: the people a meeting automation runs for. */
+  guests: { email: string; name: string | null }[];
+  organizerEmail: string | null;
+};
+
+export function meetingFromGoogle(e: GoogleCalendarEvent): GoogleMeeting {
+  const guests = new Map<string, { email: string; name: string | null }>();
+  const add = (email: string | undefined, name: string | undefined) => {
+    const key = email?.trim().toLowerCase();
+    if (key && !guests.has(key)) guests.set(key, { email: key, name: name?.trim() || null });
+  };
+  for (const a of e.attendees ?? []) if (!a.self && !a.resource) add(a.email, a.displayName);
+  // Someone else's invitation to the business: they are the other side of the meeting too.
+  if (e.organizer && !e.organizer.self) add(e.organizer.email, e.organizer.displayName);
+  const meetUrl =
+    e.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? e.hangoutLink ?? null;
+  const at = (t?: { dateTime?: string }) => (t?.dateTime ? new Date(t.dateTime) : null);
+  return {
+    eventId: e.id,
+    status: e.status === "cancelled" ? "cancelled" : "confirmed",
+    title: e.summary?.trim() ?? "",
+    startsAt: at(e.start),
+    endsAt: at(e.end),
+    meetUrl,
+    guests: [...guests.values()],
+    organizerEmail: e.organizer?.email?.toLowerCase() ?? null,
+  };
+}
+
+/**
+ * The calendar's events changed since `syncToken`, or (without one) every event from `timeMin` on,
+ * page by page, with the token for next time. Cancelled and deleted events come back with status
+ * "cancelled". A token Google no longer accepts throws a GoogleError with status 410: start over.
+ */
+export async function listGoogleEventChanges(
+  cfg: GoogleConfig,
+  accessToken: string,
+  calendarId: string,
+  opts: { syncToken?: string | null; timeMin?: Date },
+): Promise<{ events: GoogleCalendarEvent[]; nextSyncToken: string | null }> {
+  const out: GoogleCalendarEvent[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    // Same parameters every time (Google's rule for sync tokens); timeMin only on a full read.
+    const q = new URLSearchParams({ singleEvents: "true", maxResults: "250", showDeleted: "true" });
+    if (opts.syncToken) q.set("syncToken", opts.syncToken);
+    else if (opts.timeMin) q.set("timeMin", opts.timeMin.toISOString());
+    if (pageToken) q.set("pageToken", pageToken);
+    const res = await call(cfg, `${events(cfg, calendarId)}?${q}`, { headers: bearer(accessToken) });
+    const body = await json<{
+      items?: GoogleCalendarEvent[];
+      nextPageToken?: string;
+      nextSyncToken?: string;
+    }>(res);
+    out.push(...(body.items ?? []));
+    if (!body.nextPageToken) return { events: out, nextSyncToken: body.nextSyncToken ?? null };
+    pageToken = body.nextPageToken;
+  }
+  throw new GoogleError("Too many changes in the calendar to read at once.", "other", null);
+}
+
+/**
+ * Asks Google to POST to `address` whenever the calendar's events change. The ping says only that
+ * something changed (headers X-Goog-Channel-ID / -Token / -Resource-State); read the changes with
+ * listGoogleEventChanges. A channel lasts `ttlSeconds` (Google may shorten it): make a new one first.
+ */
+export async function watchGoogleEvents(
+  cfg: GoogleConfig,
+  accessToken: string,
+  calendarId: string,
+  channel: { id: string; address: string; token: string; ttlSeconds: number },
+): Promise<{ resourceId: string; expiresAt: Date }> {
+  const res = await call(cfg, `${events(cfg, calendarId)}/watch`, {
+    method: "POST",
+    headers: { ...bearer(accessToken), "content-type": "application/json" },
+    body: JSON.stringify({
+      id: channel.id,
+      type: "web_hook",
+      address: channel.address,
+      token: channel.token,
+      params: { ttl: String(channel.ttlSeconds) },
+    }),
+  });
+  const body = await json<{ resourceId: string; expiration?: string }>(res);
+  return {
+    resourceId: body.resourceId,
+    expiresAt: new Date(body.expiration ? Number(body.expiration) : Date.now() + channel.ttlSeconds * 1000),
+  };
+}
+
+/** Stops a channel (best effort: one already expired or unknown counts as stopped). */
+export async function stopGoogleChannel(
+  cfg: GoogleConfig,
+  accessToken: string,
+  channel: { id: string; resourceId: string },
+): Promise<void> {
+  try {
+    await call(cfg, `${cfg.apiBase}/calendar/v3/channels/stop`, {
+      method: "POST",
+      headers: { ...bearer(accessToken), "content-type": "application/json" },
+      body: JSON.stringify(channel),
+    });
   } catch (err) {
     if (err instanceof GoogleError && err.kind === "not_found") return;
     throw err;

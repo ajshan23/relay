@@ -44,6 +44,8 @@ export type ValidationContext = {
   /** Team members the chat can be assigned to. */
   assignees?: Set<string>;
   templates?: Map<string, { name: string; status: string; variables: string[] }>;
+  /** Whether the branch's Google Calendar is connected (a meeting trigger needs it), when known. */
+  calendarConnected?: boolean;
 };
 
 const coreContactVars = new Set(["name", "first_name", "phone", "email", "username", "added_on"]);
@@ -73,6 +75,16 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
     err("TRIGGER_KEYWORDS", "Add at least one keyword to the trigger.", TRIGGER_NODE_ID);
   if (def.trigger.type === "tag_added" && ctx.tags && !ctx.tags.has(def.trigger.tagId))
     err("TAG_MISSING", "The trigger's tag doesn't exist any more.", TRIGGER_NODE_ID);
+  if (def.trigger.type === "google_meeting") {
+    if (def.trigger.event === "starts_soon" && !def.trigger.minutesBefore)
+      err("TRIGGER_MINUTES", "Pick how long before the meeting to start.", TRIGGER_NODE_ID);
+    if (ctx.calendarConnected === false)
+      err(
+        "CALENDAR_MISSING",
+        "Connect this branch's Google Calendar first (AI agent → Booking settings), so Relay sees its meetings.",
+        TRIGGER_NODE_ID,
+      );
+  }
   if (def.rules.reentry === "cooldown" && !def.rules.cooldownHours)
     err("COOLDOWN_HOURS", "Set how many hours to wait before someone can enter again.", TRIGGER_NODE_ID);
 

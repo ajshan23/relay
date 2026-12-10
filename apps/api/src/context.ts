@@ -38,6 +38,7 @@ export function createContext() {
   const knowledgeQueue = new Queue(queues.knowledge, { connection });
   const catalogQueue = new Queue(queues.catalog, { connection });
   const catalogMediaQueue = new Queue(queues.catalogMedia, { connection });
+  const calendarQueue = new Queue(queues.calendar, { connection });
 
   // Automation runs live in Kairos (schema "kairos", migrated by the worker). The API starts, stops and
   // lists them; it never executes steps.
@@ -58,6 +59,7 @@ export function createContext() {
       previews: previewsQueue,
       onboarding: onboardingQueue,
       knowledge: knowledgeQueue,
+      calendar: calendarQueue,
       catalog: catalogQueue,
       catalogMedia: catalogMediaQueue,
     },
@@ -72,6 +74,7 @@ export function createContext() {
         previewsQueue.close(),
         onboardingQueue.close(),
         knowledgeQueue.close(),
+        calendarQueue.close(),
       ]);
       redis.disconnect();
       queueConnection.disconnect();

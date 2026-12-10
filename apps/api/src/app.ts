@@ -32,6 +32,7 @@ import { settingsRoutes } from "./modules/settings/routes";
 import { roleRoutes, teamRoutes } from "./modules/team/routes";
 import { templateRoutes } from "./modules/templates/routes";
 import { unsubscribeRoutes } from "./modules/unsubscribe/routes";
+import { googleCalendarWebhookRoutes } from "./modules/webhooks/google-calendar";
 import { metaWebhookRoutes } from "./modules/webhooks/meta";
 import { sesWebhookRoutes } from "./modules/webhooks/ses";
 
@@ -50,6 +51,7 @@ export function createApp(ctx: AppContext) {
   app.route("/health", healthRoutes(ctx));
   app.route("/webhooks/meta", metaWebhookRoutes(ctx));
   app.route("/webhooks/ses", sesWebhookRoutes(ctx));
+  app.route("/webhooks/google-calendar", googleCalendarWebhookRoutes(ctx));
   // Tracked links from automations' link buttons (public: customers' phones open them).
   app.route("/l", linkRoutes(ctx));
   // Unsubscribe links in email broadcasts (public).

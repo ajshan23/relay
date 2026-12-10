@@ -27,6 +27,18 @@ export const triggerSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("tag_added"), tagId: z.string().min(1) }),
   z.object({ type: z.literal("run_from_chat") }),
+  z.object({
+    /**
+     * A meeting in the branch's Google Calendar that Relay didn't make (booked in Google itself),
+     * run for each guest who is a contact (matched by email): when it's booked, moved to another
+     * time, cancelled, or `minutesBefore` it starts.
+     */
+    type: z.literal("google_meeting"),
+    event: z.enum(["booked", "rescheduled", "cancelled", "starts_soon"]),
+    minutesBefore: z.number().int().min(5).max(10_080).optional(),
+    /** Only meetings with a Google Meet link. Missing means yes. */
+    meetOnly: z.boolean().optional(),
+  }),
 ]);
 export type Trigger = z.infer<typeof triggerSchema>;
 

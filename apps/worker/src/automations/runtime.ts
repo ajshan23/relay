@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from "node:crypto";
 import type { Embedder, ModelCaller } from "@relay/agent";
-import type { ChannelType } from "@relay/channels";
+import { type ChannelType, identityScope } from "@relay/channels";
 import { newId, type Publisher, publishInboxEvent, type SignalJob } from "@relay/core";
 import {
   type AskLocationConfig,
@@ -56,6 +56,7 @@ import {
   eq,
   inArray,
   insertOutboundMessage,
+  openDirectChat,
   schema,
   setBookingStatus,
   sql,
@@ -104,6 +105,18 @@ export type RouterInput =
       contactId: string;
       tagId: string;
       eventId: string;
+    }
+  | {
+      /** A Google Calendar meeting changed (or is about to start): run for its guests who are contacts. */
+      kind: "meeting";
+      organizationId: string;
+      branchId: string;
+      meetingId: string;
+      event: "booked" | "rescheduled" | "cancelled" | "starts_soon";
+      /** The meeting's time when this was noticed (a later move makes this one stale). */
+      startsAt: string;
+      /** "starts_soon" is per automation (each has its own "minutes before"). */
+      automationId?: string;
     };
 
 export function createAutomations({
@@ -199,7 +212,11 @@ export function createAutomations({
     { ...automationWorkflows.router, retries: 5 },
     async (ctx, input) =>
       ctx.step<Record<string, unknown>>("route", () =>
-        input.kind === "tag" ? routeTag(input) : route(input),
+        input.kind === "tag"
+          ? routeTag(input)
+          : input.kind === "meeting"
+            ? routeMeeting(input)
+            : route(input),
       ),
   );
 
@@ -260,6 +277,140 @@ export function createAutomations({
         })) ?? "chat_in_automation";
     }
     return { action: "tag", results };
+  }
+
+  /**
+   * A meeting in the branch's Google Calendar was booked, moved, cancelled, or is about to start:
+   * each live meeting automation for that moment runs for every guest who is a contact here (matched
+   * by email), in their chat on the automation's number. A guest who never wrote gets a new chat when
+   * the contact has a phone number.
+   */
+  async function routeMeeting(m: Extract<RouterInput, { kind: "meeting" }>) {
+    const [meeting] = await db
+      .select()
+      .from(schema.calendarMeeting)
+      .where(
+        and(
+          eq(schema.calendarMeeting.id, m.meetingId),
+          eq(schema.calendarMeeting.organizationId, m.organizationId),
+        ),
+      )
+      .limit(1);
+    if (!meeting) return { action: "meeting", reason: "meeting_gone" };
+    // Moved again, or cancelled, since this was noticed: the newer change has its own start.
+    if (
+      m.event !== "cancelled" &&
+      (meeting.status !== "confirmed" || meeting.startsAt.toISOString() !== m.startsAt)
+    )
+      return { action: "meeting", reason: "stale" };
+    const rows = await db
+      .select({ a: schema.automation, v: schema.automationVersion })
+      .from(schema.automation)
+      .innerJoin(schema.automationVersion, eq(schema.automationVersion.id, schema.automation.liveVersionId))
+      .where(
+        and(
+          eq(schema.automation.organizationId, m.organizationId),
+          eq(schema.automation.branchId, m.branchId),
+          eq(schema.automation.status, "live"),
+          eq(schema.automation.triggerType, "google_meeting"),
+          ...(m.automationId ? [eq(schema.automation.id, m.automationId)] : []),
+        ),
+      );
+    const emails = meeting.guests.map((g) => g.email.toLowerCase());
+    const guests = emails.length
+      ? await db
+          .select({ id: schema.contact.id })
+          .from(schema.contact)
+          .where(
+            and(
+              eq(schema.contact.organizationId, m.organizationId),
+              eq(schema.contact.branchId, m.branchId),
+              inArray(sql`lower(${schema.contact.email})`, emails),
+            ),
+          )
+      : [];
+    const results: Record<string, string> = {};
+    for (const r of rows) {
+      const def = migrateDefinition(r.v.definition);
+      const t = def.trigger;
+      if (t.type !== "google_meeting" || t.event !== m.event || !r.a.channelAccountId) continue;
+      if (t.meetOnly !== false && !meeting.meetUrl) {
+        results[r.a.id] = "no_meet_link";
+        continue;
+      }
+      if (!guests.length) {
+        results[r.a.id] = "no_guest_is_a_contact";
+        continue;
+      }
+      const [channel] = await db
+        .select()
+        .from(schema.channelAccount)
+        .where(eq(schema.channelAccount.id, r.a.channelAccountId))
+        .limit(1);
+      if (channel?.status !== "active") {
+        results[r.a.id] = "number_unavailable";
+        continue;
+      }
+      for (const g of guests) {
+        const key = `${r.a.id}:${g.id}`;
+        let [conv] = await db
+          .select()
+          .from(schema.conversation)
+          .where(
+            and(
+              eq(schema.conversation.contactId, g.id),
+              eq(schema.conversation.channelAccountId, channel.id),
+              eq(schema.conversation.kind, "direct"),
+            ),
+          )
+          .orderBy(sql`${schema.conversation.lastMessageAt} desc nulls last`)
+          .limit(1);
+        if (!conv && channel.type === "whatsapp") {
+          const fallbackScope = (channel.providerMeta as { wabaId?: string }).wabaId ?? channel.externalId;
+          const opened = await openDirectChat(db, {
+            orgId: m.organizationId,
+            branchId: m.branchId,
+            channel,
+            contactId: g.id,
+            assignedUserId: null,
+            // Nobody needs to look at it until the guest answers.
+            newChatStatus: "closed",
+            scope: identityScope(channel.providerMeta, fallbackScope),
+            fallbackScope,
+          });
+          if (!opened.ok) {
+            results[key] = opened.code;
+            continue;
+          }
+          conv = (await conversationOf(opened.conversationId)) ?? undefined;
+        }
+        if (!conv) {
+          results[key] = "no_chat_on_this_number";
+          continue;
+        }
+        const controller = conv.automationRunId ? await kairos.getRun(conv.automationRunId) : null;
+        if (isLive(controller?.run)) {
+          results[key] = "chat_in_automation";
+          continue;
+        }
+        const skip = await ruleBlocks(def, r.a.id, g.id, conv.assignedUserId);
+        if (skip) {
+          results[key] = skip;
+          continue;
+        }
+        results[key] =
+          (await startRun({
+            def,
+            versionId: r.v.id,
+            automationId: r.a.id,
+            conversation: conv,
+            contactId: g.id,
+            idempotencyKey: `meeting:${r.a.id}:${meeting.id}:${m.event}:${m.startsAt}:${g.id}`,
+            trigger: { kind: "meeting", meetingId: meeting.id, meetingEvent: m.event, text: meeting.title },
+          })) ?? "chat_in_automation";
+      }
+    }
+    return { action: "meeting", event: m.event, results };
   }
 
   async function route({ event: ev, matched }: Extract<RouterInput, { kind: "message" }>) {
@@ -1072,6 +1223,27 @@ export function createAutomations({
 
   type Sent = { ok: true; messageId: string } | { ok: false; reason: string };
 
+  /** {{meeting.*}}: the Google Calendar meeting that started the run, in the branch's time zone. */
+  async function meetingScope(input: AutomationRunInput): Promise<Record<string, unknown>> {
+    const [meeting] = await db
+      .select()
+      .from(schema.calendarMeeting)
+      .where(eq(schema.calendarMeeting.id, input.trigger.meetingId ?? ""))
+      .limit(1);
+    if (!meeting) return {};
+    const { timezone } = await bookingSettingsOf(db, input.organizationId, input.branchId);
+    const fmt = (o: Intl.DateTimeFormatOptions, locale = "en-GB") =>
+      new Intl.DateTimeFormat(locale, { timeZone: timezone, ...o }).format(meeting.startsAt);
+    return {
+      title: meeting.title,
+      when: bookingTimeLabel(meeting.startsAt, timezone),
+      date: fmt({ weekday: "short", day: "numeric", month: "short" }),
+      time: fmt({ hour: "numeric", minute: "2-digit" }, "en-US"),
+      meet_link: meeting.meetUrl ?? "",
+      organizer: meeting.organizerEmail ?? "",
+    };
+  }
+
   async function scopeOf(input: AutomationRunInput, memory: RunMemory): Promise<VariableScope> {
     const [contact] = await db
       .select()
@@ -1100,6 +1272,7 @@ export function createAutomations({
         added_on: contact?.createdAt ? contact.createdAt.toISOString() : "",
       },
       trigger: { text: input.trigger.text ?? "" },
+      meeting: input.trigger.meetingId ? await meetingScope(input) : {},
       answers: memory.answers,
       values: memory.values,
       chat: { assignee: assignee?.name ?? "" },

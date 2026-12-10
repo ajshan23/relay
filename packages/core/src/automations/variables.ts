@@ -10,6 +10,8 @@
  *   values.<name>       what a Utility step worked out (values.dist reads "4.2 km"; values.dist.km is 4.2)
  *   chat.assignee       the assigned team member's name
  *   business.name       the business's name
+ *   meeting.title, meeting.when, meeting.date, meeting.time, meeting.meet_link, meeting.organizer
+ *                       the Google Calendar meeting that started the run (meeting automations only)
  */
 
 export type VariableScope = {
@@ -20,11 +22,21 @@ export type VariableScope = {
   values?: Record<string, unknown>;
   chat: Record<string, unknown>;
   business: Record<string, unknown>;
+  /** The meeting that started the run; empty for other triggers. */
+  meeting?: Record<string, unknown>;
 };
 
 const pattern = /\{\{\s*([a-zA-Z][\w]*(?:\.[\w-]+)*)\s*(?:\|([^}]*))?\}\}/g;
 
-export const variableRoots = ["contact", "trigger", "answers", "values", "chat", "business"] as const;
+export const variableRoots = [
+  "contact",
+  "trigger",
+  "answers",
+  "values",
+  "chat",
+  "business",
+  "meeting",
+] as const;
 
 /** Every variable path a text uses, like ["contact.first_name", "answers.city"]. */
 export function variablesUsed(text: string): string[] {

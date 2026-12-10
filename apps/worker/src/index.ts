@@ -22,6 +22,7 @@ import { createKnowledgeProcessor, type KnowledgeJob } from "./agent/knowledge";
 import { createPhotoReader } from "./agent/photos";
 import { createVoiceListener } from "./agent/voice";
 import { createAutomations } from "./automations/runtime";
+import { type CalendarJob, createMeetingJobs, meetingWebhookAddress } from "./bookings/meetings";
 import { createBookingReminders } from "./bookings/reminders";
 import { createBroadcastEngine, outboxJobOptions } from "./broadcasts/engine";
 import { createCallFiles } from "./calls/recording";
@@ -336,6 +337,35 @@ const maintenance = new Worker(
 );
 maintenance.on("failed", (job, err) => console.error(`maintenance ${job?.name} failed: ${err.message}`));
 
+/*
+ * Google Calendar meetings for meeting automations: a read when Google pings (queued by the API), a
+ * sweep every 15 minutes (renews Google's channel, catches missed pings), "before it starts" every
+ * minute. One job at a time, so two reads of one calendar never race for its sync token.
+ */
+const calendarQueue = new Queue(queues.calendar, { connection });
+const meetingJobs = bookingCalendar
+  ? createMeetingJobs({
+      db,
+      deps: bookingCalendar,
+      webhookAddress: meetingWebhookAddress(config.WEB_URL),
+      startRouter: (input, opts) => automations.kairos.start(automations.router, input, opts),
+    })
+  : null;
+const calendar = new Worker<CalendarJob>(
+  queues.calendar,
+  async (job) => (meetingJobs ? meetingJobs.process(job) : null),
+  { connection, concurrency: 1 },
+);
+calendar.on("failed", (job, err) => console.warn(`calendar ${job?.name} failed: ${err.message}`));
+if (meetingJobs)
+  for (const [name, every] of [
+    ["sweep", 15 * 60_000],
+    ["soon", 60_000],
+  ] as const)
+    void calendarQueue
+      .upsertJobScheduler(name, { every }, { name, opts: { removeOnComplete: 10, removeOnFail: 50 } })
+      .catch((err) => console.error("calendar scheduler", err));
+
 /* Broadcasts: a tick every 10 s (start, prepare, send, sync, totals) and a reconcile every minute. */
 const broadcastsQueue = new Queue(queues.broadcasts, { connection });
 const outboxQueue = new Queue<OutboxJob>(queues.outbox, { connection });
@@ -557,6 +587,8 @@ async function shutdown() {
     mediaQueue.close(),
     webhookQueue.close(),
     sesQueueJobs.close(),
+    calendar.close(),
+    calendarQueue.close(),
     sweepOutbox.close(),
   ]);
   connection.disconnect();

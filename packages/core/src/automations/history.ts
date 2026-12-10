@@ -64,6 +64,15 @@ export function startedBy(
       return names.user ? `Run from chat by ${names.user}` : "Run from chat";
     case "tag":
       return names.tag ? `Tag ${quote(names.tag, 40)} added` : "Tag added";
+    case "meeting": {
+      const what = {
+        booked: "booked",
+        rescheduled: "moved",
+        cancelled: "cancelled",
+        starts_soon: "about to start",
+      }[trigger.meetingEvent ?? "booked"];
+      return trigger.text ? `Meeting ${quote(trigger.text, 40)} ${what}` : `Meeting ${what}`;
+    }
     default:
       return "—";
   }

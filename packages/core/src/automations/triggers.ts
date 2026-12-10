@@ -68,6 +68,13 @@ export function triggersOverlap(a: Trigger, b: Trigger): string | null {
   if (!isMsg(a) || !isMsg(b)) {
     if (a.type === "tag_added" && b.type === "tag_added" && a.tagId === b.tagId)
       return "Both start when the same tag is added.";
+    if (
+      a.type === "google_meeting" &&
+      b.type === "google_meeting" &&
+      a.event === b.event &&
+      (a.event !== "starts_soon" || a.minutesBefore === b.minutesBefore)
+    )
+      return "Both start on the same Google Calendar meetings.";
     return null;
   }
   const any = (t: Trigger) => t.type === "message_received" && t.mode === "any";
