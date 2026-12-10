@@ -5,7 +5,7 @@ import {
   authContent,
   checkTemplate,
   commonDetails,
-  linkVariable,
+  isDynamicLink,
   type TemplateButton,
   type TemplateContent,
   type TemplateLimits,
@@ -685,7 +685,7 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                           <Field label="Web address" className="min-w-52 flex-[2]">
                             <TextInput
                               value={b.url}
-                              placeholder="https://yourshop.com/orders/{{order_number}}"
+                              placeholder="https://yourshop.com/orders/{{1}}"
                               onChange={(e) => setButton(i, { ...b, url: e.target.value })}
                               disabled={!canManage}
                             />
@@ -712,9 +712,9 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                         ) : null}
                         {b.kind === "link" ? (
                           <p className="basis-full text-[12px] text-muted-foreground">
-                            {linkVariable(b.url)
-                              ? `Each message fills in "${linkVariable(b.url)?.replace(/_/g, " ")}" at the end of the link.`
-                              : "To send a different link each time, end it with a detail, like {{order_number}}. WhatsApp allows one, at the very end."}
+                            {isDynamicLink(b.url)
+                              ? "Each message fills in the end of the link ({{1}})."
+                              : "To send a different link each time, end it with {{1}}, like https://yourshop.com/orders/{{1}}."}
                           </p>
                         ) : null}
                       </div>
@@ -735,7 +735,14 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                 >
                   <div className="grid gap-3 sm:grid-cols-2">
                     {names.map((n) => (
-                      <Field key={n} label={n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())}>
+                      <Field
+                        key={n}
+                        label={
+                          /^link_\d+$/.test(n)
+                            ? `End of link ${n.slice(5)} ({{1}})`
+                            : n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())
+                        }
+                      >
                         <TextInput
                           value={draft.examples[n] ?? ""}
                           onChange={(e) => set({ examples: { ...draft.examples, [n]: e.target.value } })}

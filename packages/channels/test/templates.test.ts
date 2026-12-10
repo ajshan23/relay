@@ -345,7 +345,7 @@ describe("Numbered details ({{1}})", () => {
   });
 });
 
-describe("Link buttons ending with a detail", () => {
+describe("Dynamic links (Meta's {{1}} at the end of a link)", () => {
   const chat: TemplateDefinition = {
     slug: "chat_follow_up",
     language: "en",
@@ -356,26 +356,26 @@ describe("Link buttons ending with a detail", () => {
       footer: null,
       buttons: [
         { kind: "reply", text: "Thanks" },
-        { kind: "link", text: "Open chat", url: "https://app.dev.flowflex.ai/chat?id={{chat_id}}" },
+        { kind: "link", text: "Open chat", url: "https://app.dev.flowflex.ai/chat?id={{1}}" },
       ],
     },
     variables: [
       { name: "customer_name", example: "Sara" },
-      { name: "chat_id", example: "c_8f2k" },
+      { name: "link_1", example: "c_8f2k" },
     ],
   };
   const limits = whatsappCapabilities.templates;
   if (!limits) throw new Error("WhatsApp must support templates");
 
-  it("counts the link's detail as one the sender fills in, and accepts the template", () => {
-    assert.deepEqual(templateVariables(chat.content), ["customer_name", "chat_id"]);
+  it("keeps the link's value as link_1, a detail the sender fills in, and accepts the template", () => {
+    assert.deepEqual(templateVariables(chat.content), ["customer_name", "link_1"]);
     assert.deepEqual(
       checkTemplate({ name: "Chat", content: chat.content, variables: chat.variables }, limits),
       [],
     );
   });
 
-  it("submits it to Meta as {{1}} with the whole example address", () => {
+  it("submits the link as written, with the whole example address", () => {
     const body = buildWhatsAppTemplate(chat) as { components: { type: string; buttons?: unknown[] }[] };
     const buttons = body.components.find((c) => c.type === "BUTTONS")?.buttons;
     assert.deepEqual(buttons?.[1], {
@@ -389,7 +389,7 @@ describe("Link buttons ending with a detail", () => {
   it("sends the value in the link's button, not in the body", () => {
     const content = templateMessageContent(
       { id: "tpl_1", name: "Chat", slug: chat.slug, language: "en", content: chat.content },
-      { customer_name: "Sara", chat_id: "c_77" },
+      { customer_name: "Sara", link_1: "c_77" },
     );
     assert.deepEqual(content.linkButtons, [{ index: 1, value: "c_77" }]);
     const body = buildWhatsAppSendBody(
@@ -398,7 +398,7 @@ describe("Link buttons ending with a detail", () => {
         type: "template",
         name: chat.slug,
         language: "en",
-        values: { customer_name: "Sara", chat_id: "c_77" },
+        values: { customer_name: "Sara", link_1: "c_77" },
         linkButtons: content.linkButtons as { index: number; value: string }[],
         linkOnly: content.linkOnly as string[],
       },
@@ -410,16 +410,27 @@ describe("Link buttons ending with a detail", () => {
     ]);
   });
 
-  it("keeps a detail used in both the message and the link in the body too", () => {
-    const both = { ...chat.content, body: "Your order {{chat_id}} has an update. Open it to see more." };
-    assert.deepEqual(linkButtonFields(both, { chat_id: "9" }), {
-      linkButtons: [{ index: 1, value: "9" }],
-      linkOnly: [],
+  it("works next to a numbered body, and numbers two dynamic links link_1 and link_2", () => {
+    const two = {
+      ...chat.content,
+      body: "Hi {{1}}, your order {{2}} has shipped. Track it or see the invoice below.",
+      buttons: [
+        { kind: "link" as const, text: "Track", url: "https://x.com/track/{{1}}" },
+        { kind: "link" as const, text: "Invoice", url: "https://x.com/invoice/{{ 1 }}" },
+      ],
+    };
+    assert.deepEqual(templateVariables(two), ["1", "2", "link_1", "link_2"]);
+    assert.deepEqual(linkButtonFields(two, { "1": "Sara", "2": "A9", link_1: "t9", link_2: "i9" }), {
+      linkButtons: [
+        { index: 0, value: "t9" },
+        { index: 1, value: "i9" },
+      ],
+      linkOnly: ["link_1", "link_2"],
     });
     assert.deepEqual(linkButtonFields(reminder.content, {}), {}, "fixed links need nothing");
   });
 
-  it("explains a detail that isn't at the end, two details, or a numbered one", () => {
+  it("explains anything other than one {{1}} at the very end", () => {
     const check = (url: string) =>
       checkTemplate(
         {
@@ -427,20 +438,20 @@ describe("Link buttons ending with a detail", () => {
           content: { ...chat.content, buttons: [{ kind: "link", text: "Open", url }] },
           variables: [
             { name: "customer_name", example: "Sara" },
-            { name: "a", example: "1" },
-            { name: "b", example: "2" },
-            { name: "1", example: "3" },
+            { name: "link_1", example: "1" },
           ],
         },
         limits,
       ).map((i) => i.message);
-    assert.match(check("https://x.com/{{a}}/view").join(" "), /very end of the link/);
-    assert.match(check("https://x.com/{{a}}{{b}}").join(" "), /one detail/);
-    assert.match(check("https://x.com/chat?id={{1}}").join(" "), /a name/);
-    assert.deepEqual(check("https://x.com/chat?id={{a}}"), []);
+    const hint = /end it with \{\{1\}\}/;
+    assert.match(check("https://x.com/{{1}}/view").join(" "), hint);
+    assert.match(check("https://x.com/{{chat_id}}").join(" "), hint);
+    assert.match(check("https://x.com/{{1}}{{2}}").join(" "), hint);
+    assert.deepEqual(check("https://x.com/chat?id={{1}}"), []);
+    assert.deepEqual(check("https://x.com/fixed"), []);
   });
 
-  it("reads Meta's {{1}} link back as a named detail with its example", () => {
+  it("reads Meta's {{1}} link back as written, with its example under link_1", () => {
     const parsed = parseWhatsAppTemplate({
       id: "9",
       name: "chat_follow_up",
@@ -465,7 +476,7 @@ describe("Link buttons ending with a detail", () => {
     assert.deepEqual(parsed.definition.content.buttons[0], {
       kind: "link",
       text: "Open chat",
-      url: "https://app.dev.flowflex.ai/chat?id={{link_1}}",
+      url: "https://app.dev.flowflex.ai/chat?id={{1}}",
     });
     assert.deepEqual(parsed.definition.variables, [
       { name: "1", example: "Sara" },

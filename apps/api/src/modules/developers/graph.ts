@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  linkDetails,
   messagePreview,
   newId,
   publishInboxEvent,
@@ -390,12 +391,21 @@ async function templateContent(ctx: AppContext, orgId: string, part: Record<stri
       .map(obj)
       .filter((p) => str(p.type)?.toLowerCase() === "body")
       .flatMap((p) => (Array.isArray(p.parameters) ? (p.parameters as unknown[]).map(obj) : []));
+    const messageNames = template.variables.map((v) => v.name).filter((n) => !/^link_\d+$/.test(n));
     bodyParams.forEach((p, i) => {
       const value = str(p.text) ?? "";
       const named = str(p.parameter_name);
-      const key = named ?? template.variables[i]?.name ?? String(i + 1);
+      const key = named ?? messageNames[i] ?? String(i + 1);
       values[key.toLowerCase()] = value;
     });
+    // A dynamic link's value (Meta's url button by index) is kept as link_1, link_2…
+    const links = linkDetails(tc);
+    for (const p of components.map(obj)) {
+      if (str(p.type)?.toLowerCase() !== "button" || str(p.sub_type)?.toLowerCase() !== "url") continue;
+      const link = links.find((l) => String(l.index) === String(p.index));
+      const param = Array.isArray(p.parameters) ? obj((p.parameters as unknown[])[0]) : {};
+      if (link) values[link.name] = str(param.text) ?? "";
+    }
   }
   return templateMessageContent(template, values);
 }

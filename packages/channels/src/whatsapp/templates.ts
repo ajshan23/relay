@@ -1,6 +1,6 @@
 import {
   authContent,
-  linkVariable,
+  linkDetails,
   type TemplateButton,
   type TemplateContent,
   type TemplateDefinition,
@@ -73,21 +73,13 @@ const namesIn = (text: string) => [
 /** Meta wants {{name}} with no spaces and lowercase names. */
 const tidy = (text: string) => text.replace(named, (_w, n: string) => `{{${n.toLowerCase()}}}`);
 
-/** "https://x.com/{{chat_id}}" → Meta's "https://x.com/{{1}}" (a link's one detail is always {{1}}). */
-const metaUrl = (url: string) => url.replace(/\{\{\s*[a-zA-Z0-9_]+\s*\}\}\s*$/, "{{1}}");
-
-function buttonComponent(b: TemplateButton, example: (name: string) => string) {
+function buttonComponent(b: TemplateButton, linkName: string | undefined, example: (name: string) => string) {
   if (b.kind === "reply") return { type: "QUICK_REPLY", text: b.text };
   if (b.kind === "link") {
-    const name = linkVariable(b.url);
-    if (!name) return { type: "URL", text: b.text, url: b.url };
-    // A link ending with a detail: the reviewer sees the whole address with the example filled in.
-    return {
-      type: "URL",
-      text: b.text,
-      url: metaUrl(b.url),
-      example: [metaUrl(b.url).replace("{{1}}", example(name))],
-    };
+    if (!linkName) return { type: "URL", text: b.text, url: b.url };
+    // A link ending with {{1}}: the reviewer sees the whole address with the example filled in.
+    const url = b.url.replace(/\{\{\s*1\s*\}\}\s*$/, "{{1}}");
+    return { type: "URL", text: b.text, url, example: [url.replace("{{1}}", example(linkName))] };
   }
   if (b.kind === "copy") return { type: "OTP", otp_type: "COPY_CODE", text: b.text };
   return { type: "PHONE_NUMBER", text: b.text, phone_number: b.phone.replace(/[^\d+]/g, "") };
@@ -163,8 +155,13 @@ export function buildWhatsAppTemplate(t: TemplateDefinition, headerHandle?: stri
       : {}),
   });
   if (t.content.footer?.trim()) components.push({ type: "FOOTER", text: t.content.footer.trim() });
-  if (t.content.buttons.length)
-    components.push({ type: "BUTTONS", buttons: t.content.buttons.map((b) => buttonComponent(b, example)) });
+  if (t.content.buttons.length) {
+    const links = new Map(linkDetails(t.content).map((l) => [l.index, l.name]));
+    components.push({
+      type: "BUTTONS",
+      buttons: t.content.buttons.map((b, i) => buttonComponent(b, links.get(i), example)),
+    });
+  }
   return {
     name: t.slug,
     language: t.language,
@@ -231,15 +228,17 @@ export function parseWhatsAppTemplate(t: {
   const buttons = parts.find((c) => c.type === "BUTTONS")?.buttons ?? [];
   // Older templates use numbered parameters ({{1}}); keep them working as details named "1", "2".
   const bodyText = body?.text ?? "";
-  // A link ending with {{1}} gets a named detail (link_1 for the first button…), so it can't be
-  // mistaken for the body's {{1}}. Its example is what the reviewer's example address ends with.
+  // A link ending with {{1}} keeps Meta's address; its example (what the reviewer's address ends with)
+  // becomes the example of link_1 (link_2 for a second dynamic link).
   const linkExamples: { name: string; example: string }[] = [];
-  const linkUrl = (url: string, example: string | undefined, index: number) => {
+  const linkUrl = (url: string, example: string | undefined) => {
     if (!/\{\{\s*1\s*\}\}\s*$/.test(url)) return url;
-    const name = `link_${index + 1}`;
     const prefix = url.replace(/\{\{\s*1\s*\}\}\s*$/, "");
-    linkExamples.push({ name, example: example?.startsWith(prefix) ? example.slice(prefix.length) : "" });
-    return `${prefix}{{${name}}}`;
+    linkExamples.push({
+      name: `link_${linkExamples.length + 1}`,
+      example: example?.startsWith(prefix) ? example.slice(prefix.length) : "",
+    });
+    return `${prefix}{{1}}`;
   };
   const content: TemplateContent = {
     header: !header
@@ -253,9 +252,9 @@ export function parseWhatsAppTemplate(t: {
     body: bodyText,
     footer: footer?.text ?? null,
     buttons: buttons.map(
-      (b, i): TemplateButton =>
+      (b): TemplateButton =>
         b.type === "URL"
-          ? { kind: "link", text: b.text ?? "", url: linkUrl(b.url ?? "", b.example?.[0], i) }
+          ? { kind: "link", text: b.text ?? "", url: linkUrl(b.url ?? "", b.example?.[0]) }
           : b.type === "PHONE_NUMBER"
             ? { kind: "call", text: b.text ?? "", phone: b.phone_number ?? "" }
             : { kind: "reply", text: b.text ?? "" },

@@ -49,8 +49,8 @@ export type TemplateButton =
   /** A tap sends this text back as the customer's reply. */
   | { kind: "reply"; text: string }
   /**
-   * Opens a web page. The address may end with one detail, filled in when sending
-   * ("https://shop.com/orders/{{order_number}}"): WhatsApp only allows it at the very end.
+   * Opens a web page. As in Meta's format, the address may end with {{1}}, filled in when sending
+   * ("https://shop.com/orders/{{1}}"). Relay keeps that value as link_1 (link_2 for a second link).
    */
   | { kind: "link"; text: string; url: string }
   | { kind: "call"; text: string; phone: string }
@@ -141,34 +141,39 @@ export function messageVariables(content: TemplateContent): string[] {
   return [...new Set([...header, ...variablesIn(content.body)])];
 }
 
-/** The detail a link button's address ends with ("…/chat?id={{chat_id}}" → "chat_id"), or null. */
-export function linkVariable(url: string): string | null {
-  const m = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}\s*$/.exec(url);
-  return m ? (m[1] ?? "").toLowerCase() : null;
-}
-
-/** Every detail a template needs: the header, the body, then the ends of link buttons' addresses. */
-export function templateVariables(content: TemplateContent): string[] {
-  const links = content.buttons.flatMap((b) => (b.kind === "link" ? (linkVariable(b.url) ?? []) : []));
-  return [...new Set([...messageVariables(content), ...links])];
+/** A link that ends with Meta's {{1}} ("https://shop.com/orders/{{1}}"): its end is filled in when sending. */
+export function isDynamicLink(url: string): boolean {
+  return /\{\{\s*1\s*\}\}\s*$/.test(url);
 }
 
 /**
- * What the channel needs, beyond the body's values, to send a template whose link buttons end with a
- * detail: each such button's position and the value that ends its address. `linkOnly` are details
- * used only in a link, which the channel must not get as body values.
+ * Link buttons ending with {{1}}, and the detail each one's end is kept under in Relay: link_1 for
+ * the first such button, link_2 for the second. Meta numbers every link's detail {{1}}, so these names
+ * keep them apart from each other and from the body's own {{1}}.
+ */
+export function linkDetails(content: TemplateContent): { index: number; name: string }[] {
+  const out: { index: number; name: string }[] = [];
+  content.buttons.forEach((b, index) => {
+    if (b.kind === "link" && isDynamicLink(b.url)) out.push({ index, name: `link_${out.length + 1}` });
+  });
+  return out;
+}
+
+/** Every detail a template needs: the header, the body, then the ends of dynamic links (link_1…). */
+export function templateVariables(content: TemplateContent): string[] {
+  return [...new Set([...messageVariables(content), ...linkDetails(content).map((l) => l.name)])];
+}
+
+/**
+ * What the channel needs to send a template with dynamic links: each such button's position and the
+ * value that ends its address. `linkOnly` are those details' names, which aren't body values.
  */
 export function linkButtonValues(content: TemplateContent, values: Record<string, string>) {
-  const inMessage = new Set(messageVariables(content));
-  const linkButtons: { index: number; value: string }[] = [];
-  const linkOnly = new Set<string>();
-  content.buttons.forEach((b, index) => {
-    const name = b.kind === "link" ? linkVariable(b.url) : null;
-    if (!name) return;
-    linkButtons.push({ index, value: values[name] ?? "" });
-    if (!inMessage.has(name)) linkOnly.add(name);
-  });
-  return { linkButtons, linkOnly: [...linkOnly] };
+  const links = linkDetails(content);
+  return {
+    linkButtons: links.map((l) => ({ index: l.index, value: values[l.name] ?? "" })),
+    linkOnly: links.map((l) => l.name),
+  };
 }
 
 /** "Appointment reminder!" → "appointment_reminder". */
@@ -301,19 +306,11 @@ export function checkTemplate(
       const base = at === -1 ? b.url : b.url.slice(0, at);
       if (!/^https?:\/\/\S+\.\S+/.test(base.trim() || b.url))
         issues.push({ field: "buttons", message: "Link buttons need a full web address (https://…)." });
-      const details = variablesIn(b.url);
-      if (details.length > 1)
-        issues.push({ field: "buttons", message: "A link can end with one detail, not more." });
-      else if (details.length === 1 && !linkVariable(b.url))
+      // Meta's format: one {{1}}, at the very end.
+      if (variablesIn(b.url).length && !(isDynamicLink(b.url) && variablesIn(b.url).length === 1))
         issues.push({
           field: "buttons",
-          message:
-            "Put the detail at the very end of the link, like https://shop.com/orders/{{order_number}}.",
-        });
-      else if (details.length === 1 && /^\d+$/.test(details[0] ?? ""))
-        issues.push({
-          field: "buttons",
-          message: "Give the link's detail a name, like {{order_number}}, not a number.",
+          message: "To change the link per message, end it with {{1}}, like https://shop.com/orders/{{1}}.",
         });
     }
     if (b.kind === "call" && !/^\+?[0-9 ()-]{7,20}$/.test(b.phone))
