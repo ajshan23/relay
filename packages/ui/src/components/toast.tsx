@@ -38,7 +38,9 @@ export function Toaster() {
           icon: "relative flex size-4 shrink-0 items-center justify-center",
           content: "flex min-w-0 flex-col gap-0.5 pr-2",
           title: "leading-5",
-          description: "text-[13px] leading-5 font-normal text-background/70",
+          // `!`: sonner's own dark-theme rule paints every description near-white, which vanished on the
+          // light pill in dark mode. Ours must win in both themes.
+          description: "text-[13px] leading-5 font-normal text-background/70!",
           actionButton: `${pillButton} bg-background/15 text-background hover:bg-background/25`,
           cancelButton: `${pillButton} text-background/70 hover:text-background`,
         },

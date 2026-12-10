@@ -365,6 +365,16 @@ export function Showcase() {
             <Button
               variant="outline"
               onClick={() =>
+                notify.info("Not verified yet", {
+                  description: "DNS changes can take a few minutes. Try again shortly.",
+                })
+              }
+            >
+              Message with detail
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() =>
                 notify.promise(new Promise((r) => setTimeout(r, 1200)), {
                   loading: "Saving…",
                   success: "Saved",
