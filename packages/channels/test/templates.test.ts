@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { templateLibrary } from "@relay/core/template-library";
-import { authContent, checkTemplate, slugify, type TemplateDefinition } from "@relay/core/templates";
+import {
+  authContent,
+  checkTemplate,
+  linkButtonFields,
+  slugify,
+  type TemplateDefinition,
+  templateMessageContent,
+  templateVariables,
+} from "@relay/core/templates";
 import { whatsappCapabilities } from "../src/whatsapp/capabilities";
 import { parseWhatsAppWebhook } from "../src/whatsapp/parse";
 import { buildWhatsAppSendBody } from "../src/whatsapp/send";
@@ -333,6 +341,135 @@ describe("Numbered details ({{1}})", () => {
     assert.deepEqual(parsed.definition.variables, [
       { name: "1", example: "Acme" },
       { name: "2", example: "820" },
+    ]);
+  });
+});
+
+describe("Link buttons ending with a detail", () => {
+  const chat: TemplateDefinition = {
+    slug: "chat_follow_up",
+    language: "en",
+    purpose: "updates",
+    content: {
+      header: null,
+      body: "Hi {{customer_name}}, your agent replied to your question. Open the chat to read it.",
+      footer: null,
+      buttons: [
+        { kind: "reply", text: "Thanks" },
+        { kind: "link", text: "Open chat", url: "https://app.dev.flowflex.ai/chat?id={{chat_id}}" },
+      ],
+    },
+    variables: [
+      { name: "customer_name", example: "Sara" },
+      { name: "chat_id", example: "c_8f2k" },
+    ],
+  };
+  const limits = whatsappCapabilities.templates;
+  if (!limits) throw new Error("WhatsApp must support templates");
+
+  it("counts the link's detail as one the sender fills in, and accepts the template", () => {
+    assert.deepEqual(templateVariables(chat.content), ["customer_name", "chat_id"]);
+    assert.deepEqual(
+      checkTemplate({ name: "Chat", content: chat.content, variables: chat.variables }, limits),
+      [],
+    );
+  });
+
+  it("submits it to Meta as {{1}} with the whole example address", () => {
+    const body = buildWhatsAppTemplate(chat) as { components: { type: string; buttons?: unknown[] }[] };
+    const buttons = body.components.find((c) => c.type === "BUTTONS")?.buttons;
+    assert.deepEqual(buttons?.[1], {
+      type: "URL",
+      text: "Open chat",
+      url: "https://app.dev.flowflex.ai/chat?id={{1}}",
+      example: ["https://app.dev.flowflex.ai/chat?id=c_8f2k"],
+    });
+  });
+
+  it("sends the value in the link's button, not in the body", () => {
+    const content = templateMessageContent(
+      { id: "tpl_1", name: "Chat", slug: chat.slug, language: "en", content: chat.content },
+      { customer_name: "Sara", chat_id: "c_77" },
+    );
+    assert.deepEqual(content.linkButtons, [{ index: 1, value: "c_77" }]);
+    const body = buildWhatsAppSendBody(
+      { kind: "direct", phone: "15550001111", userId: null },
+      {
+        type: "template",
+        name: chat.slug,
+        language: "en",
+        values: { customer_name: "Sara", chat_id: "c_77" },
+        linkButtons: content.linkButtons as { index: number; value: string }[],
+        linkOnly: content.linkOnly as string[],
+      },
+      "msg_1",
+    );
+    assert.deepEqual((body.template as { components: unknown[] }).components, [
+      { type: "body", parameters: [{ type: "text", parameter_name: "customer_name", text: "Sara" }] },
+      { type: "button", sub_type: "url", index: "1", parameters: [{ type: "text", text: "c_77" }] },
+    ]);
+  });
+
+  it("keeps a detail used in both the message and the link in the body too", () => {
+    const both = { ...chat.content, body: "Your order {{chat_id}} has an update. Open it to see more." };
+    assert.deepEqual(linkButtonFields(both, { chat_id: "9" }), {
+      linkButtons: [{ index: 1, value: "9" }],
+      linkOnly: [],
+    });
+    assert.deepEqual(linkButtonFields(reminder.content, {}), {}, "fixed links need nothing");
+  });
+
+  it("explains a detail that isn't at the end, two details, or a numbered one", () => {
+    const check = (url: string) =>
+      checkTemplate(
+        {
+          name: "x",
+          content: { ...chat.content, buttons: [{ kind: "link", text: "Open", url }] },
+          variables: [
+            { name: "customer_name", example: "Sara" },
+            { name: "a", example: "1" },
+            { name: "b", example: "2" },
+            { name: "1", example: "3" },
+          ],
+        },
+        limits,
+      ).map((i) => i.message);
+    assert.match(check("https://x.com/{{a}}/view").join(" "), /very end of the link/);
+    assert.match(check("https://x.com/{{a}}{{b}}").join(" "), /one detail/);
+    assert.match(check("https://x.com/chat?id={{1}}").join(" "), /a name/);
+    assert.deepEqual(check("https://x.com/chat?id={{a}}"), []);
+  });
+
+  it("reads Meta's {{1}} link back as a named detail with its example", () => {
+    const parsed = parseWhatsAppTemplate({
+      id: "9",
+      name: "chat_follow_up",
+      language: "en",
+      status: "APPROVED",
+      category: "UTILITY",
+      components: [
+        { type: "BODY", text: "Hi {{1}}, your agent replied.", example: { body_text: [["Sara"]] } },
+        {
+          type: "BUTTONS",
+          buttons: [
+            {
+              type: "URL",
+              text: "Open chat",
+              url: "https://app.dev.flowflex.ai/chat?id={{1}}",
+              example: ["https://app.dev.flowflex.ai/chat?id=c_8f2k"],
+            },
+          ],
+        },
+      ],
+    });
+    assert.deepEqual(parsed.definition.content.buttons[0], {
+      kind: "link",
+      text: "Open chat",
+      url: "https://app.dev.flowflex.ai/chat?id={{link_1}}",
+    });
+    assert.deepEqual(parsed.definition.variables, [
+      { name: "1", example: "Sara" },
+      { name: "link_1", example: "c_8f2k" },
     ]);
   });
 });

@@ -5,6 +5,7 @@ import {
   authContent,
   checkTemplate,
   commonDetails,
+  linkVariable,
   type TemplateButton,
   type TemplateContent,
   type TemplateLimits,
@@ -684,6 +685,7 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                           <Field label="Web address" className="min-w-52 flex-[2]">
                             <TextInput
                               value={b.url}
+                              placeholder="https://yourshop.com/orders/{{order_number}}"
                               onChange={(e) => setButton(i, { ...b, url: e.target.value })}
                               disabled={!canManage}
                             />
@@ -707,6 +709,13 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                           >
                             <Icon name="delete" />
                           </Button>
+                        ) : null}
+                        {b.kind === "link" ? (
+                          <p className="basis-full text-[12px] text-muted-foreground">
+                            {linkVariable(b.url)
+                              ? `Each message fills in "${linkVariable(b.url)?.replace(/_/g, " ")}" at the end of the link.`
+                              : "To send a different link each time, end it with a detail, like {{order_number}}. WhatsApp allows one, at the very end."}
+                          </p>
                         ) : null}
                       </div>
                     ))}

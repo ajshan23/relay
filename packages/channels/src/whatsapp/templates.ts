@@ -1,5 +1,6 @@
 import {
   authContent,
+  linkVariable,
   type TemplateButton,
   type TemplateContent,
   type TemplateDefinition,
@@ -72,9 +73,22 @@ const namesIn = (text: string) => [
 /** Meta wants {{name}} with no spaces and lowercase names. */
 const tidy = (text: string) => text.replace(named, (_w, n: string) => `{{${n.toLowerCase()}}}`);
 
-function buttonComponent(b: TemplateButton) {
+/** "https://x.com/{{chat_id}}" → Meta's "https://x.com/{{1}}" (a link's one detail is always {{1}}). */
+const metaUrl = (url: string) => url.replace(/\{\{\s*[a-zA-Z0-9_]+\s*\}\}\s*$/, "{{1}}");
+
+function buttonComponent(b: TemplateButton, example: (name: string) => string) {
   if (b.kind === "reply") return { type: "QUICK_REPLY", text: b.text };
-  if (b.kind === "link") return { type: "URL", text: b.text, url: b.url };
+  if (b.kind === "link") {
+    const name = linkVariable(b.url);
+    if (!name) return { type: "URL", text: b.text, url: b.url };
+    // A link ending with a detail: the reviewer sees the whole address with the example filled in.
+    return {
+      type: "URL",
+      text: b.text,
+      url: metaUrl(b.url),
+      example: [metaUrl(b.url).replace("{{1}}", example(name))],
+    };
+  }
   if (b.kind === "copy") return { type: "OTP", otp_type: "COPY_CODE", text: b.text };
   return { type: "PHONE_NUMBER", text: b.text, phone_number: b.phone.replace(/[^\d+]/g, "") };
 }
@@ -150,7 +164,7 @@ export function buildWhatsAppTemplate(t: TemplateDefinition, headerHandle?: stri
   });
   if (t.content.footer?.trim()) components.push({ type: "FOOTER", text: t.content.footer.trim() });
   if (t.content.buttons.length)
-    components.push({ type: "BUTTONS", buttons: t.content.buttons.map(buttonComponent) });
+    components.push({ type: "BUTTONS", buttons: t.content.buttons.map((b) => buttonComponent(b, example)) });
   return {
     name: t.slug,
     language: t.language,
@@ -164,7 +178,7 @@ type MetaComponent = {
   type?: string;
   format?: string;
   text?: string;
-  buttons?: { type?: string; text?: string; url?: string; phone_number?: string }[];
+  buttons?: { type?: string; text?: string; url?: string; phone_number?: string; example?: string[] }[];
   example?: {
     body_text_named_params?: { param_name: string; example: string }[];
     /** Numbered details: one list of examples, in number order. */
@@ -217,6 +231,16 @@ export function parseWhatsAppTemplate(t: {
   const buttons = parts.find((c) => c.type === "BUTTONS")?.buttons ?? [];
   // Older templates use numbered parameters ({{1}}); keep them working as details named "1", "2".
   const bodyText = body?.text ?? "";
+  // A link ending with {{1}} gets a named detail (link_1 for the first button…), so it can't be
+  // mistaken for the body's {{1}}. Its example is what the reviewer's example address ends with.
+  const linkExamples: { name: string; example: string }[] = [];
+  const linkUrl = (url: string, example: string | undefined, index: number) => {
+    if (!/\{\{\s*1\s*\}\}\s*$/.test(url)) return url;
+    const name = `link_${index + 1}`;
+    const prefix = url.replace(/\{\{\s*1\s*\}\}\s*$/, "");
+    linkExamples.push({ name, example: example?.startsWith(prefix) ? example.slice(prefix.length) : "" });
+    return `${prefix}{{${name}}}`;
+  };
   const content: TemplateContent = {
     header: !header
       ? null
@@ -229,9 +253,9 @@ export function parseWhatsAppTemplate(t: {
     body: bodyText,
     footer: footer?.text ?? null,
     buttons: buttons.map(
-      (b): TemplateButton =>
+      (b, i): TemplateButton =>
         b.type === "URL"
-          ? { kind: "link", text: b.text ?? "", url: b.url ?? "" }
+          ? { kind: "link", text: b.text ?? "", url: linkUrl(b.url ?? "", b.example?.[0], i) }
           : b.type === "PHONE_NUMBER"
             ? { kind: "call", text: b.text ?? "", phone: b.phone_number ?? "" }
             : { kind: "reply", text: b.text ?? "" },
@@ -239,13 +263,16 @@ export function parseWhatsAppTemplate(t: {
   };
   const examples = body?.example?.body_text_named_params ?? [];
   const numbered = body?.example?.body_text?.[0] ?? [];
-  const variables = namesIn(bodyText).map((name) => ({
-    name,
-    example:
-      examples.find((e) => e.param_name === name)?.example ??
-      (/^\d+$/.test(name) ? numbered[Number(name) - 1] : undefined) ??
-      "",
-  }));
+  const variables = [
+    ...namesIn(bodyText).map((name) => ({
+      name,
+      example:
+        examples.find((e) => e.param_name === name)?.example ??
+        (/^\d+$/.test(name) ? numbered[Number(name) - 1] : undefined) ??
+        "",
+    })),
+    ...linkExamples,
+  ];
   return {
     externalId: t.id ?? "",
     definition: {
@@ -287,13 +314,24 @@ export function buildWhatsAppTemplateMessage(m: Extract<OutboundMessage, { type:
       ],
     });
   }
-  const params = Object.entries(m.values).map(([name, value]) => ({
-    type: "text",
-    // Numbered parameters (old templates) are positional; named ones carry their name.
-    ...(/^\d+$/.test(name) ? {} : { parameter_name: name }),
-    text: value,
-  }));
+  // Details used only at the end of a link go in the link's button, not the body.
+  const linkOnly = new Set(m.linkOnly ?? []);
+  const params = Object.entries(m.values)
+    .filter(([name]) => !linkOnly.has(name))
+    .map(([name, value]) => ({
+      type: "text",
+      // Numbered parameters (old templates) are positional; named ones carry their name.
+      ...(/^\d+$/.test(name) ? {} : { parameter_name: name }),
+      text: value,
+    }));
   if (params.length) components.push({ type: "body", parameters: params });
+  for (const l of m.linkButtons ?? [])
+    components.push({
+      type: "button",
+      sub_type: "url",
+      index: String(l.index),
+      parameters: [{ type: "text", text: l.value }],
+    });
   for (const q of m.quickReplyPayloads ?? [])
     components.push({
       type: "button",

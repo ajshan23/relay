@@ -1,4 +1,4 @@
-import { fillVariables, type TemplateContent, templateVariables } from "./templates";
+import { fillVariables, linkButtonFields, type TemplateContent, templateVariables } from "./templates";
 
 /*
  * Sending hours, daily pacing and the day-by-day plan for broadcasts, in the broadcast's own time
@@ -214,6 +214,7 @@ export function templateMessage(
     footer: tc.footer,
     buttons: tc.buttons,
     auth: !!tc.auth,
+    ...linkButtonFields(tc, values),
     ...extra,
   };
 }

@@ -449,6 +449,10 @@ export type OutboundMessage = (
        * text: lets an automation tell this message's buttons from an older one's.
        */
       quickReplyPayloads?: { index: number; payload: string }[];
+      /** Link buttons whose address ends with a detail: the button's position and that detail's value. */
+      linkButtons?: { index: number; value: string }[];
+      /** Details used only in such links: not sent as body values. */
+      linkOnly?: string[];
     }
   | {
       type: "image" | "video" | "audio" | "document" | "sticker";

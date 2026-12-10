@@ -512,6 +512,9 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
                     quickReplyPayloads: (
                       message.content as { quickReplyPayloads?: { index: number; payload: string }[] }
                     ).quickReplyPayloads,
+                    linkButtons: (message.content as { linkButtons?: { index: number; value: string }[] })
+                      .linkButtons,
+                    linkOnly: (message.content as { linkOnly?: string[] }).linkOnly,
                     replyToExternalId,
                   }
                 : media

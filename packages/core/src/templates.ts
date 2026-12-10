@@ -48,6 +48,10 @@ export type TemplateHeader =
 export type TemplateButton =
   /** A tap sends this text back as the customer's reply. */
   | { kind: "reply"; text: string }
+  /**
+   * Opens a web page. The address may end with one detail, filled in when sending
+   * ("https://shop.com/orders/{{order_number}}"): WhatsApp only allows it at the very end.
+   */
   | { kind: "link"; text: string; url: string }
   | { kind: "call"; text: string; phone: string }
   /** Copies a one-time code (authentication templates). */
@@ -131,10 +135,40 @@ export function variablesIn(text: string): string[] {
   return seen;
 }
 
-/** Every detail a template needs, from the header and body. */
-export function templateVariables(content: TemplateContent): string[] {
+/** The details in the message text itself: the header and body. */
+export function messageVariables(content: TemplateContent): string[] {
   const header = content.header?.kind === "text" ? variablesIn(content.header.text) : [];
   return [...new Set([...header, ...variablesIn(content.body)])];
+}
+
+/** The detail a link button's address ends with ("…/chat?id={{chat_id}}" → "chat_id"), or null. */
+export function linkVariable(url: string): string | null {
+  const m = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}\s*$/.exec(url);
+  return m ? (m[1] ?? "").toLowerCase() : null;
+}
+
+/** Every detail a template needs: the header, the body, then the ends of link buttons' addresses. */
+export function templateVariables(content: TemplateContent): string[] {
+  const links = content.buttons.flatMap((b) => (b.kind === "link" ? (linkVariable(b.url) ?? []) : []));
+  return [...new Set([...messageVariables(content), ...links])];
+}
+
+/**
+ * What the channel needs, beyond the body's values, to send a template whose link buttons end with a
+ * detail: each such button's position and the value that ends its address. `linkOnly` are details
+ * used only in a link, which the channel must not get as body values.
+ */
+export function linkButtonValues(content: TemplateContent, values: Record<string, string>) {
+  const inMessage = new Set(messageVariables(content));
+  const linkButtons: { index: number; value: string }[] = [];
+  const linkOnly = new Set<string>();
+  content.buttons.forEach((b, index) => {
+    const name = b.kind === "link" ? linkVariable(b.url) : null;
+    if (!name) return;
+    linkButtons.push({ index, value: values[name] ?? "" });
+    if (!inMessage.has(name)) linkOnly.add(name);
+  });
+  return { linkButtons, linkOnly: [...linkOnly] };
 }
 
 /** "Appointment reminder!" → "appointment_reminder". */
@@ -196,7 +230,8 @@ export function checkTemplate(
   if (/\{\{(?![a-zA-Z0-9_ ]+\}\})/.test(body) || /\{\{\s*\}\}/.test(body))
     issues.push({ field: "body", message: "A detail looks broken. Use the Add detail menu to insert it." });
 
-  const vars = templateVariables(content);
+  // The wording rules look at the message's own details; link details are checked with the buttons.
+  const vars = messageVariables(content);
   if (body && vars.length > 0) {
     const words = body.replace(variablePattern, "").trim().split(/\s+/).filter(Boolean).length;
     if (words < vars.length * 2 + 1)
@@ -221,7 +256,7 @@ export function checkTemplate(
       .some((n, i) => n !== i + 1)
   )
     issues.push({ field: "body", message: "Number the details 1, 2, 3 and so on, without gaps." });
-  for (const name of vars) {
+  for (const name of templateVariables(content)) {
     const v = t.variables.find((x) => x.name === name);
     if (!v?.example.trim())
       issues.push({ field: "variables", message: `Add an example for "${name.replace(/_/g, " ")}".` });
@@ -261,8 +296,26 @@ export function checkTemplate(
         field: "buttons",
         message: `Keep button labels under ${limits.maxButtonTextLength} characters.`,
       });
-    if (b.kind === "link" && !/^https?:\/\/\S+\.\S+/.test(b.url))
-      issues.push({ field: "buttons", message: "Link buttons need a full web address (https://…)." });
+    if (b.kind === "link") {
+      const at = b.url.search(/\{\{/);
+      const base = at === -1 ? b.url : b.url.slice(0, at);
+      if (!/^https?:\/\/\S+\.\S+/.test(base.trim() || b.url))
+        issues.push({ field: "buttons", message: "Link buttons need a full web address (https://…)." });
+      const details = variablesIn(b.url);
+      if (details.length > 1)
+        issues.push({ field: "buttons", message: "A link can end with one detail, not more." });
+      else if (details.length === 1 && !linkVariable(b.url))
+        issues.push({
+          field: "buttons",
+          message:
+            "Put the detail at the very end of the link, like https://shop.com/orders/{{order_number}}.",
+        });
+      else if (details.length === 1 && /^\d+$/.test(details[0] ?? ""))
+        issues.push({
+          field: "buttons",
+          message: "Give the link's detail a name, like {{order_number}}, not a number.",
+        });
+    }
     if (b.kind === "call" && !/^\+?[0-9 ()-]{7,20}$/.test(b.phone))
       issues.push({ field: "buttons", message: "Call buttons need a phone number with country code." });
   }
@@ -293,5 +346,12 @@ export function templateMessageContent(
     footer: tc.footer,
     buttons: tc.buttons,
     auth: !!tc.auth,
+    ...linkButtonFields(tc, values),
   };
+}
+
+/** Stored on a template message whose link buttons end with a detail: what the channel needs to send it. */
+export function linkButtonFields(tc: TemplateContent, values: Record<string, string>) {
+  const { linkButtons, linkOnly } = linkButtonValues(tc, values);
+  return linkButtons.length ? { linkButtons, linkOnly } : {};
 }
