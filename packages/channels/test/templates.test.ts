@@ -10,10 +10,15 @@ import {
   templateMessageContent,
   templateVariables,
 } from "@relay/core/templates";
+import { createGraphClient } from "../src/meta/graph";
 import { whatsappCapabilities } from "../src/whatsapp/capabilities";
 import { parseWhatsAppWebhook } from "../src/whatsapp/parse";
 import { buildWhatsAppSendBody } from "../src/whatsapp/send";
-import { buildWhatsAppTemplate, parseWhatsAppTemplate } from "../src/whatsapp/templates";
+import {
+  buildWhatsAppTemplate,
+  parseWhatsAppTemplate,
+  updateWhatsAppTemplate,
+} from "../src/whatsapp/templates";
 import { WABA } from "./fixtures";
 
 const reminder: TemplateDefinition = {
@@ -482,5 +487,44 @@ describe("Dynamic links (Meta's {{1}} at the end of a link)", () => {
       { name: "1", example: "Sara" },
       { name: "link_1", example: "c_8f2k" },
     ]);
+  });
+});
+
+describe("Editing a WhatsApp template", () => {
+  /** A Meta that has the template in this state, and keeps what is posted to it. */
+  const meta = (state: { status: string; category: string }) => {
+    const posted: Record<string, unknown>[] = [];
+    const graph = createGraphClient({
+      baseUrl: "https://graph.test",
+      version: "v23.0",
+      fetch: (async (_url: string, init: RequestInit) => {
+        if (init.method === "GET") return Response.json({ id: "9", ...state });
+        posted.push(JSON.parse(String(init.body)));
+        return Response.json({ success: true });
+      }) as typeof fetch,
+    });
+    return { posted, edit: (t: TemplateDefinition) => updateWhatsAppTemplate(graph, "token", "9", t) };
+  };
+
+  it("leaves the category out when it is the same: Meta refuses it on an approved template", async () => {
+    const m = meta({ status: "APPROVED", category: "UTILITY" });
+    assert.deepEqual(await m.edit(reminder), { status: "in_review" });
+    assert.deepEqual(Object.keys(m.posted[0] ?? {}), ["components"]);
+  });
+
+  it("changes the purpose of a rejected template, but not of an approved one", async () => {
+    const rejected = meta({ status: "REJECTED", category: "UTILITY" });
+    await rejected.edit({ ...reminder, purpose: "marketing" });
+    assert.equal(rejected.posted[0]?.category, "MARKETING");
+
+    const approved = meta({ status: "APPROVED", category: "UTILITY" });
+    await assert.rejects(approved.edit({ ...reminder, purpose: "marketing" }), /change its purpose/);
+    assert.equal(approved.posted.length, 0);
+  });
+
+  it("says to wait while the last version is still in review", async () => {
+    const m = meta({ status: "PENDING", category: "UTILITY" });
+    await assert.rejects(m.edit(reminder), /still reviewing/);
+    assert.equal(m.posted.length, 0);
   });
 });

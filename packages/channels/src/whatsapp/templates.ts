@@ -389,7 +389,11 @@ export async function findWhatsAppTemplate(graph: GraphClient, waba: Waba, name:
   return hit ? { externalId: hit.id, status: whatsappTemplateStatus(hit.status) } : null;
 }
 
-/** Editing sends the new version for review. Only the content and purpose can change, not the name. */
+/**
+ * Editing sends the new version for review. The name never changes. WhatsApp only takes edits of
+ * approved, rejected and paused templates, and refuses an edit of an approved one that carries a
+ * category (even the same one), so its state is read first and the category goes only when it changes.
+ */
 export async function updateWhatsAppTemplate(
   graph: GraphClient,
   accessToken: string,
@@ -397,9 +401,24 @@ export async function updateWhatsAppTemplate(
   t: TemplateDefinition,
   headerFile?: { bytes: Uint8Array; mimeType: string; fileName: string } | null,
 ) {
+  const now = await graph.request<{ status?: string; category?: string }>(
+    "GET",
+    `${templateId}?fields=status,category`,
+    accessToken,
+  );
+  const recategorized = !!now.category && now.category.toUpperCase() !== categories[t.purpose];
+  if (now.status === "PENDING")
+    throw new Error("WhatsApp is still reviewing the last version. Wait for its answer, then change it.");
+  if (now.status === "APPROVED" && recategorized)
+    throw new Error(
+      "WhatsApp doesn't let an approved template change its purpose. Put the purpose back, or duplicate the template and send the copy.",
+    );
   const handle = headerFile ? await graph.resumableUpload(accessToken, headerFile) : null;
   const { category, components } = buildWhatsAppTemplate(t, handle);
-  await graph.request("POST", templateId, accessToken, { category, components });
+  await graph.request("POST", templateId, accessToken, {
+    ...(recategorized ? { category } : {}),
+    components,
+  });
   return { status: "in_review" as TemplateStatus };
 }
 
