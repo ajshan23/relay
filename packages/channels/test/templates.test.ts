@@ -506,10 +506,12 @@ describe("Editing a WhatsApp template", () => {
     return { posted, edit: (t: TemplateDefinition) => updateWhatsAppTemplate(graph, "token", "9", t) };
   };
 
-  it("leaves the category out when it is the same: Meta refuses it on an approved template", async () => {
+  it("sends the category and parameter format with the new text: Meta refuses an edit without them", async () => {
     const m = meta({ status: "APPROVED", category: "UTILITY" });
     assert.deepEqual(await m.edit(reminder), { status: "in_review" });
-    assert.deepEqual(Object.keys(m.posted[0] ?? {}), ["components"]);
+    const { components, ...rest } = m.posted[0] ?? {};
+    assert.deepEqual(rest, { category: "UTILITY", parameter_format: "named" });
+    assert.deepEqual(components, buildWhatsAppTemplate(reminder).components);
   });
 
   it("changes the purpose of a rejected template, but not of an approved one", async () => {

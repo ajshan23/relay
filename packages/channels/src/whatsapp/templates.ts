@@ -391,8 +391,9 @@ export async function findWhatsAppTemplate(graph: GraphClient, waba: Waba, name:
 
 /**
  * Editing sends the new version for review. The name never changes. WhatsApp only takes edits of
- * approved, rejected and paused templates, and refuses an edit of an approved one that carries a
- * category (even the same one), so its state is read first and the category goes only when it changes.
+ * approved, rejected and paused templates, and an approved one keeps its category, so its state is
+ * read first. The edit must carry the category and parameter_format along with the components: without
+ * them WhatsApp answers "The status for this message template can't be changed" (subcode 2388039).
  */
 export async function updateWhatsAppTemplate(
   graph: GraphClient,
@@ -414,11 +415,9 @@ export async function updateWhatsAppTemplate(
       "WhatsApp doesn't let an approved template change its purpose. Put the purpose back, or duplicate the template and send the copy.",
     );
   const handle = headerFile ? await graph.resumableUpload(accessToken, headerFile) : null;
-  const { category, components } = buildWhatsAppTemplate(t, handle);
-  await graph.request("POST", templateId, accessToken, {
-    ...(recategorized ? { category } : {}),
-    components,
-  });
+  // The name and language are fixed; everything else goes (authentication has no parameter_format).
+  const { name: _name, language: _language, ...edit } = buildWhatsAppTemplate(t, handle);
+  await graph.request("POST", templateId, accessToken, edit);
   return { status: "in_review" as TemplateStatus };
 }
 
