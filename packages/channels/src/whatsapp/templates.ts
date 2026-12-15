@@ -390,10 +390,35 @@ export async function findWhatsAppTemplate(graph: GraphClient, waba: Waba, name:
 }
 
 /**
+ * Whether Meta's copy already reads like this one (examples aside). False when that can't be told: a
+ * picture, video or file header may be a new file, and Meta writes authentication text itself.
+ */
+function sameComponents(theirs: MetaComponent[] | undefined, t: TemplateDefinition) {
+  const media = t.content.header && t.content.header.kind !== "text";
+  if (!theirs || media || t.purpose === "login") return false;
+  const plain = (parts: MetaComponent[]) =>
+    JSON.stringify(
+      ["HEADER", "BODY", "FOOTER", "BUTTONS"].map((type) => {
+        const c = parts.find((x) => x.type === type);
+        if (!c) return null;
+        const buttons = (c.buttons ?? []).map((b) => [
+          b.type,
+          b.text,
+          b.url ?? "",
+          (b.phone_number ?? "").replace(/\D/g, ""),
+        ]);
+        return [c.text ?? "", buttons];
+      }),
+    );
+  return plain(theirs) === plain(buildWhatsAppTemplate(t).components as MetaComponent[]);
+}
+
+/**
  * Editing sends the new version for review. The name never changes. WhatsApp only takes edits of
  * approved, rejected and paused templates, and an approved one keeps its category, so its state is
  * read first. The edit must carry the category and parameter_format along with the components: without
  * them WhatsApp answers "The status for this message template can't be changed" (subcode 2388039).
+ * Meta can take the edit and answer late, so a retry first looks whether the text is already there.
  */
 export async function updateWhatsAppTemplate(
   graph: GraphClient,
@@ -401,13 +426,17 @@ export async function updateWhatsAppTemplate(
   templateId: string,
   t: TemplateDefinition,
   headerFile?: { bytes: Uint8Array; mimeType: string; fileName: string } | null,
-) {
-  const now = await graph.request<{ status?: string; category?: string }>(
+): Promise<{ status: TemplateStatus }> {
+  const now = await graph.request<{ status?: string; category?: string; components?: MetaComponent[] }>(
     "GET",
-    `${templateId}?fields=status,category`,
+    `${templateId}?fields=status,category,components`,
     accessToken,
   );
   const recategorized = !!now.category && now.category.toUpperCase() !== categories[t.purpose];
+  // Already there: an earlier try got through, or nothing changed (an approved one has few edits a month).
+  const open = now.status === "PENDING" || now.status === "APPROVED";
+  if (open && !recategorized && sameComponents(now.components, t))
+    return { status: whatsappTemplateStatus(now.status) };
   if (now.status === "PENDING")
     throw new Error("WhatsApp is still reviewing the last version. Wait for its answer, then change it.");
   if (now.status === "APPROVED" && recategorized)
@@ -417,8 +446,8 @@ export async function updateWhatsAppTemplate(
   const handle = headerFile ? await graph.resumableUpload(accessToken, headerFile) : null;
   // The name and language are fixed; everything else goes (authentication has no parameter_format).
   const { name: _name, language: _language, ...edit } = buildWhatsAppTemplate(t, handle);
-  await graph.request("POST", templateId, accessToken, edit);
-  return { status: "in_review" as TemplateStatus };
+  await graph.request("POST", templateId, accessToken, edit, { timeoutMs: 60_000 });
+  return { status: "in_review" };
 }
 
 export async function deleteWhatsAppTemplate(

@@ -492,7 +492,7 @@ describe("Dynamic links (Meta's {{1}} at the end of a link)", () => {
 
 describe("Editing a WhatsApp template", () => {
   /** A Meta that has the template in this state, and keeps what is posted to it. */
-  const meta = (state: { status: string; category: string }) => {
+  const meta = (state: { status: string; category: string; components?: unknown[] }) => {
     const posted: Record<string, unknown>[] = [];
     const graph = createGraphClient({
       baseUrl: "https://graph.test",
@@ -524,8 +524,21 @@ describe("Editing a WhatsApp template", () => {
     assert.equal(approved.posted.length, 0);
   });
 
-  it("says to wait while the last version is still in review", async () => {
-    const m = meta({ status: "PENDING", category: "UTILITY" });
+  it("a retry after Meta took the edit but answered late finds it in review, and sends nothing", async () => {
+    const { components } = buildWhatsAppTemplate(reminder);
+    const pending = meta({ status: "PENDING", category: "UTILITY", components });
+    assert.deepEqual(await pending.edit(reminder), { status: "in_review" });
+    const approved = meta({ status: "APPROVED", category: "UTILITY", components });
+    assert.deepEqual(await approved.edit(reminder), { status: "ready" });
+    assert.equal(pending.posted.length + approved.posted.length, 0);
+  });
+
+  it("says to wait while a different version is still in review", async () => {
+    const { components } = buildWhatsAppTemplate({
+      ...reminder,
+      content: { ...reminder.content, body: "Another text for {{customer_name}} on {{date}}." },
+    });
+    const m = meta({ status: "PENDING", category: "UTILITY", components });
     await assert.rejects(m.edit(reminder), /still reviewing/);
     assert.equal(m.posted.length, 0);
   });
