@@ -120,7 +120,10 @@ function EnterCode({ email, next }: { email: string; next: string | null }) {
       return;
     }
     forgetPendingEmail();
-    router.replace(target);
+    // No way to sign in left: the password was set before this email was confirmed, and not from this
+    // browser, so the server cleared it. The person chooses their own now.
+    const { data: accounts } = await authClient.listAccounts();
+    router.replace(accounts?.length === 0 ? withNext("/choose-password", target) : target);
     router.refresh();
   }
 

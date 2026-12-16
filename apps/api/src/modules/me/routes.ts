@@ -1,8 +1,10 @@
 import { allPermissions, can, companyPermissions } from "@relay/core/permissions";
 import { eq, planOf, schema } from "@relay/db";
+import { APIError } from "better-auth/api";
 import { Hono } from "hono";
 import type { AppContext } from "../../context";
 import { isPlatformAdmin } from "../admin/routes";
+import { auth } from "../auth/auth";
 import { type AuthEnv, requireSession } from "../auth/session";
 import { loadAccess } from "../branches/access";
 import { listBranches } from "../branches/queries";
@@ -60,6 +62,28 @@ export function meRoutes(ctx: AppContext) {
       plan: await planOf(ctx.db, access.orgId),
       platformAdmin,
     });
+  });
+
+  /**
+   * POST /api/me/password: the first password, for someone who confirmed their email on an account
+   * whose earlier password was cleared (see auth/password-proof.ts). Never changes an existing one, and
+   * refuses accounts that sign in another way.
+   */
+  app.post("/password", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { password?: unknown } | null;
+    if (typeof body?.password !== "string")
+      return c.json({ error: "invalid", message: "Choose a password." }, 422);
+    const headers = c.req.raw.headers;
+    if ((await auth.api.listUserAccounts({ headers })).length)
+      return c.json({ error: "already_set", message: "This account already has a way to sign in." }, 409);
+    try {
+      await auth.api.setPassword({ body: { newPassword: body.password }, headers });
+    } catch (err) {
+      if (err instanceof APIError)
+        return c.json({ error: "invalid", message: "Use 10 to 128 characters." }, 422);
+      throw err;
+    }
+    return c.json({ ok: true });
   });
 
   return app;

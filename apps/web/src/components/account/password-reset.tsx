@@ -8,9 +8,10 @@ import { Spinner } from "@relay/ui/ui/spinner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { z } from "zod";
+import { ApiError, api } from "@/lib/api";
 import { authClient } from "@/lib/auth-client";
 import { AuthFooter, AuthHeading, AuthLink, authButton, authControl, FieldNote } from "./auth-frame";
-import { authErrorMessage } from "./auth-helpers";
+import { authErrorMessage, safeNext } from "./auth-helpers";
 import { useAuthOptions } from "./auth-options";
 import { PasswordField, passwordStrength, StrengthMeter } from "./password-field";
 import { TypingInput } from "./typing-input";
@@ -124,12 +125,6 @@ export function ResetPasswordWithParams() {
 /** Chooses a new password from the emailed link, then goes to sign in. */
 export function ResetPassword({ token, linkError }: { token: string | null; linkError: string | null }) {
   const router = useRouter();
-  const { passwordMinLength: min } = useAuthOptions();
-  const [serverError, setServerError] = useState<string | null>(null);
-  const schema = z.object({ password: z.string().min(min, `Use at least ${min} characters.`).max(128) });
-  const form = useZodForm(schema, { defaultValues: { password: "" }, mode: "onTouched" });
-  const { errors, isSubmitting } = form.formState;
-  const password = form.watch("password");
 
   if (!token || linkError) {
     return (
@@ -148,50 +143,100 @@ export function ResetPassword({ token, linkError }: { token: string | null; link
   return (
     <>
       <AuthHeading title="Choose a new password" description="You'll use it the next time you sign in." />
-      <form
-        noValidate
-        className="flex flex-col gap-6"
-        onSubmit={form.handleSubmit(async ({ password: newPassword }) => {
-          setServerError(null);
+      <NewPasswordForm
+        onSave={async (newPassword) => {
           const { error } = await authClient.resetPassword({ newPassword, token });
-          if (error) {
-            setServerError(
-              error.code === "INVALID_TOKEN"
-                ? "This link has expired. Ask for a new one."
-                : authErrorMessage(error),
-            );
-            return;
-          }
+          if (error)
+            return error.code === "INVALID_TOKEN"
+              ? "This link has expired. Ask for a new one."
+              : authErrorMessage(error);
           router.replace("/sign-in?reset=1");
-        })}
-      >
-        <FieldGroup className="gap-3">
-          <Field data-invalid={!!errors.password || undefined} className="gap-2">
-            <FieldLabel htmlFor="password">New password</FieldLabel>
-            <PasswordField
-              id="password"
-              autoComplete="new-password"
-              autoFocus
-              disabled={isSubmitting}
-              invalid={!!errors.password}
-              {...form.register("password")}
-            />
-            <StrengthMeter
-              strength={passwordStrength(password, min)}
-              error={
-                (errors.password && !password ? errors.password.message : undefined) ??
-                serverError ??
-                undefined
-              }
-            />
-          </Field>
-          <Button type="submit" className={authButton} disabled={isSubmitting}>
-            {isSubmitting ? <Spinner /> : null}
-            {isSubmitting ? "Saving" : "Save new password"}
-          </Button>
-        </FieldGroup>
-      </form>
+          return null;
+        }}
+      />
     </>
+  );
+}
+
+/** Reads `?next=`, so render it inside a Suspense boundary. */
+export function ChoosePasswordWithParams() {
+  return <ChoosePassword next={useSearchParams().get("next")} />;
+}
+
+/**
+ * After confirming the email on an account whose earlier password was cleared, because nothing showed
+ * this person had set it (see apps/api/src/modules/auth/password-proof.ts). They're signed in already.
+ */
+export function ChoosePassword({ next }: { next: string | null }) {
+  const router = useRouter();
+  return (
+    <>
+      <AuthHeading
+        title="Choose your password"
+        description="Your email is confirmed. To keep your account safe, set the password you'll sign in with."
+      />
+      <NewPasswordForm
+        onSave={async (password) => {
+          try {
+            await api("/me/password", { method: "POST", body: JSON.stringify({ password }) });
+          } catch (err) {
+            // Already set, in another tab for example: nothing left to do here.
+            if (!(err instanceof ApiError && err.code === "already_set"))
+              return err instanceof ApiError && err.message
+                ? err.message
+                : "Something went wrong. Try again.";
+          }
+          router.replace(safeNext(next, "/onboarding"));
+          router.refresh();
+          return null;
+        }}
+      />
+    </>
+  );
+}
+
+/** One new password with its strength. `onSave` returns what went wrong, or null. */
+function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<string | null> }) {
+  const { passwordMinLength: min } = useAuthOptions();
+  const [serverError, setServerError] = useState<string | null>(null);
+  const schema = z.object({ password: z.string().min(min, `Use at least ${min} characters.`).max(128) });
+  const form = useZodForm(schema, { defaultValues: { password: "" }, mode: "onTouched" });
+  const { errors, isSubmitting } = form.formState;
+  const password = form.watch("password");
+
+  return (
+    <form
+      noValidate
+      className="flex flex-col gap-6"
+      onSubmit={form.handleSubmit(async ({ password: value }) => {
+        setServerError(null);
+        setServerError(await onSave(value));
+      })}
+    >
+      <FieldGroup className="gap-3">
+        <Field data-invalid={!!errors.password || undefined} className="gap-2">
+          <FieldLabel htmlFor="password">New password</FieldLabel>
+          <PasswordField
+            id="password"
+            autoComplete="new-password"
+            autoFocus
+            disabled={isSubmitting}
+            invalid={!!errors.password}
+            {...form.register("password")}
+          />
+          <StrengthMeter
+            strength={passwordStrength(password, min)}
+            error={
+              (errors.password && !password ? errors.password.message : undefined) ?? serverError ?? undefined
+            }
+          />
+        </Field>
+        <Button type="submit" className={authButton} disabled={isSubmitting}>
+          {isSubmitting ? <Spinner /> : null}
+          {isSubmitting ? "Saving" : "Save new password"}
+        </Button>
+      </FieldGroup>
+    </form>
   );
 }
 

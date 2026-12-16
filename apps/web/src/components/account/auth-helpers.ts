@@ -36,10 +36,11 @@ export function authErrorMessage(
 
 /**
  * Where to go after signing in. Only same-site paths are allowed ("/today", not
- * "//evil.example" or "https://…"), so a crafted link can't send people elsewhere.
+ * "//evil.example" or "https://…"), so a crafted link can't send people elsewhere. Browsers drop tabs and
+ * line breaks from addresses ("/<tab>/evil.example" is "//evil.example"), so those aren't allowed either.
  */
 export function safeNext(value: string | null | undefined, fallback: string): string {
-  return value && /^\/(?![/\\])/.test(value) ? value : fallback;
+  return value && /^\/(?![/\\])/.test(value) && !/\p{Cc}/u.test(value) ? value : fallback;
 }
 
 /** Adds `?next=` to a link when there is somewhere to come back to. */

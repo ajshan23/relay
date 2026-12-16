@@ -16,6 +16,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { emailOTP, organization } from "better-auth/plugins";
 import { Redis } from "ioredis";
+import { passwordProof } from "./password-proof";
 
 const config = env();
 const { db } = createDb(config.DATABASE_URL);
@@ -98,6 +99,8 @@ export const auth = betterAuth({
     // A new account cannot sign in until its email is confirmed with the 6-digit code.
     requireEmailVerification: true,
     resetPasswordTokenExpiresIn: RESET_MINUTES * 60,
+    // Whoever was signed in before a reset, on any device, has to sign in with the new password.
+    revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, url }) => {
       queueInBackground(
         emailOutbox.queueEmail(
@@ -167,6 +170,8 @@ export const auth = betterAuth({
     },
   },
   plugins: [
+    // A password someone else set on your email before you confirmed it never works.
+    passwordProof(),
     emailOTP({
       otpLength: 6,
       expiresIn: CODE_MINUTES * 60,
