@@ -175,6 +175,72 @@ describe("Template rules", () => {
     }
   });
 
+  /** The problems as "where: what". */
+  const problems = (
+    content: Partial<TemplateDefinition["content"]>,
+    variables: Record<string, string> = {},
+  ) =>
+    checkTemplate(
+      {
+        name: "x",
+        content: { header: null, body: "Hello there, see you soon.", footer: null, buttons: [], ...content },
+        variables: Object.entries(variables).map(([name, example]) => ({ name, example })),
+      },
+      limits,
+    ).map((i) => `${i.key}: ${i.message}`);
+
+  it("points each problem at the exact control to fix", () => {
+    const found = problems({
+      header: { kind: "image", attachmentId: null },
+      body: "Hi {{customer_name}}, your order {{order_number}} is ready to collect now.",
+      buttons: [
+        { kind: "link", text: "Open", url: "https://" },
+        { kind: "link", text: "", url: "shop" },
+        { kind: "call", text: "Call us", phone: "0501234567" },
+      ],
+    });
+    assert.deepEqual(
+      found.map((f) => f.split(":")[0]),
+      [
+        "header",
+        "button.0.url",
+        "button.1.text",
+        "button.1.url",
+        "button.2.phone",
+        "example.customer_name",
+        "example.order_number",
+      ],
+    );
+    assert.match(found[0] ?? "", /Add the picture/);
+    assert.match(found[1] ?? "", /Add the web address/);
+    assert.match(found[5] ?? "", /“Customer name”/);
+  });
+
+  it("catches details typed wrongly, and shows how to write them", () => {
+    assert.match(
+      problems({ body: "Hi {{Customer Name}}, see you soon." }).join(),
+      /like \{\{customer_name\}\}/,
+    );
+    assert.match(problems({ body: "Hi {{date}, see you soon." }).join(), /isn't closed/);
+    assert.match(problems({ body: "Hi {{ }}, see you soon." }).join(), /empty detail/);
+    assert.match(problems({ body: "Hi there, see you on {{date}}." }, { date: "x" }).join(), /can't end/);
+  });
+
+  it("knows Meta's limits on headers and buttons", () => {
+    const text = (t: string) => problems({ header: { kind: "text", text: t } }, { a: "x", b: "x" }).join();
+    assert.match(text("{{a}} and {{b}} news"), /only one detail/);
+    assert.match(text("*Big* news"), /formatting/);
+    assert.equal(text("News_for you, 100%!"), "");
+    const link = (n: number) => ({ kind: "link" as const, text: `L${n}`, url: "https://x.com" });
+    const reply = { kind: "reply" as const, text: "Yes" };
+    const call = { kind: "call" as const, text: "Call", phone: "+971 4 123 4567" };
+    assert.match(problems({ buttons: [link(1), link(2), link(3)] }).join(), /at most 2 link buttons/);
+    assert.match(problems({ buttons: [call, call] }).join(), /at most 1 call button\./);
+    assert.match(problems({ buttons: [reply, link(1), reply] }).join(), /quick replies together/);
+    assert.deepEqual(problems({ buttons: [link(1), call, reply] }), []);
+    assert.match(problems({ footer: "Bye {{name}}" }).join(), /footer can't contain/);
+  });
+
   it("explains common mistakes in plain words", () => {
     const issues = checkTemplate(
       {
@@ -189,9 +255,9 @@ describe("Template rules", () => {
       },
       limits,
     ).map((i) => i.message);
-    assert.ok(issues.some((m) => m.includes("first or last")));
+    assert.ok(issues.some((m) => m.includes("can't start with a detail")));
     assert.ok(issues.some((m) => m.includes("between two details")));
-    assert.ok(issues.some((m) => m.includes('example for "name"')));
+    assert.ok(issues.some((m) => m.includes("example for “Name”")));
     assert.ok(issues.some((m) => m.includes("full web address")));
   });
 

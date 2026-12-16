@@ -5,6 +5,7 @@ import {
   authContent,
   checkTemplate,
   commonDetails,
+  detailLabel,
   isDynamicLink,
   type TemplateButton,
   type TemplateContent,
@@ -38,6 +39,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { type Problem, ProblemList, useProblems } from "./form-problems";
 import { ChannelStatus, MessagePreview, statusLook } from "./parts";
 import {
   NotPublished,
@@ -125,12 +127,13 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [channelIds, setChannelIds] = useState<string[]>([]);
-  const [showIssues, setShowIssues] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [customName, setCustomName] = useState("");
   const body = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  /** The button just added, to type in once its menu has closed. */
+  const added = useRef<string | null>(null);
 
   const channels = data.data?.channels ?? [];
   const templateChannels = channels.filter((c) => c.limits);
@@ -190,8 +193,24 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
   const names = useMemo(() => (draft ? templateVariables(draft.content) : []), [draft]);
   const variables: TemplateVariable[] = names.map((n) => ({ name: n, example: draft?.examples[n] ?? "" }));
   const issues = draft ? checkTemplate({ name: draft.name, content: draft.content, variables }, limits) : [];
-  const issueFor = (field: string) =>
-    showIssues ? issues.find((i) => i.field === field)?.message : undefined;
+  const problems: Problem[] = [
+    ...issues.map(({ key, message }) =>
+      key === "header" && uploading
+        ? { key, message: "The file is still uploading. Wait a moment." }
+        : { key, message },
+    ),
+    ...(channelIds.length
+      ? []
+      : [
+          {
+            key: "channels",
+            message: templateChannels.length
+              ? "Pick at least one channel."
+              : "Connect a channel that uses templates, such as WhatsApp. Until then, save it as a draft.",
+          },
+        ]),
+  ];
+  const { idOf, errorFor, ...form } = useProblems(problems);
 
   if (existing.isError)
     return (
@@ -273,6 +292,16 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
     }
   }
 
+  /** Beside its own kind: WhatsApp wants the quick replies together, not between other buttons. */
+  function addButton(b: TemplateButton) {
+    const list = [...(draft?.content.buttons ?? [])];
+    const last = list.findLastIndex((x) => (x.kind === "reply") === (b.kind === "reply"));
+    const at = last === -1 ? list.length : last + 1;
+    list.splice(at, 0, b);
+    setContent({ buttons: list });
+    added.current = `button.${at}.text`;
+  }
+
   function setButton(i: number, b: TemplateButton | null) {
     const list = [...(draft?.content.buttons ?? [])];
     if (b) list[i] = b;
@@ -282,13 +311,13 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
 
   async function submit(publish: boolean) {
     if (!draft) return;
-    setShowIssues(true);
-    if (!draft.name.trim()) {
-      notify.error("Give the template a name first.");
+    if (publish && problems.length) {
+      form.showAll();
       return;
     }
-    if (publish && issues.length) {
-      notify.error("A few things to fix first", { description: issues[0]?.message });
+    // A draft can be half done; it only needs a name to be found again.
+    if (!draft.name.trim()) {
+      form.show("name");
       return;
     }
     if (publish && published && limits.editNote) {
@@ -331,6 +360,8 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
     );
   }
 
+  const full = (kind: TemplateButton["kind"], most: number | undefined) =>
+    most !== undefined && draft.content.buttons.filter((b) => b.kind === kind).length >= most;
   const headerKind = draft.content.header?.kind ?? "none";
   const headerOptions = [
     { value: "none", label: "None" },
@@ -355,16 +386,19 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
       {template?.channels.length ? <StatusBanner template={template} estimate={estimate} /> : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="flex min-w-0 flex-col gap-4">
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: only listens for fields inside losing focus */}
+        <div className="flex min-w-0 flex-col gap-4" onBlur={form.onBlur}>
           <FormBlock title="Name and purpose">
             <Field
+              id={idOf("name")}
               label="Template name"
+              required
               hint={
                 published
                   ? `Published as ${template?.slug}. The name can change; channels keep the original.`
                   : "Only your team sees this."
               }
-              error={issueFor("name")}
+              error={errorFor("name")}
             >
               <TextInput
                 value={draft.name}
@@ -431,7 +465,8 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
               settings={draft.content.auth ?? defaultAuth}
               disabled={!canManage}
               limits={limits}
-              error={issueFor("footer") ?? issueFor("buttons")}
+              idOf={idOf}
+              errorFor={errorFor}
               onChange={(a) =>
                 setDraft((d) =>
                   d ? { ...d, content: authContent(a), examples: { code: d.examples.code || "482913" } } : d,
@@ -466,7 +501,13 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                     options={headerOptions}
                   />
                   {draft.content.header?.kind === "text" ? (
-                    <Field label="Header text" hideLabel error={issueFor("header")}>
+                    <Field
+                      id={idOf("header")}
+                      label="Header text"
+                      hideLabel
+                      error={errorFor("header")}
+                      hint={`${draft.content.header.text.length} / ${limits.maxHeaderTextLength}`}
+                    >
                       <TextInput
                         value={draft.content.header.text}
                         onChange={(e) => setContent({ header: { kind: "text", text: e.target.value } })}
@@ -495,8 +536,11 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                         }}
                       />
                       <Button
+                        id={idOf("header")}
                         variant="outline"
                         size="sm"
+                        aria-invalid={errorFor("header") ? true : undefined}
+                        aria-describedby={errorFor("header") ? idOf("header-error") : undefined}
                         disabled={uploading || !canManage}
                         onClick={() => picker.current?.click()}
                       >
@@ -509,17 +553,30 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                             ? "File added"
                             : "The reviewer sees it as an example; you can choose a different one when sending.")}
                       </span>
-                      {issueFor("header") ? (
-                        <p className="w-full text-[13px] text-destructive">{issueFor("header")}</p>
+                      {errorFor("header") ? (
+                        <p id={idOf("header-error")} className="w-full text-[13px] text-destructive">
+                          {errorFor("header")}
+                        </p>
                       ) : null}
                     </div>
                   ) : null}
                 </div>
 
                 <Field
+                  id={idOf("body")}
                   label="Message"
-                  error={issueFor("body")}
-                  hint={`${draft.content.body.length} / ${limits.maxBodyLength}`}
+                  required
+                  error={errorFor("body")}
+                  hint={
+                    <span
+                      className={cn(
+                        draft.content.body.trim().length > limits.maxBodyLength &&
+                          "font-medium text-destructive",
+                      )}
+                    >
+                      {draft.content.body.length} / {limits.maxBodyLength}
+                    </span>
+                  }
                 >
                   {(control) => (
                     <div className="flex flex-col gap-2">
@@ -588,10 +645,11 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                 </Field>
 
                 <Field
+                  id={idOf("footer")}
                   label="Footer"
                   optional
-                  hint="A small grey line under the message, such as how to stop messages."
-                  error={issueFor("footer")}
+                  hint={`A small grey line under the message, such as how to stop messages. ${draft.content.footer?.length ?? 0}\u00a0/\u00a0${limits.maxFooterLength}`}
+                  error={errorFor("footer")}
                 >
                   <TextInput
                     value={draft.content.footer ?? ""}
@@ -615,43 +673,43 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                           Add button
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
+                      <DropdownMenuContent
+                        align="end"
+                        onCloseAutoFocus={(e) => {
+                          if (!added.current) return;
+                          e.preventDefault();
+                          form.goTo(added.current);
+                          added.current = null;
+                        }}
+                      >
                         {limits.buttonKinds.includes("reply") ? (
-                          <DropdownMenuItem
-                            onSelect={() =>
-                              setButton(draft.content.buttons.length, { kind: "reply", text: "" })
-                            }
-                          >
+                          <DropdownMenuItem onSelect={() => addButton({ kind: "reply", text: "" })}>
                             <Icon name="reply" size="sm" />
                             Quick reply
                           </DropdownMenuItem>
                         ) : null}
                         {limits.buttonKinds.includes("link") ? (
                           <DropdownMenuItem
-                            onSelect={() =>
-                              setButton(draft.content.buttons.length, {
-                                kind: "link",
-                                text: "",
-                                url: "https://",
-                              })
-                            }
+                            disabled={full("link", limits.maxLinkButtons)}
+                            onSelect={() => addButton({ kind: "link", text: "", url: "https://" })}
                           >
                             <Icon name="external" size="sm" />
                             Open a link
+                            {full("link", limits.maxLinkButtons) ? (
+                              <span className="ml-auto text-xs">{limits.maxLinkButtons} at most</span>
+                            ) : null}
                           </DropdownMenuItem>
                         ) : null}
                         {limits.buttonKinds.includes("call") ? (
                           <DropdownMenuItem
-                            onSelect={() =>
-                              setButton(draft.content.buttons.length, {
-                                kind: "call",
-                                text: "Call us",
-                                phone: "",
-                              })
-                            }
+                            disabled={full("call", limits.maxCallButtons)}
+                            onSelect={() => addButton({ kind: "call", text: "Call us", phone: "" })}
                           >
                             <Icon name="phone" size="sm" />
                             Call us
+                            {full("call", limits.maxCallButtons) ? (
+                              <span className="ml-auto text-xs">{limits.maxCallButtons} at most</span>
+                            ) : null}
                           </DropdownMenuItem>
                         ) : null}
                       </DropdownMenuContent>
@@ -660,17 +718,21 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                 }
               >
                 {draft.content.buttons.length ? (
-                  <div className="flex flex-col gap-3">
+                  <div id={idOf("buttons")} tabIndex={-1} className="flex flex-col gap-3 outline-none">
                     {draft.content.buttons.map((b, i) => (
                       // biome-ignore lint/suspicious/noArrayIndexKey: buttons are edited by position
-                      <div key={i} className="flex flex-wrap items-end gap-2 rounded-md border p-3">
+                      <div key={i} className="flex flex-wrap items-start gap-2 rounded-md border p-3">
                         <Field
-                          label={
-                            b.kind === "reply"
-                              ? "Quick reply"
-                              : b.kind === "link"
-                                ? "Link button"
-                                : "Call button"
+                          id={idOf(`button.${i}.text`)}
+                          label={`Button ${i + 1} · ${
+                            b.kind === "reply" ? "Quick reply" : b.kind === "link" ? "Link" : "Call"
+                          }`}
+                          required
+                          error={errorFor(`button.${i}.text`)}
+                          hint={
+                            b.text.length >= limits.maxButtonTextLength
+                              ? `${limits.maxButtonTextLength} characters at most.`
+                              : undefined
                           }
                           className="min-w-40 flex-1"
                         >
@@ -683,7 +745,13 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                           />
                         </Field>
                         {b.kind === "link" ? (
-                          <Field label="Web address" className="min-w-52 flex-[2]">
+                          <Field
+                            id={idOf(`button.${i}.url`)}
+                            label="Web address"
+                            required
+                            error={errorFor(`button.${i}.url`)}
+                            className="min-w-52 flex-[2]"
+                          >
                             <TextInput
                               value={b.url}
                               placeholder="https://yourshop.com/orders/{{1}}"
@@ -692,7 +760,13 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                             />
                           </Field>
                         ) : b.kind === "call" ? (
-                          <Field label="Phone number" className="min-w-44 flex-[2]">
+                          <Field
+                            id={idOf(`button.${i}.phone`)}
+                            label="Phone number"
+                            required
+                            error={errorFor(`button.${i}.phone`)}
+                            className="min-w-44 flex-[2]"
+                          >
                             <TextInput
                               value={b.phone}
                               placeholder="+971 4 123 4567"
@@ -705,7 +779,8 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                           <Button
                             variant="ghost"
                             size="icon-sm"
-                            aria-label="Remove button"
+                            aria-label={`Remove button ${i + 1}`}
+                            className="mt-7"
                             onClick={() => setButton(i, null)}
                           >
                             <Icon name="delete" />
@@ -720,8 +795,8 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                         ) : null}
                       </div>
                     ))}
-                    {issueFor("buttons") ? (
-                      <p className="text-[13px] text-destructive">{issueFor("buttons")}</p>
+                    {errorFor("buttons") ? (
+                      <p className="text-[13px] text-destructive">{errorFor("buttons")}</p>
                     ) : null}
                   </div>
                 ) : (
@@ -738,11 +813,10 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                     {names.map((n) => (
                       <Field
                         key={n}
-                        label={
-                          /^link_\d+$/.test(n)
-                            ? `End of link ${n.slice(5)} ({{1}})`
-                            : n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())
-                        }
+                        id={idOf(`example.${n}`)}
+                        label={/^link_\d+$/.test(n) ? `${detailLabel(n)} ({{1}})` : detailLabel(n)}
+                        required
+                        error={errorFor(`example.${n}`)}
                       >
                         <TextInput
                           value={draft.examples[n] ?? ""}
@@ -752,31 +826,30 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                       </Field>
                     ))}
                   </div>
-                  {issueFor("variables") ? (
-                    <p className="text-[13px] text-destructive">{issueFor("variables")}</p>
-                  ) : null}
                 </FormBlock>
               ) : null}
             </>
           )}
 
           <FormBlock title="Send to" hint="Write it once, use it on every channel you pick.">
-            <ChannelPicker
-              channels={channels}
-              selected={channelIds}
-              onChange={setChannelIds}
-              disabled={!canManage}
-              publishedIds={template?.channels.map((c) => c.channelId) ?? []}
-            />
+            <div id={idOf("channels")} tabIndex={-1} className="flex flex-col gap-2 outline-none">
+              <ChannelPicker
+                channels={channels}
+                selected={channelIds}
+                onChange={setChannelIds}
+                disabled={!canManage}
+                publishedIds={template?.channels.map((c) => c.channelId) ?? []}
+              />
+              {errorFor("channels") ? (
+                <p className="text-[13px] text-destructive">{errorFor("channels")}</p>
+              ) : null}
+            </div>
           </FormBlock>
 
           {canManage ? (
             <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 border-t bg-background/95 px-1 py-3 backdrop-blur">
-              {showIssues && issues.length ? (
-                <p className="mr-auto flex items-center gap-1.5 text-[13px] text-destructive">
-                  <Icon name="alert" size="sm" />
-                  {issues.length === 1 ? issues[0]?.message : `${issues.length} things to fix before sending`}
-                </p>
+              {form.tried ? (
+                <ProblemList problems={problems} onGo={form.goTo} />
               ) : needsReview ? (
                 <p className="mr-auto hidden text-[13px] text-muted-foreground sm:block">
                   Review usually takes {estimate ?? "a little while"}. You can keep working meanwhile.
@@ -790,7 +863,7 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                   Save draft
                 </Button>
               ) : null}
-              <Button disabled={save.isPending || !channelIds.length} onClick={() => void submit(true)}>
+              <Button disabled={save.isPending} onClick={() => void submit(true)}>
                 {save.isPending ? <Spinner /> : <Icon name="send" />}
                 {published
                   ? needsReview
@@ -927,13 +1000,15 @@ function AuthBlock({
   onChange,
   disabled,
   limits,
-  error,
+  idOf,
+  errorFor,
 }: {
   settings: AuthSettings;
   onChange: (a: AuthSettings) => void;
   disabled: boolean;
   limits: TemplateLimits;
-  error?: string;
+  idOf: (key: string) => string;
+  errorFor: (key: string) => string | undefined;
 }) {
   return (
     <FormBlock
@@ -948,7 +1023,12 @@ function AuthBlock({
         onCheckedChange={(v) => onChange({ ...settings, securityNote: v })}
       />
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Code expires after" hint="1 to 90 minutes. Leave empty for no expiry line.">
+        <Field
+          id={idOf("auth.expires")}
+          label="Code expires after"
+          hint="1 to 90 minutes. Leave empty for no expiry line."
+          error={errorFor("auth.expires")}
+        >
           <TextInput
             type="number"
             min={1}
@@ -964,7 +1044,7 @@ function AuthBlock({
             }
           />
         </Field>
-        <Field label="Copy button label">
+        <Field id={idOf("auth.button")} label="Copy button label" required error={errorFor("auth.button")}>
           <TextInput
             value={settings.buttonText}
             maxLength={limits.maxButtonTextLength}
@@ -973,7 +1053,6 @@ function AuthBlock({
           />
         </Field>
       </div>
-      {error ? <p className="text-[13px] text-destructive">{error}</p> : null}
     </FormBlock>
   );
 }

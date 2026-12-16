@@ -61,6 +61,12 @@ export const whatsappCapabilities: ChannelCapabilities = {
     maxHeaderTextLength: 60,
     maxFooterLength: 60,
     maxButtonTextLength: 25,
+    // Meta's rules: https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components
+    maxLinkButtons: 2,
+    maxCallButtons: 1,
+    repliesTogether: true,
+    maxHeaderDetails: 1,
+    plainHeader: true,
     editNote:
       "WhatsApp reviews every change again, and an approved template can be changed about once a day.",
   },
