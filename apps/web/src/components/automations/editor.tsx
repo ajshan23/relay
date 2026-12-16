@@ -101,6 +101,8 @@ export function AutomationEditor({ id }: { id: string }) {
       const res = queue.current.then(async () => {
         const r = await save.mutateAsync({ ...body, revision: revision.current });
         revision.current = r.automation.draftRevision;
+        // Templates are per channel, so moving it changes the problems too.
+        setIssues(r.issues);
         return r;
       });
       queue.current = res.catch(() => {});
@@ -122,8 +124,7 @@ export function AutomationEditor({ id }: { id: string }) {
     dirty.current = false;
     setState("saving");
     try {
-      const res = await saveInTurn({ draft: latest.current });
-      setIssues(res.issues);
+      await saveInTurn({ draft: latest.current });
       // Edits made while this save was out are still unsaved (their own save is on its way).
       if (!dirty.current) setState("saved");
       qc.invalidateQueries({ queryKey: automationKeys.one(branch.id, id) });
@@ -473,8 +474,9 @@ export function AutomationEditor({ id }: { id: string }) {
         <AutomationSettings
           automation={automation}
           def={def}
-          numbers={options.data?.numbers ?? []}
+          numbers={options.data?.numbers}
           readOnly={readOnly}
+          canPublish={detail.data.canPublish}
           onRules={(rules) => change({ ...def, rules })}
           saveDetails={saveInTurn}
         />

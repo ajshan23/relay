@@ -37,6 +37,7 @@ export type AutomationDetail = {
   liveVersion: { id: string; number: number } | null;
   unpublishedChanges: boolean;
   canManage: boolean;
+  canPublish: boolean;
 };
 
 export type EditorOptions = {
@@ -167,6 +168,8 @@ export type SaveBody = {
   description?: string | null;
   channelAccountId?: string;
   draft?: AutomationDefinition;
+  /** Moving a live automation to another channel after seeing the warnings. */
+  acknowledgeWarnings?: boolean;
 };
 
 export function useSaveAutomation(id: string) {

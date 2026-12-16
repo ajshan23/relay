@@ -3,7 +3,6 @@
 import type { AutomationDefinition, RunRules } from "@relay/core/automations";
 import { Segmented, SwitchRow } from "@relay/ui/components/choice";
 import { Field } from "@relay/ui/components/field";
-import { SelectField } from "@relay/ui/components/select-field";
 import { TextInput } from "@relay/ui/components/text-input";
 import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
@@ -12,38 +11,35 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useBranch } from "@/components/shell/branch-context";
 import { ApiError } from "@/lib/api";
+import { ChannelSection } from "./channel-section";
 import { type AutomationSummary, automationKeys, type BranchNumber, type SaveBody } from "./queries";
 
-/** Name, number, and the run rules (who may enter, when a run stops). Rules publish with the steps. */
+/** Name, channel, and the run rules (who may enter, when a run stops). Rules publish with the steps. */
 export function AutomationSettings({
   automation,
   def,
   numbers,
   readOnly,
+  canPublish,
   onRules,
   saveDetails,
 }: {
   automation: AutomationSummary;
   def: AutomationDefinition;
-  numbers: BranchNumber[];
+  numbers: BranchNumber[] | undefined;
   readOnly: boolean;
+  canPublish: boolean;
   onRules: (rules: RunRules) => void;
   /** The editor's save queue (one save at a time, so details and draft saves never collide). */
   saveDetails: (body: Omit<SaveBody, "revision">) => Promise<unknown>;
 }) {
   const [name, setName] = useState(automation.name);
   const [description, setDescription] = useState(automation.description ?? "");
-  const [number, setNumber] = useState(automation.channelAccountId ?? "");
   const [saving, setSaving] = useState(false);
   const qc = useQueryClient();
   const { branch } = useBranch();
   const rules = def.rules;
   const setRule = (patch: Partial<RunRules>) => onRules({ ...rules, ...patch });
-
-  // A live automation keeps its number: the trigger and every waiting run use it, and its templates
-  // are picked per number. Pause it to move it to another number (it's checked again on resume).
-  const numberLocked = automation.status === "live";
-  const numberChanged = number !== (automation.channelAccountId ?? "");
 
   const save = async () => {
     setSaving(true);
@@ -51,12 +47,9 @@ export function AutomationSettings({
       await saveDetails({
         name,
         description: description || null,
-        channelAccountId: numberChanged && !numberLocked ? number || undefined : undefined,
       });
       notify.success("Saved");
       qc.invalidateQueries({ queryKey: automationKeys.one(branch.id, automation.id) });
-      // Templates (and their status) are per number.
-      if (numberChanged) qc.invalidateQueries({ queryKey: automationKeys.options(branch.id, automation.id) });
     } catch (err) {
       notify.error("Not saved", { description: err instanceof ApiError ? err.message : undefined });
     } finally {
@@ -80,30 +73,19 @@ export function AutomationSettings({
               onChange={(e) => setDescription(e.target.value)}
             />
           </Field>
-          <Field
-            label="WhatsApp number"
-            hint={
-              numberLocked
-                ? "It's live on this number. Pause it to move it to another number."
-                : "The trigger listens on this number and every step sends from it. Two numbers need two automations."
-            }
-          >
-            <SelectField
-              disabled={numberLocked}
-              value={number}
-              onValueChange={setNumber}
-              placeholder="Pick a number"
-              options={numbers.map((n) => ({
-                value: n.id,
-                label: `${n.displayName}${n.displayPhone ? ` · ${n.displayPhone}` : ""}`,
-              }))}
-            />
-          </Field>
           <Button className="self-start" onClick={() => void save()} disabled={saving || !name.trim()}>
             Save details
           </Button>
         </fieldset>
       </section>
+
+      <ChannelSection
+        automation={automation}
+        numbers={numbers}
+        readOnly={readOnly}
+        canPublish={canPublish}
+        saveDetails={saveDetails}
+      />
 
       <section className="flex flex-col gap-3">
         <div>

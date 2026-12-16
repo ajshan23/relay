@@ -71,6 +71,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message?: string,
+    /** The whole reply, for errors that carry more than a message (a list of problems). */
+    readonly body?: unknown,
   ) {
     super(message ?? code);
   }
@@ -87,6 +89,6 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
   });
   if (res.status === 204) return undefined as T;
   const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
-  if (!res.ok) throw new ApiError(res.status, body?.error ?? "request_failed", body?.message);
+  if (!res.ok) throw new ApiError(res.status, body?.error ?? "request_failed", body?.message, body);
   return body as T;
 }

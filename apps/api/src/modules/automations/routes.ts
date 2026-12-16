@@ -44,7 +44,8 @@ import { isLiveRun, startRunInChat, stopRun } from "./runs";
  *   POST   /api/automations                         create (blank or from a starter)
  *   GET    /api/automations/:id                     the draft, its problems, versions
  *   GET    /api/automations/:id/options             tags, fields, team, templates for the editor
- *   PATCH  /api/automations/:id                     save the draft (needs the current revision)
+ *   PATCH  /api/automations/:id                     save the draft, or move it to another number
+ *                                                   (needs the current revision)
  *   POST   /api/automations/:id/publish             check, freeze a version, go live
  *   POST   /api/automations/:id/pause|resume|archive
  *   DELETE /api/automations/:id                     only one that was never published
@@ -73,6 +74,8 @@ const patchBody = z.object({
   description: z.string().trim().max(300).nullable().optional(),
   channelAccountId: z.string().min(1).optional(),
   draft: z.unknown().optional(),
+  /** Moving a live automation: they saw what the move would change and want it anyway. */
+  acknowledgeWarnings: z.boolean().optional(),
 });
 
 const checksum = (def: AutomationDefinition) =>
@@ -238,6 +241,49 @@ export function automationRoutes(ctx: AppContext) {
       }
     }
     return issues;
+  }
+
+  /** What would go wrong if this live automation moved to `channelAccountId`: the live version, checked there. */
+  async function checkMove(row: typeof a.$inferSelect, channelAccountId: string) {
+    const [live] = await ctx.db
+      .select({ definition: v.definition })
+      .from(v)
+      .where(eq(v.id, row.liveVersionId ?? ""));
+    if (!live) return { errors: [], warnings: [] };
+    const def = migrateDefinition(live.definition);
+    const on = async (number: string | null) =>
+      check(
+        { ...row, channelAccountId: number },
+        def,
+        await options(row.organizationId, row.branchId, number),
+      );
+    const [now, then] = await Promise.all([on(row.channelAccountId), on(channelAccountId)]);
+    // Warnings it already has were accepted when it was published: only the new ones matter here.
+    const key = (i: Issue) => `${i.code}|${i.nodeId ?? ""}|${i.message}`;
+    const known = new Set(now.map(key));
+    const errors = then.filter((i) => i.level === "error");
+    // Away from the canvas, "this template" says nothing: name it.
+    const missing = errors.filter((i) => i.code === "TEMPLATE_MISSING");
+    const templateOf = (i: Issue) =>
+      String(def.nodes.find((n) => n.id === i.nodeId)?.config.templateId ?? "");
+    const names = missing.length
+      ? await ctx.db
+          .select({ id: schema.messageTemplate.id, name: schema.messageTemplate.name })
+          .from(schema.messageTemplate)
+          .where(
+            and(
+              eq(schema.messageTemplate.organizationId, row.organizationId),
+              inArray(schema.messageTemplate.id, missing.map(templateOf)),
+            ),
+          )
+      : [];
+    return {
+      errors: errors.map((i) => {
+        const name = i.code === "TEMPLATE_MISSING" && names.find((t) => t.id === templateOf(i))?.name;
+        return name ? { ...i, message: `The template “${name}” isn't on this number.` } : i;
+      }),
+      warnings: then.filter((i) => i.level === "warning" && !known.has(key(i))),
+    };
   }
 
   function view(row: typeof a.$inferSelect) {
@@ -421,16 +467,38 @@ export function automationRoutes(ctx: AppContext) {
         return fail(c, 422, "invalid_draft", d.error.issues[0]?.message ?? "The draft isn't valid.");
       draft = d.data;
     }
-    if (body.channelAccountId && body.channelAccountId !== row.channelAccountId) {
-      // The live trigger and every waiting run use the number, and steps pick templates per number:
-      // moving a live automation would change it without a publish and without these checks.
-      if (row.status === "live")
-        return fail(c, 409, "number_locked", "Pause the automation to move it to another number.");
-      const numbers = await branchNumbers(access, c.var.branchId, "automations.manage");
+    const moving = !!body.channelAccountId && body.channelAccountId !== row.channelAccountId;
+    if (moving) {
+      // Moving a live automation changes what customers get right away, so it needs what publishing
+      // needs: the permission (on both numbers), and the live version checked against the new number
+      // (templates are per number). Runs already going stay in their chat, on the number it is on.
+      const live = row.status === "live";
+      const perm = live ? "automations.publish" : "automations.manage";
+      if (!(await canManage(access, c.var.branchId, perm, row.channelAccountId)))
+        return fail(c, 403, "forbidden", "You can't move a live automation. Ask someone who can publish it.");
+      const numbers = await branchNumbers(access, c.var.branchId, perm);
       if (!numbers.some((n) => n.id === body.channelAccountId))
         return fail(c, 422, "wrong_number", "That number isn't connected to this branch.");
+      if (live) {
+        const { errors, warnings } = await checkMove(row, body.channelAccountId as string);
+        if (errors.length)
+          return c.json(
+            {
+              error: "has_errors",
+              message: "It can't run on that number as published.",
+              issues: errors,
+            },
+            422,
+          );
+        if (warnings.length && !body.acknowledgeWarnings)
+          return c.json(
+            { error: "has_warnings", message: "Check these, then move it anyway.", issues: warnings },
+            409,
+          );
+      }
     }
     // Two people editing: the second save with an old revision is refused instead of overwriting.
+    // A move also needs the status and live version it was checked against (neither bumps the revision).
     const [saved] = await ctx.db
       .update(a)
       .set({
@@ -442,7 +510,18 @@ export function automationRoutes(ctx: AppContext) {
         updatedByUserId: access.userId,
         updatedAt: new Date(),
       })
-      .where(and(eq(a.id, row.id), eq(a.draftRevision, body.revision)))
+      .where(
+        and(
+          eq(a.id, row.id),
+          eq(a.draftRevision, body.revision),
+          ...(moving
+            ? [
+                eq(a.status, row.status),
+                row.liveVersionId ? eq(a.liveVersionId, row.liveVersionId) : isNull(a.liveVersionId),
+              ]
+            : []),
+        ),
+      )
       .returning();
     if (!saved)
       return fail(
