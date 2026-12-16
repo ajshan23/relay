@@ -779,11 +779,25 @@ export function contactRoutes(ctx: AppContext) {
       );
       affected = found.length;
     } else if (b.action === "remove_from_list") {
+      // The list must be this branch's, like add_to_list — otherwise a manager in one branch could
+      // strip members from another branch's list just by knowing its id.
+      const [list] = await ctx.db
+        .select({ id: schema.contactList.id })
+        .from(schema.contactList)
+        .where(
+          and(
+            eq(schema.contactList.id, b.listId ?? ""),
+            eq(schema.contactList.organizationId, access.orgId),
+            eq(schema.contactList.branchId, c2.var.branchId),
+          ),
+        )
+        .limit(1);
+      if (!list) return fail(c2, 404, "not_found", "That list isn't in this branch.");
       const res = await ctx.db
         .delete(schema.contactListMember)
         .where(
           and(
-            eq(schema.contactListMember.listId, b.listId ?? ""),
+            eq(schema.contactListMember.listId, list.id),
             eq(schema.contactListMember.organizationId, access.orgId),
             inArray(schema.contactListMember.contactId, b.ids),
           ),

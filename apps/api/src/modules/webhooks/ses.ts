@@ -26,6 +26,10 @@ export function sesWebhookRoutes(ctx: AppContext) {
   const topics = snsTopics(ctx.config.SES_SNS_TOPIC_ARNS);
 
   app.post("/", async (c) => {
+    // Without a topic allow-list, any correctly-signed SNS message is accepted — including from an
+    // attacker's own topic, which could inject email into any inbox. Refuse rather than trust the world.
+    if (!topics.length && ctx.config.NODE_ENV === "production")
+      return c.text("SES webhook is not configured (set SES_SNS_TOPIC_ARNS).", 503);
     let body: unknown;
     try {
       // SNS sends JSON with a text/plain content type.
@@ -92,6 +96,9 @@ export function sesWebhookRoutes(ctx: AppContext) {
 }
 
 async function store(ctx: AppContext, payload: Record<string, unknown>, snsMessageId: string) {
+  // The worker must download and parse the email from S3 itself; a notification never carries a
+  // ready-made `parsed` body (that's Relay's own enrichment), so drop it and never let one be injected.
+  if ("parsed" in payload) delete (payload as { parsed?: unknown }).parsed;
   const { object, dedupeKey } = sesWebhookRecord(payload, snsMessageId);
   const id = newId("webhookEvent");
   // SNS can deliver the same message twice (and the worker's SQS copy too): its id makes the rest no-ops.

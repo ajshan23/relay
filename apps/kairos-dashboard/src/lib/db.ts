@@ -1,5 +1,6 @@
 import { createKairos, type Kairos } from "@relay/kairos";
 import postgres, { type Sql } from "postgres";
+import { requireSignIn } from "./auth";
 
 /*
  * One read-mostly connection pool for the dashboard. Queries run with a statement timeout so a heavy
@@ -37,6 +38,9 @@ export function kairos(): Kairos {
 
 /** Runs a query; a missing schema (Kairos never migrated here) reads as empty instead of crashing. */
 export async function q<T>(text: string, params: unknown[] = []): Promise<T[]> {
+  // Every page reads through here, so this is the one gate that covers them all: a layout check alone
+  // can be skipped with crafted RSC router-state headers, which render a page without its layout.
+  await requireSignIn();
   try {
     // A statement timeout per query, so a heavy page can never hold the database. Set inside the
     // transaction because poolers (Supabase, Neon) ignore it as a connection setting.

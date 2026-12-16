@@ -63,6 +63,21 @@ export function registerToolRoutes(app: Hono<BranchEnv>, ctx: AppContext, h: Too
   const net = { allowPrivate: ctx.config.AGENT_TOOLS_ALLOW_PRIVATE === "1" };
   const key = ctx.config.CHANNEL_SECRET_KEY ?? "";
 
+  /** scheme + host of a tool URL, stopping before the path and ignoring {{template}} parts. */
+  const originOf = (url: string | undefined | null): string | null => {
+    if (!url) return null;
+    const m = /^(https?:\/\/[^/{}?#]+)/i.exec(url.trim());
+    try {
+      return m ? new URL(m[1] as string).origin : null;
+    } catch {
+      return null;
+    }
+  };
+  const sameOrigin = (a: string | undefined | null, b: string | undefined | null) => {
+    const x = originOf(a);
+    return !!x && x === originOf(b);
+  };
+
   const toolIn = (c: Context<BranchEnv>, agentId: string, toolId: string) =>
     and(
       eq(T.id, toolId),
@@ -79,14 +94,25 @@ export function registerToolRoutes(app: Hono<BranchEnv>, ctx: AppContext, h: Too
     return a ?? null;
   }
 
-  /** The saved key of a tool of this agent, decrypted (null: none). */
-  async function savedSecret(c: Context<BranchEnv>, agentId: string, toolId: string | undefined) {
+  /**
+   * The saved key of a tool of this agent, decrypted (null: none). Reused only when the call still
+   * goes to the origin the key was saved for; otherwise a manager could point a saved tool at their
+   * own server and read back the key (the UI only ever shows its last 4 characters).
+   */
+  async function savedSecret(
+    c: Context<BranchEnv>,
+    agentId: string,
+    toolId: string | undefined,
+    targetUrl: string,
+  ) {
     if (!toolId || !key) return null;
     const [t] = await ctx.db
-      .select({ secret: T.secret })
+      .select({ secret: T.secret, config: T.config })
       .from(T)
       .where(toolIn(c, agentId, toolId));
-    return t?.secret ? decryptSecretJson<ToolSecret>(t.secret, key) : null;
+    if (!t?.secret) return null;
+    if (!sameOrigin((t.config as { url?: string } | null)?.url, targetUrl)) return null;
+    return decryptSecretJson<ToolSecret>(t.secret, key);
   }
 
   /** What the business may see of a tool: everything but the key. */
@@ -270,6 +296,10 @@ export function registerToolRoutes(app: Hono<BranchEnv>, ctx: AppContext, h: Too
     if (!(await h.canManage(c))) return fail(c, 403, "forbidden");
     const agent = await agentOf(c);
     if (!agent) return fail(c, 404, "not_found");
+    // Test really makes the call, so gate it behind the same plan feature as saving a tool: without
+    // this, a trial could use it as an open outbound-request proxy.
+    const locked = await requireFeature(c, ctx, c.var.access.orgId, "ownTools");
+    if (locked) return locked;
     const parsed = await parseBody(
       c,
       secretInput.extend({
@@ -282,7 +312,9 @@ export function registerToolRoutes(app: Hono<BranchEnv>, ctx: AppContext, h: Too
     const problems = templateProblems(config);
     if (problems.length) return fail(c, 422, "invalid_tool", problems.join(" "));
     const secret =
-      parsed.data.secret === undefined ? await savedSecret(c, agent.id, toolId) : parsed.data.secret;
+      parsed.data.secret === undefined
+        ? await savedSecret(c, agent.id, toolId, config.url)
+        : parsed.data.secret;
     const runCtx = testContext(c, agent.id);
     let request: ReturnType<typeof buildHttpRequest>;
     try {
@@ -334,7 +366,7 @@ export function registerToolRoutes(app: Hono<BranchEnv>, ctx: AppContext, h: Too
     if ("error" in parsed) return parsed.error;
     const { url, toolId } = parsed.data;
     const secret =
-      parsed.data.secret === undefined ? await savedSecret(c, agent.id, toolId) : parsed.data.secret;
+      parsed.data.secret === undefined ? await savedSecret(c, agent.id, toolId, url) : parsed.data.secret;
     try {
       const listed = await listMcpTools(url, secret, net);
       let saved: McpToolConfig["tools"] = [];

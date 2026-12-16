@@ -276,7 +276,10 @@ export function fileRoutes(ctx: AppContext) {
       }
     }
     const name = (file.fileName ?? file.id).replace(/["\r\n]/g, "");
-    const inline = /^(image|video|audio)\//.test(file.mimeType ?? "") || file.mimeType === "application/pdf";
+    // SVG can carry script, so never show a customer-supplied one inline on our origin — download it.
+    const isSvg = (file.mimeType ?? "").toLowerCase().includes("svg");
+    const inline =
+      !isSvg && (/^(image|video|audio)\//.test(file.mimeType ?? "") || file.mimeType === "application/pdf");
     // On S3 the browser fetches the bytes straight from the bucket with a 5-minute link.
     const url = await storage.signedUrl(key, {
       expiresIn: 300,

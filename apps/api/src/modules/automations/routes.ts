@@ -807,7 +807,9 @@ export function automationRoutes(ctx: AppContext) {
         conversationId: l.conversationId,
         contact: l.contactId ? (contacts.get(l.contactId) ?? null) : null,
         output: found.run.output,
-        error: found.run.error,
+        // Only the message — the stored error object also holds a stack trace, which the browser
+        // (and anyone with automations.view) shouldn't see.
+        error: (found.run.error as { message?: string } | null)?.message ?? null,
         createdAt: found.run.created_at,
         finishedAt: found.run.finished_at,
         nextWakeAt: found.wakeup?.wake_at ?? null,
@@ -820,7 +822,7 @@ export function automationRoutes(ctx: AppContext) {
         name: s.name,
         status: s.status,
         result: s.result,
-        error: s.error,
+        error: s.error ? { message: (s.error as { message?: string }).message ?? null } : null,
         attempt: s.attempt,
         startedAt: s.started_at,
         completedAt: s.completed_at,

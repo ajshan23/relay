@@ -28,11 +28,26 @@ const SIGNOFFS: RegExp[] = [
   /^get outlook for /i,
 ];
 
+// A huge inbound email must never tie up the single worker. These bounds keep the work linear; anything
+// past them is quoted history or markup noise that the inbox view doesn't need.
+const MAX_REPLY_CHARS = 200_000;
+const MAX_HTML_CHARS = 200_000;
+
 /** The reply part of a plain-text email body. */
 export function replyPart(body: string): string {
-  const lines = body.replace(/\r\n?/g, "\n").split("\n");
-  let end = lines.length;
-  for (let i = 0; i < lines.length; i++) {
+  const capped = body.length > MAX_REPLY_CHARS ? body.slice(0, MAX_REPLY_CHARS) : body;
+  const lines = capped.replace(/\r\n?/g, "\n").split("\n");
+  const n = lines.length;
+  // One backward pass: quotedTail[i] is true when every line from i onward is blank or quoted (">").
+  // (Checking that inside the loop with slice().every() was quadratic — minutes on a crafted email.)
+  const quotedTail = new Array<boolean>(n + 1);
+  quotedTail[n] = true;
+  for (let i = n - 1; i >= 0; i--) {
+    const t = (lines[i] ?? "").trim();
+    quotedTail[i] = (!t || t.startsWith(">")) && (quotedTail[i + 1] as boolean);
+  }
+  let end = n;
+  for (let i = 0; i < n; i++) {
     const line = (lines[i] ?? "").trim();
     const twoLines = `${line} ${(lines[i + 1] ?? "").trim()}`.trim();
     const isOutlookBlock =
@@ -42,7 +57,7 @@ export function replyPart(body: string): string {
       (QUOTE_HEADERS.some((r) => r.test(line)) && (!/^from:\s/i.test(line) || isOutlookBlock)) ||
       /^on\b.{0,200}\bwrote:\s*$/i.test(twoLines) ||
       // A run of quoted lines (">") after something was written.
-      (line.startsWith(">") && i > 0 && lines.slice(i).every((l) => !l.trim() || l.trim().startsWith(">")))
+      (line.startsWith(">") && i > 0 && (quotedTail[i] as boolean))
     ) {
       end = i;
       break;
@@ -57,12 +72,13 @@ export function replyPart(body: string): string {
   const sig = kept.findIndex((l) => l === "-- " || l === "--");
   const reply = (sig > 0 ? kept.slice(0, sig) : kept).join("\n").trim();
   // Never return nothing: an email that is all quote (a bare forward) shows as it came.
-  return reply || body.trim();
+  return reply || capped.trim();
 }
 
 /** Plain text from an HTML body, for emails that have no text part. */
 export function htmlToText(html: string): string {
-  return html
+  const capped = html.length > MAX_HTML_CHARS ? html.slice(0, MAX_HTML_CHARS) : html;
+  return capped
     .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, "")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, "\n")

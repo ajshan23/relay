@@ -1,7 +1,7 @@
 import { StorageFullError } from "@relay/db";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
-import { logger } from "hono/logger";
 import type { AppContext } from "./context";
 import { adminRoutes } from "./modules/admin/routes";
 import { agentRoutes } from "./modules/agents/routes";
@@ -45,8 +45,35 @@ import { sesWebhookRoutes } from "./modules/webhooks/ses";
 export function createApp(ctx: AppContext) {
   const app = new Hono();
 
-  app.use(logger());
+  // Log method + path only. Hono's built-in logger includes the query string, which can carry
+  // developer keys (?access_token=), OAuth codes and password-reset tokens.
+  app.use(async (c, next) => {
+    const started = Date.now();
+    await next();
+    let path = c.req.path;
+    try {
+      path = new URL(c.req.url).pathname;
+    } catch {}
+    console.log(`${c.req.method} ${path} ${c.res.status} ${Date.now() - started}ms`);
+  });
   app.use(cors({ origin: ctx.config.WEB_URL, credentials: true }));
+
+  // CSRF: cookies are SameSite=Lax, which still treats a sibling *.operium.pro site as same-site, and
+  // the body parser accepts text/plain JSON. So reject state-changing /api calls whose Origin isn't the
+  // web app. The developer API (/api/graph) is key-authed with no cookies, so it's exempt.
+  app.use("/api/*", async (c, next) => {
+    const method = c.req.method;
+    if (method === "GET" || method === "HEAD" || method === "OPTIONS") return next();
+    if (c.req.path.startsWith("/api/graph")) return next();
+    const origin = c.req.header("origin");
+    if (origin && origin !== ctx.config.WEB_URL) return c.json({ error: "bad_origin" }, 403);
+    return next();
+  });
+
+  // Unauthenticated bodies are read (and some parsed) before any check, and nginx allows 110 MB for
+  // uploads, so cap the surfaces that take no large upload. Received emails arrive from S3, not here.
+  app.use("/webhooks/*", bodyLimit({ maxSize: 6 * 1024 * 1024 }));
+  app.use("/api/auth/*", bodyLimit({ maxSize: 256 * 1024 }));
 
   app.route("/health", healthRoutes(ctx));
   app.route("/webhooks/meta", metaWebhookRoutes(ctx));

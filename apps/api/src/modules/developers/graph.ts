@@ -15,6 +15,29 @@ import type { AppContext } from "../../context";
 import { ensureDirectChat } from "../conversations/start";
 import { hashApiKey } from "./keys";
 
+/** Meta pages with `access_token` in the URL; that token controls the whole WhatsApp account and must
+ * never leave Relay. Drop every `access_token` key and strip it from any paging link before replying. */
+function stripMetaTokens(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripMetaTokens);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === "access_token") continue;
+      if ((k === "next" || k === "previous") && typeof v === "string") {
+        try {
+          const u = new URL(v);
+          u.searchParams.delete("access_token");
+          out[k] = u.toString();
+        } catch {
+          out[k] = v;
+        }
+      } else out[k] = stripMetaTokens(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 /*
  * Relay's Meta-compatible API. An app that already talks to WhatsApp's Cloud API changes two things:
  *   https://graph.facebook.com/v23.0/…   →   https://<relay>/api/graph/v23.0/…
@@ -124,6 +147,8 @@ export function developerGraphRoutes(ctx: AppContext) {
     const token = tokenOf(c.var.key.channel);
     const query = new URL(c.req.url).searchParams;
     query.delete("access_token");
+    // Graph's method override would let a read key turn into a write (e.g. delete a template).
+    query.delete("method");
     const qs = query.toString();
     const url = `${ctx.config.META_GRAPH_URL.replace(/\/$/, "")}/${version}/${path}${qs ? `?${qs}` : ""}`;
     let res: Response;
@@ -154,7 +179,7 @@ export function developerGraphRoutes(ctx: AppContext) {
     } catch {
       return metaError(c, 502, 2, "Service temporarily unavailable - Meta sent an unexpected answer.");
     }
-    return { status: res.status, json };
+    return { status: res.status, json: stripMetaTokens(json) as Record<string, unknown> };
   }
 
   app.post("/:version/:id/messages", async (c) => {

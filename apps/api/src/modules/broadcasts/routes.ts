@@ -295,7 +295,12 @@ export function broadcastRoutes(ctx: AppContext) {
               purpose: schema.messageTemplate.purpose,
             })
             .from(schema.messageTemplate)
-            .where(eq(schema.messageTemplate.id, bc.content.templateId))
+            .where(
+              and(
+                eq(schema.messageTemplate.id, bc.content.templateId),
+                eq(schema.messageTemplate.organizationId, bc.organizationId),
+              ),
+            )
             .limit(1)
         : [];
     // People waiting to be tried again after Meta held them back.
@@ -326,7 +331,12 @@ export function broadcastRoutes(ctx: AppContext) {
       ? await ctx.db
           .select({ id: schema.messageTemplate.id, name: schema.messageTemplate.name })
           .from(schema.messageTemplate)
-          .where(inArray(schema.messageTemplate.id, templateIds))
+          .where(
+            and(
+              inArray(schema.messageTemplate.id, templateIds),
+              eq(schema.messageTemplate.organizationId, bc.organizationId),
+            ),
+          )
       : [];
     const related = await ctx.db
       .select({
@@ -547,7 +557,12 @@ export function broadcastRoutes(ctx: AppContext) {
         ? await ctx.db
             .select()
             .from(schema.messageTemplate)
-            .where(eq(schema.messageTemplate.id, bc.content.templateId))
+            .where(
+              and(
+                eq(schema.messageTemplate.id, bc.content.templateId),
+                eq(schema.messageTemplate.organizationId, bc.organizationId),
+              ),
+            )
             .limit(1)
         : [];
     const marketing = template ? template.purpose === "marketing" : true;
@@ -1075,13 +1090,14 @@ export function broadcastRoutes(ctx: AppContext) {
  * Broadcasts waiting to start that use a list (deleting it would break them). Started ones don't
  * count: their audience is already frozen.
  */
-export async function broadcastsUsingList(ctx: AppContext, listId: string) {
+export async function broadcastsUsingList(ctx: AppContext, orgId: string, listId: string) {
   const b = schema.broadcast;
   return ctx.db
     .select({ id: b.id, name: b.name, status: b.status })
     .from(b)
     .where(
       and(
+        eq(b.organizationId, orgId),
         inArray(b.status, ["scheduled", "draft"]),
         isNull(b.startedAt),
         sql`(${b.audience} -> 'listIds') ? ${listId} or (${b.audience} -> 'excludeListIds') ? ${listId}`,

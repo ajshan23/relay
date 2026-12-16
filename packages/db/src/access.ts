@@ -118,6 +118,12 @@ export async function ensureBuiltInRoles(
 export async function applyInvitationGrants(db: Db, invitationId: string, userId: string) {
   const rows = await db.select().from(invitationGrant).where(eq(invitationGrant.invitationId, invitationId));
   if (!rows.length) return;
+  // Replace, don't stack: if this user still has grants in the org (e.g. they left and were re-invited
+  // with a smaller role), clear them first so old access can't come back on re-invite.
+  const orgId = (rows[0] as (typeof rows)[number]).organizationId;
+  await db
+    .delete(memberGrant)
+    .where(and(eq(memberGrant.userId, userId), eq(memberGrant.organizationId, orgId)));
   await db.insert(memberGrant).values(
     rows.map((g) => ({
       id: newId("memberGrant"),

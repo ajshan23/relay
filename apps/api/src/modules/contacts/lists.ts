@@ -195,7 +195,7 @@ export function contactListRoutes(ctx: AppContext) {
     const access = c2.var.access;
     if (!canIn(c2, "contacts.edit")) return fail(c2, 403, "forbidden");
     // A broadcast scheduled to start from this list would have nobody to send to.
-    const using = (await broadcastsUsingList(ctx, c2.req.param("id"))).filter(
+    const using = (await broadcastsUsingList(ctx, access.orgId, c2.req.param("id"))).filter(
       (x) => x.status === "scheduled",
     );
     if (using.length)

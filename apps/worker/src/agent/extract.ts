@@ -1,4 +1,7 @@
-import { assertPublicUrl, isPrivateAddress } from "@relay/core/net";
+import { assertPublicUrl, isPrivateAddress, publicFetch } from "@relay/core/net";
+
+/** fetch that refuses to connect to the server's own network, even after a redirect or DNS change. */
+const safeFetch = publicFetch();
 
 /*
  * Turning a knowledge source into plain text: PDF and Word files, text files, and one web page.
@@ -37,7 +40,7 @@ export { assertPublicUrl, isPrivateAddress };
 export async function pageText(raw: string): Promise<{ title: string; text: string }> {
   let url = await assertPublicUrl(raw);
   for (let hop = 0; hop < 4; hop++) {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       redirect: "manual",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: { "user-agent": "RelayKnowledgeBot/1.0", accept: "text/html,text/plain;q=0.9" },
@@ -67,7 +70,7 @@ export async function fetchPublicFile(
 ): Promise<{ bytes: Uint8Array; contentType: string }> {
   let url = await assertPublicUrl(raw);
   for (let hop = 0; hop < 4; hop++) {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       redirect: "manual",
       signal: AbortSignal.timeout(30_000),
       headers: { "user-agent": "RelayCatalogBot/1.0", accept: "image/*,video/*,audio/*,application/pdf" },

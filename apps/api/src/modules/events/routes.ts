@@ -108,7 +108,10 @@ export function eventRoutes(ctx: AppContext) {
       let queue = Promise.resolve();
 
       const allowed = async (event: InboxEvent) => {
-        const now = (await reach.access(access)) ?? access;
+        // Re-read access each time; null means they've been removed, so the stream goes quiet rather
+        // than falling back to the access they had when they connected.
+        const now = await reach.access(access);
+        if (!now) return false;
         if (event.type === "template.updated") return canAnywhere(now, "templates.view");
         if (event.type === "conversation.read" && event.userId !== access.userId) return false;
         // A mention is for the person mentioned only.
@@ -167,7 +170,8 @@ export function eventRoutes(ctx: AppContext) {
   async function reachable(access: AccessEnv["Variables"]["access"], conversationId: string) {
     const info = await chat(conversationId, 60_000);
     if (!info || info.orgId !== access.orgId) return null;
-    const now = (await reach.access(access)) ?? access;
+    const now = await reach.access(access);
+    if (!now) return null;
     return canSeeChat(now, info) ? info : null;
   }
 

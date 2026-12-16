@@ -49,7 +49,28 @@ const FREE_MAILBOXES = new Set([
   "rediffmail.com",
 ]);
 
-function checkFromAddress(value: string | null | undefined): { address: string | null } | { error: string } {
+/** Relay's own mail/app domains, already verified in the shared SES account. A tenant must not claim
+ * one: SES would show it "verified" at once, letting them send as Relay (or another tenant's inbox)
+ * and, if its MX points at SES, receive that domain's mail. Matches the domain, its subdomains, and
+ * its parents. */
+function reservedDomains(ctx: AppContext): string[] {
+  const list: string[] = [registry().ses.config.inboundDomain];
+  try {
+    list.push(new URL(ctx.config.WEB_URL).hostname.toLowerCase());
+  } catch {}
+  const fromEmail = normalizeEmail(ctx.config.EMAIL_FROM.replace(/^.*<([^>]+)>.*$/, "$1"));
+  if (fromEmail) list.push(emailDomain(fromEmail));
+  return [...new Set(list.filter(Boolean))];
+}
+
+function isReserved(domain: string, reserved: string[]): boolean {
+  return reserved.some((r) => domain === r || domain.endsWith(`.${r}`) || r.endsWith(`.${domain}`));
+}
+
+function checkFromAddress(
+  value: string | null | undefined,
+  reserved: string[],
+): { address: string | null } | { error: string } {
   if (!value) return { address: null };
   const address = normalizeEmail(value);
   if (!address) return { error: "That isn't an email address." };
@@ -58,12 +79,15 @@ function checkFromAddress(value: string | null | undefined): { address: string |
       error:
         "Use an address on your own domain (like support@yourshop.com). Gmail, Outlook and other free addresses can't send through Relay.",
     };
+  if (isReserved(emailDomain(address), reserved))
+    return { error: "That domain can't be used here. Use an address on your own domain." };
   return { address };
 }
 
 export function emailChannelRoutes(ctx: AppContext) {
   const app = new Hono<AccessEnv & BranchEnv>();
   const ca = schema.channelAccount;
+  const reserved = reservedDomains(ctx);
 
   app.post("/", requireBranch(ctx), async (c) => {
     const access = c.var.access;
@@ -73,7 +97,7 @@ export function emailChannelRoutes(ctx: AppContext) {
     if (!key) return fail(c, 503, "not_configured", "CHANNEL_SECRET_KEY is not set on the server.");
     const parsed = await parseBody(c, createBody);
     if ("error" in parsed) return parsed.error;
-    const from = checkFromAddress(parsed.data.fromAddress);
+    const from = checkFromAddress(parsed.data.fromAddress, reserved);
     if ("error" in from) return fail(c, 422, "invalid_from", from.error);
     const takenCreate = from.address ? await addressTaken(ctx, access.orgId, from.address, null) : null;
     if (takenCreate) return fail(c, 409, "address_taken", takenCreate);
@@ -135,7 +159,7 @@ export function emailChannelRoutes(ctx: AppContext) {
     if (body.fromName !== undefined) meta.fromName = body.fromName;
     if (body.signature !== undefined) meta.signature = body.signature?.trim() || null;
     if (body.fromAddress !== undefined) {
-      const from = checkFromAddress(body.fromAddress);
+      const from = checkFromAddress(body.fromAddress, reserved);
       if ("error" in from) return fail(c, 422, "invalid_from", from.error);
       const taken = from.address ? await addressTaken(ctx, access.orgId, from.address, account.id) : null;
       if (taken) return fail(c, 409, "address_taken", taken);
