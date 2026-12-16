@@ -49,6 +49,7 @@ import {
   useTemplate,
   useTemplates,
 } from "./queries";
+import { RefreshStatus } from "./refresh-status";
 import { useReviewToasts } from "./templates-list";
 
 /** Used for checks before any channel with templates is connected. */
@@ -915,6 +916,7 @@ function StatusBanner({ template, estimate }: { template: Template; estimate: st
           ))}
         </div>
       </div>
+      <RefreshStatus template={template} />
     </div>
   );
 }

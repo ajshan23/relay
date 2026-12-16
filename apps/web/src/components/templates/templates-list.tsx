@@ -24,6 +24,7 @@ import { ApiError } from "@/lib/api";
 import { LibraryCards } from "./library";
 import { ChannelStatus, previewLine } from "./parts";
 import { type Template, useTemplateActions, useTemplates } from "./queries";
+import { RefreshStatus } from "./refresh-status";
 
 type Filter = "all" | "ready" | "in_review" | "needs_changes" | "draft";
 
@@ -236,7 +237,7 @@ export function TemplatesList() {
       ) : (
         <ul className="flex flex-col divide-y rounded-lg border bg-card">
           {shown.map((t) => (
-            <li key={t.id} className="group relative flex items-start gap-4 px-4 py-3.5 hover:bg-muted/40">
+            <li key={t.id} className="group relative flex items-start gap-2 px-4 py-3.5 hover:bg-muted/40">
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
                   <Link
@@ -260,6 +261,7 @@ export function TemplatesList() {
                   )}
                 </div>
               </div>
+              <RefreshStatus template={t} compact />
               {canManage ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>

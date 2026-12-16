@@ -145,6 +145,16 @@ export function useTemplateActions() {
   };
 }
 
+/** Asks the channels where a template stands now. `earlier`: they still have the version before the last change. */
+export function useRefreshStatus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<{ template: Template; earlier: boolean }>(`/templates/${id}/refresh`, { method: "POST" }),
+    onSettled: () => qc.invalidateQueries({ queryKey: templateKeys.all }),
+  });
+}
+
 export function uploadHeaderFile(file: File) {
   const form = new FormData();
   form.set("use", "template");

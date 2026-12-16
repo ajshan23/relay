@@ -390,12 +390,12 @@ export async function findWhatsAppTemplate(graph: GraphClient, waba: Waba, name:
 }
 
 /**
- * Whether Meta's copy already reads like this one (examples aside). False when that can't be told: a
+ * Whether Meta's copy already reads like this one (examples aside). Null when that can't be told: a
  * picture, video or file header may be a new file, and Meta writes authentication text itself.
  */
-function sameComponents(theirs: MetaComponent[] | undefined, t: TemplateDefinition) {
+function sameComponents(theirs: MetaComponent[] | undefined, t: TemplateDefinition): boolean | null {
   const media = t.content.header && t.content.header.kind !== "text";
-  if (!theirs || media || t.purpose === "login") return false;
+  if (!theirs || media || t.purpose === "login") return null;
   const plain = (parts: MetaComponent[]) =>
     JSON.stringify(
       ["HEADER", "BODY", "FOOTER", "BUTTONS"].map((type) => {
@@ -407,7 +407,7 @@ function sameComponents(theirs: MetaComponent[] | undefined, t: TemplateDefiniti
           b.url ?? "",
           (b.phone_number ?? "").replace(/\D/g, ""),
         ]);
-        return [c.text ?? "", buttons];
+        return [(c.text ?? "").replace(/\r\n/g, "\n").trim(), buttons];
       }),
     );
   return plain(theirs) === plain(buildWhatsAppTemplate(t).components as MetaComponent[]);
@@ -448,6 +448,25 @@ export async function updateWhatsAppTemplate(
   const { name: _name, language: _language, ...edit } = buildWhatsAppTemplate(t, handle);
   await graph.request("POST", templateId, accessToken, edit, { timeoutMs: 60_000 });
   return { status: "in_review" };
+}
+
+/** How a template stands at Meta right now, and whether the text there is this one (null: can't tell). */
+export async function checkWhatsAppTemplate(
+  graph: GraphClient,
+  accessToken: string,
+  templateId: string,
+  t: TemplateDefinition,
+): Promise<{ status: TemplateStatus; reason: string | null; same: boolean | null }> {
+  const now = await graph.request<{
+    status?: string;
+    rejected_reason?: string;
+    components?: MetaComponent[];
+  }>("GET", `${templateId}?fields=status,rejected_reason,components`, accessToken);
+  return {
+    status: whatsappTemplateStatus(now.status),
+    reason: whatsappReason(now.rejected_reason),
+    same: sameComponents(now.components, t),
+  };
 }
 
 export async function deleteWhatsAppTemplate(

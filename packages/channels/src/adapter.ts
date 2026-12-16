@@ -31,6 +31,7 @@ import {
   subscribeWhatsAppAccount,
 } from "./whatsapp/send";
 import {
+  checkWhatsAppTemplate,
   deleteWhatsAppTemplate,
   listWhatsAppTemplates,
   submitWhatsAppTemplate,
@@ -109,6 +110,12 @@ export type TemplateAdapter = {
     template: TemplateDefinition,
     headerFile?: HeaderFile | null,
   ): Promise<{ status: TemplateStatus }>;
+  /** Asks the channel where a published template stands now, and whether its text there is this one. */
+  check(
+    account: AccountRef,
+    externalId: string,
+    template: TemplateDefinition,
+  ): Promise<{ status: TemplateStatus; reason: string | null; same: boolean | null }>;
   remove(account: AccountRef, externalId: string, slug: string): Promise<void>;
   /** Templates that already exist on the channel (made elsewhere), to import. */
   list(
@@ -246,6 +253,7 @@ function whatsappAdapter(graphConfig: GraphConfig): ChannelAdapter {
       submit: (account, t, file) => submitWhatsAppTemplate(graph, waba(account), t, file),
       update: (account, id, t, file) =>
         updateWhatsAppTemplate(graph, account.credentials.accessToken, id, t, file),
+      check: (account, id, t) => checkWhatsAppTemplate(graph, account.credentials.accessToken, id, t),
       remove: (account, id, slug) => deleteWhatsAppTemplate(graph, waba(account), id, slug),
       list: (account) => listWhatsAppTemplates(graph, waba(account)),
     },

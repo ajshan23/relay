@@ -743,6 +743,8 @@ app.post("/_echo", async (c) => {
 app.get("/:version/:id", (c) => {
   const s = signupPhones.get(c.req.param("id"));
   if (s) return c.json(fakePhone(s, registered.has(s.phoneId)));
+  const template = templates.get(c.req.param("id"));
+  if (template) return c.json(template);
   return c.json({
     id: c.req.param("id"),
     display_phone_number: "+1 555 000 9999",

@@ -6,13 +6,14 @@ import {
   checkTemplate,
   slugify,
   type TemplateContent,
+  type TemplateDefinition,
   type TemplateLimits,
   templateVariables,
 } from "@relay/core/templates";
 import { and, asc, eq, inArray, isNotNull, schema, sql } from "@relay/db";
 import { Hono } from "hono";
 import { z } from "zod";
-import { accountRef, channels } from "../../channels";
+import { accountRef, channels, providerFailure } from "../../channels";
 import type { AppContext } from "../../context";
 import { enqueue } from "../../lib/enqueue";
 import { requireSession } from "../auth/session";
@@ -400,6 +401,82 @@ export function templateRoutes(ctx: AppContext) {
       return c.json({ error: "not_published", message: result.error, issues: result.issues ?? [] }, 422);
     const [one] = await withChannels([t]);
     return c.json({ template: one });
+  });
+
+  /**
+   * Asks each channel where the template stands now, for when its own news (a webhook) is late or got
+   * lost. Anyone who sees the template may ask; nothing changes on the channel.
+   */
+  app.post("/:id/refresh", async (c) => {
+    const access = c.var.access;
+    const t = await findTemplate(access.orgId, c.req.param("id"));
+    if (!t || !(await mayTouch(access, "templates.view", t.id))) return fail(c, 404, "not_found");
+    const copies = await ctx.db
+      .select({ copy: schema.templateChannel, account: schema.channelAccount })
+      .from(schema.templateChannel)
+      .innerJoin(schema.channelAccount, eq(schema.channelAccount.id, schema.templateChannel.channelAccountId))
+      .where(and(eq(schema.templateChannel.templateId, t.id), isNotNull(schema.templateChannel.externalId)));
+    // Numbers that share templates share the channel's id: ask once.
+    const byId = new Map<string, typeof copies>();
+    for (const x of copies) {
+      const id = x.copy.externalId as string;
+      byId.set(id, [...(byId.get(id) ?? []), x]);
+    }
+    if (!byId.size) return fail(c, 409, "not_published", "This template hasn't reached a channel yet.");
+    const definition: TemplateDefinition = {
+      slug: t.slug,
+      language: t.language,
+      purpose: t.purpose as TemplateDefinition["purpose"],
+      content: t.content as unknown as TemplateContent,
+      variables: t.variables,
+    };
+    /** The channel still has the version from before the last change here. */
+    let earlier = false;
+    for (const [externalId, group] of byId) {
+      const first = group.find((x) => onNumber(access, "templates.view", x.account));
+      const adapter = first ? channels().get(first.account.type) : null;
+      if (!first || !adapter?.templates) continue;
+      let now: Awaited<ReturnType<typeof adapter.templates.check>>;
+      try {
+        now = await adapter.templates.check(accountRef(first.account), externalId, definition);
+      } catch (err) {
+        const answer = providerFailure(c, err);
+        if (answer) return answer;
+        throw err;
+      }
+      const at = new Date();
+      for (const { copy } of group) {
+        // A change that is still on its way, or that the channel refused, isn't there yet: the approved
+        // version is the old one, so this one must not turn ready.
+        const refused = !!copy.error && now.same !== true;
+        const onItsWay = copy.status === "in_review" && now.same === false;
+        if (now.status === "ready" && (refused || onItsWay)) {
+          earlier = true;
+          continue;
+        }
+        const decided = now.status === "ready" || now.status === "needs_changes";
+        await ctx.db
+          .update(schema.templateChannel)
+          .set({
+            status: now.status,
+            reason: now.status === "ready" || now.status === "in_review" ? null : now.reason,
+            error: null,
+            ...(decided && copy.status !== now.status ? { decidedAt: at } : {}),
+            updatedAt: at,
+          })
+          // Only if nothing (a webhook, a new save) changed it while we asked. Postgres keeps
+          // microseconds and a JS date doesn't, so compare to the millisecond.
+          .where(
+            and(
+              eq(schema.templateChannel.id, copy.id),
+              sql`date_trunc('milliseconds', ${schema.templateChannel.updatedAt}) = ${copy.updatedAt.toISOString()}::timestamp`,
+            ),
+          );
+      }
+    }
+    await announce(access.orgId, t.id);
+    const [one] = await withChannels([t]);
+    return c.json({ template: one, earlier });
   });
 
   app.post("/:id/duplicate", async (c) => {
