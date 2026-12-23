@@ -6,10 +6,11 @@ import {
   type Recipient,
 } from "@relay/channels";
 import { fileStorage, publishInboxEvent } from "@relay/core";
+import { createBatcher } from "@relay/core/batch";
 import { and, type createDb, eq, inArray, schema, sql } from "@relay/db";
 import { DelayedError, type Job, UnrecoverableError } from "bullmq";
 import type { Redis } from "ioredis";
-import { perSecondFor, takeSend } from "./rate";
+import { perSecondFor, slowDown, takeSend } from "./rate";
 import { accountRef, channels } from "./registry";
 
 type Db = ReturnType<typeof createDb>["db"];
@@ -23,15 +24,94 @@ export type OutboxJob = { messageId: string };
  */
 const mediaTypes = new Set(["image", "video", "audio", "document", "sticker"]);
 
+type Account = typeof schema.channelAccount.$inferSelect;
+type UploadFile = typeof schema.attachment.$inferSelect & { storageKey: string };
+
+/** Meta's "this number sends too fast" (130429), and its limits for the whole account or app. */
+const TOO_FAST = new Set([130429, 80007, 4]);
+/** A message kept waiting by those this long is given up instead. */
+const TOO_FAST_FOR_MS = 10 * 60_000;
+
 export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
   const storage = fileStorage();
+
+  // Dozens of messages are sent at once: what each needs from the database is asked and saved in groups.
+  const load = createBatcher(
+    async (ids: string[]) => {
+      const rows = await db
+        .select({
+          message: schema.message,
+          account: schema.channelAccount,
+          conversation: schema.conversation,
+          identity: schema.contactIdentity,
+          group: schema.channelGroup,
+          broadcastStatus: schema.broadcast.status,
+        })
+        .from(schema.message)
+        .innerJoin(schema.conversation, eq(schema.conversation.id, schema.message.conversationId))
+        .innerJoin(schema.channelAccount, eq(schema.channelAccount.id, schema.message.channelAccountId))
+        // A direct chat has a customer identity; a group chat has a group.
+        .leftJoin(
+          schema.contactIdentity,
+          eq(schema.contactIdentity.id, schema.conversation.contactIdentityId),
+        )
+        .leftJoin(schema.channelGroup, eq(schema.channelGroup.id, schema.conversation.groupId))
+        .leftJoin(schema.broadcast, eq(schema.broadcast.id, schema.message.broadcastId))
+        .where(inArray(schema.message.id, ids));
+      const byId = new Map(rows.map((r) => [r.message.id, r]));
+      return ids.map((id) => byId.get(id) ?? null);
+    },
+    { max: 50, parallel: 2 },
+  );
+  /** Queued → sending, by the update itself: of two jobs for one message only the first gets true. */
+  const claim = createBatcher(
+    async (ids: string[]) => {
+      const rows = await db
+        .update(schema.message)
+        .set({ status: "sending" })
+        .where(and(inArray(schema.message.id, ids), eq(schema.message.status, "queued")))
+        .returning({ id: schema.message.id });
+      const claimed = new Set(rows.map((r) => r.id));
+      return ids.map((id) => claimed.delete(id));
+    },
+    // Asked again after a lost connection it would say "not yours" to messages it did claim. Failing the
+    // jobs instead lets their next try see what happened.
+    { alone: false },
+  );
+  const saveAccepted = createBatcher(async (sent: { id: string; ext: string }[]) => {
+    // A status webhook may already have moved it further; only step up from queued/sending.
+    // Rows are taken in the same order as receipts.ts does, so the two never wait for each other.
+    await db.execute(sql`
+      with s as (
+        select * from jsonb_to_recordset(${JSON.stringify(sent)}::jsonb) as x(id text, ext text)
+      ), locked as (
+        select m.id from message m where m.id in (select id from s) order by m.id for no key update
+      )
+      update message m set
+        external_id = coalesce(m.external_id, s.ext),
+        status = case when m.status in ('queued', 'sending') then 'accepted'::message_status else m.status end,
+        accepted_at = now() at time zone 'utc',
+        error = null
+      from s where m.id = s.id and m.id in (select id from locked)`);
+    return sent;
+  });
 
   /**
    * Hands a stored file to a channel number once and reuses the channel's media id for later sends
    * from that number (WhatsApp keeps media 30 days; reused for 25). A broadcast uploads its file once
    * per number, not once per recipient. Files from before stored_file upload as before.
    */
-  async function uploadOnce(
+  async function uploadOnce(file: UploadFile, adapter: ChannelAdapter, account: Account) {
+    if (!file.fileId) return uploadNow(file, adapter, account);
+    // A broadcast's first messages all need its picture at the same moment: one upload serves them.
+    const key = `${file.fileId}:${account.id}`;
+    const running = uploads.get(key) ?? uploadNow(file, adapter, account).finally(() => uploads.delete(key));
+    uploads.set(key, running);
+    return running;
+  }
+  const uploads = new Map<string, Promise<string>>();
+
+  async function uploadNow(
     file: typeof schema.attachment.$inferSelect & { storageKey: string },
     adapter: ChannelAdapter,
     account: typeof schema.channelAccount.$inferSelect,
@@ -144,16 +224,7 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
   async function recordAccepted(messageId: string, externalId: string) {
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        // A status webhook may already have moved it further; only step up from queued/sending.
-        await db
-          .update(schema.message)
-          .set({
-            externalId: sql`coalesce(${schema.message.externalId}, ${externalId})`,
-            status: sql`case when ${schema.message.status} in ('queued', 'sending') then 'accepted'::message_status else ${schema.message.status} end`,
-            acceptedAt: new Date(),
-            error: null,
-          })
-          .where(eq(schema.message.id, messageId));
+        await saveAccepted({ id: messageId, ext: externalId });
         return;
       } catch (err) {
         if (attempt === 3) {
@@ -179,55 +250,34 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
     }
   }
 
+  type Row = NonNullable<Awaited<ReturnType<typeof load>>>;
+
   /** Tells open inboxes the message changed (accepted, failed). */
-  async function announce(messageId: string) {
-    const [row] = await db
-      .select({
-        conversationId: schema.message.conversationId,
-        organizationId: schema.conversation.organizationId,
-        branchId: schema.conversation.branchId,
-        broadcastId: schema.message.broadcastId,
-      })
-      .from(schema.message)
-      .innerJoin(schema.conversation, eq(schema.conversation.id, schema.message.conversationId))
-      .where(eq(schema.message.id, messageId))
-      .limit(1);
+  async function announce({ message, conversation }: Row) {
     // Broadcast messages land quietly: no live event for each of thousands of sends.
-    if (row && !row.broadcastId)
-      await publishInboxEvent(redis, row.organizationId, {
-        type: "message.updated",
-        conversationId: row.conversationId,
-        branchId: row.branchId,
-        messageId,
-      });
+    if (message.broadcastId) return;
+    await publishInboxEvent(redis, conversation.organizationId, {
+      type: "message.updated",
+      conversationId: conversation.id,
+      branchId: conversation.branchId,
+      messageId: message.id,
+    });
   }
 
   return async function sendAndAnnounce(job: Job<OutboxJob>, token?: string) {
+    const row = await load(job.data.messageId);
+    if (!row) return;
     try {
-      return await sendOutbound(job, token);
-    } finally {
-      await announce(job.data.messageId);
+      await sendOutbound(row, job, token);
+    } catch (err) {
+      // Put back for a moment: nothing to show.
+      if (!(err instanceof DelayedError)) await announce(row);
+      throw err;
     }
+    await announce(row);
   };
 
-  async function sendOutbound(job: Job<OutboxJob>, token?: string) {
-    const [row] = await db
-      .select({
-        message: schema.message,
-        account: schema.channelAccount,
-        conversation: schema.conversation,
-        identity: schema.contactIdentity,
-        group: schema.channelGroup,
-      })
-      .from(schema.message)
-      .innerJoin(schema.conversation, eq(schema.conversation.id, schema.message.conversationId))
-      .innerJoin(schema.channelAccount, eq(schema.channelAccount.id, schema.message.channelAccountId))
-      // A direct chat has a customer identity; a group chat has a group.
-      .leftJoin(schema.contactIdentity, eq(schema.contactIdentity.id, schema.conversation.contactIdentityId))
-      .leftJoin(schema.channelGroup, eq(schema.channelGroup.id, schema.conversation.groupId))
-      .where(eq(schema.message.id, job.data.messageId))
-      .limit(1);
-    if (!row) return;
+  async function sendOutbound(row: Row, job: Job<OutboxJob>, token?: string) {
     const { message, account, conversation, identity, group } = row;
     if (message.status !== "queued" && message.status !== "sending") return; // Already sent or given up.
     // "sending" on arrival means an earlier attempt reached the send call and did not finish
@@ -242,18 +292,13 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
 
     // A broadcast paused or stopped since this was queued: don't send it.
     if (message.broadcastId) {
-      const [bc] = await db
-        .select({ status: schema.broadcast.status })
-        .from(schema.broadcast)
-        .where(eq(schema.broadcast.id, message.broadcastId))
-        .limit(1);
-      if (bc?.status !== "sending") {
+      if (row.broadcastStatus !== "sending") {
         const r = schema.broadcastRecipient;
         await db.transaction(async (tx) => {
           await tx
             .update(r)
             .set(
-              bc?.status === "paused"
+              row.broadcastStatus === "paused"
                 ? { status: "pending", messageId: null, updatedAt: new Date() }
                 : { status: "skipped", skipReason: "stopped", messageId: null, updatedAt: new Date() },
             )
@@ -442,13 +487,8 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
     }
 
     await throttle(job, account, !!message.broadcastId, token);
-    // Claimed by the update itself: if two jobs for one message ever run together, only one sends it.
-    const [claimed] = await db
-      .update(schema.message)
-      .set({ status: "sending" })
-      .where(and(eq(schema.message.id, message.id), eq(schema.message.status, "queued")))
-      .returning({ id: schema.message.id });
-    if (!claimed) return;
+    // If two jobs for one message ever run together, only one sends it.
+    if (!(await claim(message.id))) return;
 
     const content = message.content as {
       type: string;
@@ -563,6 +603,21 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
               updatedAt: new Date(),
             })
             .where(eq(schema.channelAccount.id, account.id));
+        }
+        // Too fast: the whole number slows down, and this message waits its turn again. That's nobody's
+        // failure, so it doesn't use up the message's tries.
+        if (err.code !== undefined && TOO_FAST.has(err.code) && token) {
+          await slowDown(redis, account.id);
+          // Broadcasts plan fewer messages for this number meanwhile (broadcasts/engine.ts).
+          await redis.set(`bc:slow:${account.id}`, "1", "PX", 30_000);
+          if (Date.now() - job.timestamp < TOO_FAST_FOR_MS) {
+            await db
+              .update(schema.message)
+              .set({ status: "queued", error: detail })
+              .where(eq(schema.message.id, message.id));
+            await job.moveToDelayed(Date.now() + 1000 + Math.random() * 2000, token);
+            throw new DelayedError();
+          }
         }
         if (err.kind === "retryable" || err.kind === "rateLimited") {
           if (lastAttempt) await fail(message.id, detail);

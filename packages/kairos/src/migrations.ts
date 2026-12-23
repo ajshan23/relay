@@ -129,6 +129,59 @@ create table ${S}.worker (
 );
 `,
   },
+  {
+    // publish + start in one call, for messages that arrive by the hundred a second: the caller puts it in
+    // its own statement. Same steps and the same lock as client.ts; each statement in here sees what was
+    // committed before it. An error is returned, not raised, so it never undoes the caller's work.
+    version: 2,
+    sql: `
+create function ${S}.deliver(p jsonb) returns jsonb language plpgsql as $deliver$
+declare
+  v_event text;
+  v_matched text[] := '{}';
+  v_run text;
+begin
+  perform pg_advisory_xact_lock((p ->> 'lock')::bigint);
+  insert into ${S}.event (id, tenant_id, key, scope, payload, dedupe_key)
+  values (p ->> 'eventId', p ->> 'tenantId', p ->> 'key', p ->> 'scope', p -> 'payload', p ->> 'dedupeKey')
+  on conflict (tenant_id, dedupe_key) where dedupe_key is not null do nothing
+  returning id into v_event;
+  if v_event is not null then
+    with m as (
+      update ${S}.wait set status = 'matched', event_id = v_event, resolved_at = now()
+      where tenant_id = p ->> 'tenantId' and event_key = p ->> 'key' and scope = p ->> 'scope'
+        and status = 'open' and (filter is null or coalesce(p -> 'payload', 'null'::jsonb) @> filter)
+      returning run_id
+    ), w as (
+      update ${S}.wakeup set wake_at = now() where run_id in (select run_id from m)
+    )
+    select coalesce(array_agg(run_id), '{}') into v_matched from m;
+    if cardinality(v_matched) > 0 then
+      update ${S}.event set matched_runs = v_matched where id = v_event;
+    end if;
+  end if;
+  with ins as (
+    insert into ${S}.run (id, tenant_id, workflow, version, serial_key, status, input, idempotency_key, labels)
+    values (p ->> 'runId', p ->> 'tenantId', p ->> 'workflow', (p ->> 'version')::int, p ->> 'serialKey',
+      'queued', (p -> 'input') || jsonb_build_object('matched', to_jsonb(v_matched)), p ->> 'idempotencyKey',
+      coalesce(p -> 'labels', '{}'::jsonb))
+    on conflict (tenant_id, workflow, idempotency_key) where idempotency_key is not null do nothing
+    returning id
+  ), wk as (
+    insert into ${S}.wakeup (run_id, tenant_id, workflow, version, serial_key, priority, wake_at)
+    select id, p ->> 'tenantId', p ->> 'workflow', (p ->> 'version')::int, p ->> 'serialKey', 0, now() from ins
+  )
+  select id into v_run from ins;
+  if v_run is not null or cardinality(v_matched) > 0 then
+    perform pg_notify(p ->> 'channel', p ->> 'tenantId');
+  end if;
+  return jsonb_build_object('runId', v_run, 'matched', to_jsonb(v_matched));
+exception when others then
+  return jsonb_build_object('error', sqlerrm);
+end
+$deliver$;
+`,
+  },
 ];
 
 export const latestMigration = migrations.at(-1)?.version ?? 0;

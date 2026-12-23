@@ -13,6 +13,8 @@ export function isTransactionPooler(url: string): boolean {
 }
 
 export type DbOptions = {
+  /** Most connections at once. Default 10. All of Relay shares what Supabase's pooler has (about 15 on the smallest size). */
+  max?: number;
   /**
    * Seconds a query may wait for a connection and then run before it fails (the API, so a request
    * answers with an error instead of hanging). Unset: no limit (the worker's long jobs).
@@ -23,7 +25,7 @@ export type DbOptions = {
 export function createDb(url: string, opts: DbOptions = {}) {
   const pooler = isTransactionPooler(url);
   const sql = postgres(url, {
-    max: 10,
+    max: opts.max ?? 10,
     prepare: !pooler,
     // No pipelining through a transaction pooler: several queries sent back to back on one connection can be
     // routed to different database connections there, and the answers never come. On 2026-11-28 pages that

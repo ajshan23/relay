@@ -51,6 +51,10 @@ type Account = typeof schema.channelAccount.$inferSelect;
 
 const TICK_SECONDS = 10;
 const PREPARE_CHUNK = 5000;
+/** People whose messages are written with one statement. */
+const SEND_GROUP = 200;
+/** Emails a second until Amazon SES says how many this account may send. */
+const EMAIL_PER_SECOND = 14;
 /** Daily limit assumed until the channel reports one (the lowest tier). */
 const UNKNOWN_LIMIT = 250;
 const MAX_ATTEMPTS = 2;
@@ -447,6 +451,14 @@ export function createBroadcastEngine({
     return n;
   }
 
+  /** Messages a second for this account, less while the channel asks to slow down. */
+  async function speedOf(account: Account) {
+    const slow = await redis.get(`bc:slow:${account.id}`);
+    const perSecond =
+      account.type === "email" ? await emailPerSecond(EMAIL_PER_SECOND) : perSecondFor(account, true);
+    return perSecond * (slow ? 0.25 : 1);
+  }
+
   /** How many to claim this tick. */
   async function allowance(bc: Broadcast, account: Account) {
     const caps = channels().get(account.type)?.capabilities.broadcast;
@@ -498,45 +510,63 @@ export function createBroadcastEngine({
       dailyLimit === -1
         ? Number.POSITIVE_INFINITY
         : dailyLimit - (await portfolioUsed(bc.organizationId, account.type));
-    // The number's speed, minus a back-off when the channel asked to slow down.
-    const slow = await redis.get(`bc:slow:${account.id}`);
-    const perSecond =
-      account.type === "email" ? await emailPerSecond(caps.perSecond) : perSecondFor(account, true);
-    const speed = perSecond * TICK_SECONDS * (slow ? 0.25 : 1);
+    const speed = (await speedOf(account)) * TICK_SECONDS;
     return Math.max(0, Math.floor(Math.min(paced, room, speed, perDay - usedToday)));
   }
 
-  /** The customer's identity and chat on this channel, made if they never wrote (quiet: closed). */
-  async function chatFor(bc: Broadcast, account: Account, contactId: string, address: string) {
+  /**
+   * Each person's chat on this channel, by contact id; made if they never wrote (quiet: closed). People
+   * whose address belongs to somebody else here are left out.
+   */
+  async function chatsFor(bc: Broadcast, account: Account, people: { contactId: string; address: string }[]) {
     const ci = schema.contactIdentity;
-    let [identity] = await db
-      .select()
+    const cv = schema.conversation;
+    const chats = new Map<string, string>();
+    if (!people.length) return chats;
+    const isEmail = account.type === "email";
+    const scope = isEmail
+      ? "email"
+      : identityScope(
+          account.providerMeta,
+          String((account.providerMeta as { wabaId?: string }).wabaId ?? account.externalId),
+        );
+    const identities = new Map<string, { id: string; contactId: string }>();
+    const known = await db
+      .select({ id: ci.id, contactId: ci.contactId })
       .from(ci)
-      .where(and(eq(ci.contactId, contactId), eq(ci.channelType, account.type), eq(ci.branchId, bc.branchId)))
-      .limit(1);
-    if (!identity) {
-      const isEmail = account.type === "email";
-      const scope = isEmail
-        ? "email"
-        : identityScope(
-            account.providerMeta,
-            String((account.providerMeta as { wabaId?: string }).wabaId ?? account.externalId),
-          );
+      .where(
+        and(
+          inArray(
+            ci.contactId,
+            people.map((x) => x.contactId),
+          ),
+          eq(ci.channelType, account.type),
+          eq(ci.branchId, bc.branchId),
+        ),
+      )
+      .orderBy(ci.createdAt);
+    for (const x of known) if (!identities.has(x.contactId)) identities.set(x.contactId, x);
+
+    const missing = people.filter((x) => !identities.has(x.contactId));
+    if (missing.length) {
       await db
         .insert(ci)
-        .values({
-          id: newId("contactIdentity"),
-          organizationId: bc.organizationId,
-          contactId,
-          branchId: bc.branchId,
-          channelType: account.type,
-          scope,
-          externalId: address,
-          ...(isEmail ? { username: address } : { phone: address }),
-        })
+        .values(
+          missing.map(({ contactId, address }) => ({
+            id: newId("contactIdentity"),
+            organizationId: bc.organizationId,
+            contactId,
+            branchId: bc.branchId,
+            channelType: account.type,
+            scope,
+            externalId: address,
+            ...(isEmail ? { username: address } : { phone: address }),
+          })),
+        )
         .onConflictDoNothing();
-      [identity] = await db
-        .select()
+      // By address: someone else's insert, or an identity of another contact, may have been there first.
+      const rows = await db
+        .select({ id: ci.id, contactId: ci.contactId, externalId: ci.externalId })
         .from(ci)
         .where(
           and(
@@ -544,39 +574,140 @@ export function createBroadcastEngine({
             eq(ci.branchId, bc.branchId),
             eq(ci.channelType, account.type),
             eq(ci.scope, scope),
-            eq(ci.externalId, address),
+            inArray(
+              ci.externalId,
+              missing.map((x) => x.address),
+            ),
           ),
-        )
-        .limit(1);
+        );
+      const byAddress = new Map(rows.map((x) => [x.externalId, x]));
+      for (const x of missing) {
+        const identity = byAddress.get(x.address);
+        if (identity) identities.set(x.contactId, identity);
+      }
     }
-    if (!identity) return null;
-    const cv = schema.conversation;
-    await db
-      .insert(cv)
-      .values({
-        id: newId("conversation"),
-        organizationId: bc.organizationId,
-        branchId: bc.branchId,
-        channelAccountId: account.id,
-        kind: "direct",
-        contactId: identity.contactId,
-        contactIdentityId: identity.id,
-        // A broadcast never opens a chat; the customer's reply does.
-        status: "closed",
-      })
-      .onConflictDoNothing();
-    const [conversation] = await db
-      .select({ id: cv.id })
-      .from(cv)
-      .where(
-        and(
-          eq(cv.channelAccountId, account.id),
-          eq(cv.contactIdentityId, identity.id),
-          eq(cv.kind, "direct"),
-        ),
-      )
-      .limit(1);
-    return conversation ?? null;
+    if (!identities.size) return chats;
+
+    const all = [...new Map([...identities.values()].map((x) => [x.id, x])).values()];
+    const find = (ids: string[]) =>
+      db
+        .select({ id: cv.id, identityId: cv.contactIdentityId })
+        .from(cv)
+        .where(
+          and(eq(cv.channelAccountId, account.id), inArray(cv.contactIdentityId, ids), eq(cv.kind, "direct")),
+        );
+    const byIdentity = new Map((await find(all.map((x) => x.id))).map((x) => [x.identityId, x.id]));
+    const without = all.filter((x) => !byIdentity.has(x.id));
+    if (without.length) {
+      await db
+        .insert(cv)
+        .values(
+          without.map((x) => ({
+            id: newId("conversation"),
+            organizationId: bc.organizationId,
+            branchId: bc.branchId,
+            channelAccountId: account.id,
+            kind: "direct" as const,
+            contactId: x.contactId,
+            contactIdentityId: x.id,
+            // A broadcast never opens a chat; the customer's reply does.
+            status: "closed" as const,
+          })),
+        )
+        .onConflictDoNothing();
+      for (const x of await find(without.map((w) => w.id))) byIdentity.set(x.identityId, x.id);
+    }
+    for (const [contactId, identity] of identities) {
+      const chat = byIdentity.get(identity.id);
+      if (chat) chats.set(contactId, chat);
+    }
+    return chats;
+  }
+
+  type Claimed = { id: string; contact_id: string | null; address: string; variant: string | null };
+  type Ready = { rec: Claimed; contactId: string; content: Record<string, unknown> };
+
+  /**
+   * Writes and queues the messages of claimed people, a group at a time. `write` makes one person's
+   * message, or says why they are skipped. Queued spread over the time to the next tick, at the number's
+   * speed, so its messages don't all ask to go in the same second.
+   */
+  async function sendTo(
+    bc: Broadcast,
+    account: Account,
+    claimed: Claimed[],
+    perSecond: number,
+    as: { type: "template" | "email" },
+    write: (rec: Claimed) => { contactId: string; content: Record<string, unknown> } | { skip: string },
+  ) {
+    let queued = 0;
+    for (let from = 0; from < claimed.length; from += SEND_GROUP) {
+      const skipped = new Map<string, string[]>();
+      const skip = (id: string, reason: string) => skipped.set(reason, [...(skipped.get(reason) ?? []), id]);
+      const ready: Ready[] = [];
+      for (const rec of claimed.slice(from, from + SEND_GROUP)) {
+        const made = write(rec);
+        if ("skip" in made) skip(rec.id, made.skip);
+        else ready.push({ rec, ...made });
+      }
+      const chats = await chatsFor(
+        bc,
+        account,
+        ready.map((x) => ({ contactId: x.contactId, address: x.rec.address })),
+      );
+      const messages: (typeof schema.message.$inferInsert)[] = [];
+      const links: { id: string; message: string }[] = [];
+      for (const { rec, contactId, content } of ready) {
+        const conversationId = chats.get(contactId);
+        if (!conversationId) {
+          skip(rec.id, "no_address");
+          continue;
+        }
+        const id = newId("message");
+        messages.push({
+          id,
+          organizationId: bc.organizationId,
+          conversationId,
+          channelAccountId: account.id,
+          direction: "outbound",
+          senderType: "system",
+          senderUserId: bc.createdByUserId,
+          type: as.type,
+          content,
+          status: "queued",
+          sentAt: new Date(),
+          broadcastId: bc.id,
+        });
+        links.push({ id: rec.id, message: id });
+      }
+      for (const [reason, ids] of skipped)
+        await db
+          .update(r)
+          .set({ status: "skipped", skipReason: reason, updatedAt: new Date() })
+          .where(inArray(r.id, ids));
+      if (!messages.length) continue;
+      // The messages and the recipients' links to them are saved together; the jobs are queued after.
+      await db.transaction(async (tx) => {
+        await tx.insert(schema.message).values(messages);
+        await tx.execute(sql`
+          update broadcast_recipient r set message_id = l.message, updated_at = ${utcNow}
+          from jsonb_to_recordset(${JSON.stringify(links)}::jsonb) as l(id text, message text)
+          where r.id = l.id`);
+      });
+      await outbox.addBulk(
+        links.map(({ message }, i) => ({
+          name: "send",
+          data: { messageId: message },
+          opts: {
+            jobId: message,
+            ...outboxJobOptions,
+            delay: Math.floor(((queued + i) / Math.max(1, perSecond)) * 1000),
+          },
+        })),
+      );
+      queued += links.length;
+    }
+    return queued;
   }
 
   async function dispatch(bc: Broadcast, account: Account) {
@@ -584,12 +715,7 @@ export function createBroadcastEngine({
     if (n <= 0) return 0;
     // A/B: until a winner is picked only the two test groups go out.
     const waitForWinner = bc.test && !bc.winner ? sql`and (variant is null or variant <> 'rest')` : sql``;
-    const claimed = await db.execute<{
-      id: string;
-      contact_id: string | null;
-      address: string;
-      variant: string | null;
-    }>(sql`
+    const claimed = await db.execute<Claimed>(sql`
       update broadcast_recipient set status = 'queued', sent_at = ${utcNow}, updated_at = ${utcNow},
         attempts = attempts + 1
       where id in (
@@ -690,78 +816,25 @@ export function createBroadcastEngine({
         );
       for (const x of rows) if (x.id) live.add(x.id);
     }
-    const skip = (id: string, reason: string) =>
-      db.update(r).set({ status: "skipped", skipReason: reason, updatedAt: new Date() }).where(eq(r.id, id));
-
-    const queue: string[] = [];
-    for (const rec of claimed) {
+    return sendTo(bc, account, claimed, await speedOf(account), { type: "template" }, (rec) => {
       const contact = rec.contact_id ? contacts.get(rec.contact_id) : undefined;
-      if (!contact) {
-        await skip(rec.id, "contact_deleted");
-        continue;
-      }
+      if (!contact) return { skip: "contact_deleted" };
       const { key, spec } = variantOf(rec.variant);
-      if (!spec) {
-        await skip(rec.id, "unsupported");
-        continue;
-      }
+      if (!spec) return { skip: "unsupported" };
       const marketing = spec.template.purpose === "marketing";
-      if (marketing && optedOut.has(contact.id)) {
-        await skip(rec.id, "opted_out");
-        continue;
-      }
-      if (marketing && capped.has(contact.id)) {
-        await skip(rec.id, "frequency_cap");
-        continue;
-      }
-      if (live.has(contact.id)) {
-        await skip(rec.id, "in_live_chat");
-        continue;
-      }
+      if (marketing && optedOut.has(contact.id)) return { skip: "opted_out" };
+      if (marketing && capped.has(contact.id)) return { skip: "frequency_cap" };
+      if (live.has(contact.id)) return { skip: "in_live_chat" };
       const values = valuesFor(spec.values, spec.tc, contact);
-      if (!values) {
-        await skip(rec.id, "missing_value");
-        continue;
-      }
-      const chat = await chatFor(bc, account, contact.id, rec.address);
-      if (!chat) {
-        await skip(rec.id, "no_address");
-        continue;
-      }
-      const messageId = newId("message");
-      const messageContent = templateMessage(spec.template, spec.tc, values, {
-        broadcastName: bc.name,
-        ...(variants.size > 1 ? { variant: key } : {}),
-      });
-      // The message and the recipient's link to it are saved together; the job is queued after.
-      await db.transaction(async (tx) => {
-        await tx.insert(schema.message).values({
-          id: messageId,
-          organizationId: bc.organizationId,
-          conversationId: chat.id,
-          channelAccountId: account.id,
-          direction: "outbound",
-          senderType: "system",
-          senderUserId: bc.createdByUserId,
-          type: "template",
-          content: messageContent,
-          status: "queued",
-          sentAt: new Date(),
-          broadcastId: bc.id,
-        });
-        await tx.update(r).set({ messageId, updatedAt: new Date() }).where(eq(r.id, rec.id));
-      });
-      queue.push(messageId);
-    }
-    if (queue.length)
-      await outbox.addBulk(
-        queue.map((id) => ({
-          name: "send",
-          data: { messageId: id },
-          opts: { jobId: id, ...outboxJobOptions },
-        })),
-      );
-    return queue.length;
+      if (!values) return { skip: "missing_value" };
+      return {
+        contactId: contact.id,
+        content: templateMessage(spec.template, spec.tc, values, {
+          broadcastName: bc.name,
+          ...(variants.size > 1 ? { variant: key } : {}),
+        }),
+      };
+    });
   }
 
   /**
@@ -769,11 +842,7 @@ export function createBroadcastEngine({
    * and the List-Unsubscribe headers (Gmail and Outlook show their own Unsubscribe button). Everyone who
    * unsubscribed, bounced or complained is skipped: email broadcasts are always marketing.
    */
-  async function dispatchEmail(
-    bc: Broadcast,
-    account: Account,
-    claimed: { id: string; contact_id: string | null; address: string }[],
-  ) {
+  async function dispatchEmail(bc: Broadcast, account: Account, claimed: Claimed[]) {
     if (bc.content.kind !== "email") return 0;
     const content = bc.content;
     const contactIds = claimed.map((x) => x.contact_id).filter((x): x is string => !!x);
@@ -815,75 +884,30 @@ export function createBroadcastEngine({
         );
       for (const x of rows) if (x.id) live.add(x.id);
     }
-    const skip = (id: string, reason: string) =>
-      db.update(r).set({ status: "skipped", skipReason: reason, updatedAt: new Date() }).where(eq(r.id, id));
     const meta = account.providerMeta as Partial<EmailProviderMeta>;
     const sender = meta.fromName || account.displayName;
 
-    const queue: string[] = [];
-    for (const rec of claimed) {
+    return sendTo(bc, account, claimed, await speedOf(account), { type: "email" }, (rec) => {
       const contact = rec.contact_id ? contacts.get(rec.contact_id) : undefined;
-      if (!contact) {
-        await skip(rec.id, "contact_deleted");
-        continue;
-      }
-      if (optedOut.has(contact.id)) {
-        await skip(rec.id, "opted_out");
-        continue;
-      }
-      if (live.has(contact.id)) {
-        await skip(rec.id, "in_live_chat");
-        continue;
-      }
-      if (!email) {
-        await skip(rec.id, "unsupported");
-        continue;
-      }
-      const chat = await chatFor(bc, account, contact.id, rec.address);
-      if (!chat) {
-        await skip(rec.id, "no_address");
-        continue;
-      }
-      const messageContent = broadcastEmailContent({
-        subject: content.subject,
-        html: content.html,
-        contact,
-        address: rec.address,
-        channelAccountId: account.id,
-        sender,
-        broadcastName: bc.name,
-        webUrl: email.webUrl,
-        secret: email.secret,
-      });
-      const messageId = newId("message");
-      await db.transaction(async (tx) => {
-        await tx.insert(schema.message).values({
-          id: messageId,
-          organizationId: bc.organizationId,
-          conversationId: chat.id,
+      if (!contact) return { skip: "contact_deleted" };
+      if (optedOut.has(contact.id)) return { skip: "opted_out" };
+      if (live.has(contact.id)) return { skip: "in_live_chat" };
+      if (!email) return { skip: "unsupported" };
+      return {
+        contactId: contact.id,
+        content: broadcastEmailContent({
+          subject: content.subject,
+          html: content.html,
+          contact,
+          address: rec.address,
           channelAccountId: account.id,
-          direction: "outbound",
-          senderType: "system",
-          senderUserId: bc.createdByUserId,
-          type: "email",
-          content: messageContent,
-          status: "queued",
-          sentAt: new Date(),
-          broadcastId: bc.id,
-        });
-        await tx.update(r).set({ messageId, updatedAt: new Date() }).where(eq(r.id, rec.id));
-      });
-      queue.push(messageId);
-    }
-    if (queue.length)
-      await outbox.addBulk(
-        queue.map((id) => ({
-          name: "send",
-          data: { messageId: id },
-          opts: { jobId: id, ...outboxJobOptions },
-        })),
-      );
-    return queue.length;
+          sender,
+          broadcastName: bc.name,
+          webUrl: email.webUrl,
+          secret: email.secret,
+        }),
+      };
+    });
   }
 
   /* ------------------------------------------------------------------ A/B winner */

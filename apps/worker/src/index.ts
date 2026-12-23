@@ -50,14 +50,23 @@ import { createSystemHealth } from "./maintenance/system-health";
 
 const config = env();
 const connection = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
-const { db, sql } = createDb(config.DATABASE_URL);
+/*
+ * Two sets of database connections: messages (coming in, going out, automations) and everything else, so
+ * a big import or a broadcast being prepared never makes a reply wait for a free connection.
+ */
+const { db, sql } = createDb(config.DATABASE_URL, { max: 10 });
+const { db: background, sql: backgroundSql } = createDb(config.DATABASE_URL, { max: 5 });
 
 /* Emails: every email Relay sends is rendered and handed to the provider here, with retries. */
 const emailProvider = providerFromEnv();
-const emails = new Worker<EmailJob>(queues.emails, createEmailSender({ db, provider: emailProvider }), {
-  connection,
-  concurrency: 5,
-});
+const emails = new Worker<EmailJob>(
+  queues.emails,
+  createEmailSender({ db: background, provider: emailProvider }),
+  {
+    connection,
+    concurrency: 5,
+  },
+);
 emails.on("ready", () => console.log(`emails worker ready (provider: ${emailProvider.name})`));
 
 /* Automations run on Kairos (Postgres only): durable steps, waits for replies, delays. */
@@ -126,7 +135,7 @@ console.log(aiConfigured(config) ? "AI agent ready" : "AI agent off (no OPENAI_A
 const knowledge = new Worker<KnowledgeJob>(
   queues.knowledge,
   createKnowledgeProcessor({
-    db,
+    db: background,
     storage: fileStorage(),
     embed: aiConfigured(config) ? createEmbedder(config) : null,
   }),
@@ -136,13 +145,13 @@ knowledge.on("failed", (job, err) => console.warn(`knowledge ${job?.data.sourceI
 
 /* The catalogue: embed changed items (a branch at a time, batched) so Mira finds them by meaning. */
 const embedCatalog = createCatalogEmbedder({
-  db,
+  db: background,
   embed: aiConfigured(config) ? createEmbedder(config, { dimensions: catalogEmbeddingDimensions }) : null,
 });
 const catalogQueue = new Queue(queues.catalog, { connection });
 const catalogMediaQueue = new Queue(queues.catalogMedia, { connection });
 const importCatalog = createCatalogImporter({
-  db,
+  db: background,
   storage: fileStorage(),
   media: catalogMediaQueue,
   embedSoon: (organizationId, branchId) =>
@@ -189,11 +198,13 @@ const webhooks = new Worker<WebhookJob>(
     mediaQueue,
     redis: connection,
     onInbound: automations.onInbound,
+    inboundCall: automations.inboundCall,
     afterInbound: automations.kairos.nudge,
   }),
   {
     connection,
-    concurrency: 10,
+    // Jobs mostly wait for the database together (@relay/core/batch), so many at once cost few connections.
+    concurrency: 50,
   },
 );
 /*
@@ -218,8 +229,9 @@ if (!stopSesQueue) console.log("ses queue reader off (no SES_SQS_QUEUE_URL or SE
  * automations, the AI agent) and broadcasts, so a big broadcast never holds up a reply.
  */
 const sendOutbound = createOutboxProcessor({ db, redis: connection });
-const outbox = new Worker<OutboxJob>(queues.outbox, sendOutbound, { connection, concurrency: 20 });
-const outboxBulk = new Worker<OutboxJob>(queues.outboxBulk, sendOutbound, { connection, concurrency: 20 });
+// A send mostly waits for Meta to answer, so many run at once.
+const outbox = new Worker<OutboxJob>(queues.outbox, sendOutbound, { connection, concurrency: 60 });
+const outboxBulk = new Worker<OutboxJob>(queues.outboxBulk, sendOutbound, { connection, concurrency: 100 });
 for (const sender of [outbox, outboxBulk])
   sender.on("failed", (job, err) =>
     console.error(`send ${job?.data.messageId} failed (attempt ${job?.attemptsMade}): ${err.message}`),
@@ -235,10 +247,14 @@ signals.on("failed", (job, err) =>
 );
 
 /* After Embedded Signup: coexistence contact and history sync requests (see channels/onboarding.ts). */
-const onboarding = new Worker<OnboardingJob>(queues.onboarding, createOnboardingProcessor({ db }), {
-  connection,
-  concurrency: 5,
-});
+const onboarding = new Worker<OnboardingJob>(
+  queues.onboarding,
+  createOnboardingProcessor({ db: background }),
+  {
+    connection,
+    concurrency: 5,
+  },
+);
 onboarding.on("failed", (job, err) =>
   console.warn(
     `onboarding ${job?.name} ${job?.data.channelAccountId} (attempt ${job?.attemptsMade}): ${err.message}`,
@@ -297,7 +313,7 @@ void maintenanceQueue
   .catch((err) => console.error("maintenance scheduler", err));
 const templatesQueue = new Queue(queues.templates, { connection });
 async function checkTemplateReviews() {
-  const rows = await db
+  const rows = await background
     .selectDistinct({ id: schema.templateChannel.channelAccountId })
     .from(schema.templateChannel)
     .innerJoin(schema.channelAccount, eq(schema.channelAccount.id, schema.templateChannel.channelAccountId))
@@ -315,23 +331,23 @@ async function checkTemplateReviews() {
     );
   return { accounts: rows.length };
 }
-const wakeSnoozed = createSnoozeWaker({ db, redis: connection });
+const wakeSnoozed = createSnoozeWaker({ db: background, redis: connection });
 const webhookQueue = new Queue(queues.webhooks, { connection });
 const sweepOutbox = new Queue(queues.outbox, { connection });
 const requeueStuck = createRequeue({
-  db,
+  db: background,
   redis: connection,
   webhooks: webhookQueue,
   outbox: sweepOutbox,
   outboxJobOptions,
 });
-const sweepFiles = createFileSweep({ db, storage: fileStorage() });
-const settleCalls = createCallSweep({ db, redis: connection });
+const sweepFiles = createFileSweep({ db: background, storage: fileStorage() });
+const settleCalls = createCallSweep({ db: background, redis: connection });
 const maintenance = new Worker(
   queues.maintenance,
   async (job) => {
     if (job.name === "wake-snoozed") return wakeSnoozed();
-    if (job.name === "settle-credits") return settleCreditOverage(db);
+    if (job.name === "settle-credits") return settleCreditOverage(background);
     if (job.name === "check-template-reviews") return checkTemplateReviews();
     if (job.name === "sweep-files") return sweepFiles();
     if (job.name === "requeue-stuck") return requeueStuck();
@@ -349,7 +365,7 @@ maintenance.on("failed", (job, err) => console.error(`maintenance ${job?.name} f
 const calendarQueue = new Queue(queues.calendar, { connection });
 const meetingJobs = bookingCalendar
   ? createMeetingJobs({
-      db,
+      db: background,
       deps: bookingCalendar,
       webhookAddress: meetingWebhookAddress(config.WEB_URL),
       startRouter: (input, opts) => automations.kairos.start(automations.router, input, opts),
@@ -385,7 +401,7 @@ for (const [name, every] of [
     )
     .catch((err) => console.error("broadcast scheduler", err));
 const broadcastEngine = createBroadcastEngine({
-  db,
+  db: background,
   redis: connection,
   outbox: bulkQueue,
   email: { webUrl: config.WEB_URL, secret: config.BETTER_AUTH_SECRET },
@@ -400,15 +416,19 @@ broadcasts.on("failed", (job, err) => console.error(`broadcast ${job?.name} fail
 
 /* Small previews of stored images and video frames, for the chat. */
 const previewQueue = new Queue(queues.previews, { connection });
-const previews = new Worker(queues.previews, createPreviewProcessor({ db, storage: fileStorage() }), {
-  connection,
-  concurrency: 2,
-});
+const previews = new Worker(
+  queues.previews,
+  createPreviewProcessor({ db: background, storage: fileStorage() }),
+  {
+    connection,
+    concurrency: 2,
+  },
+);
 previews.on("failed", (job, err) => console.warn(`preview ${job?.data.fileId} failed: ${err.message}`));
 
 /* Catalogue gallery files: prepared for WhatsApp (photos resized, videos converted), one at a time per business. */
 const prepareCatalogMedia = createCatalogMediaProcessor({
-  db,
+  db: background,
   storage: fileStorage(),
   previews: previewQueue,
 });
@@ -419,7 +439,7 @@ const catalogMedia = new Worker<CatalogMediaJob>(
     "catalog-media",
     async (job) =>
       (
-        await db
+        await background
           .select({ org: schema.catalogMedia.organizationId })
           .from(schema.catalogMedia)
           .where(eq(schema.catalogMedia.id, job.data.mediaId))
@@ -434,10 +454,10 @@ catalogMedia.on("failed", (job, err) =>
 );
 
 /* Customer media: copied from Meta into our storage soon after arrival. */
-const downloadMedia = createMediaProcessor({ db, redis: connection, previewQueue });
+const downloadMedia = createMediaProcessor({ db: background, redis: connection, previewQueue });
 /* Recorded calls: WhatsApp's transcript is fetched and kept, then summarised by Claude (when a key is set). */
 const callFiles = createCallFiles({
-  db,
+  db: background,
   redis: connection,
   mediaQueue,
   callModel: anthropicKey(config) ? createModelCaller(config) : null,
@@ -480,7 +500,7 @@ webhooks.on("failed", (job, err) =>
 );
 
 /* Contact imports from Excel or CSV: one at a time, rows in order, a batch at a time. */
-const contactImports = new Worker<ImportJob>(queues.contacts, createImportProcessor({ db }), {
+const contactImports = new Worker<ImportJob>(queues.contacts, createImportProcessor({ db: background }), {
   connection,
   concurrency: 1,
 });
@@ -489,8 +509,8 @@ contactImports.on("failed", (job, err) =>
 );
 
 /* Contacts files: reading uploaded spreadsheets and writing exports, off the API's CPU. */
-const readFile = createReadProcessor({ db });
-const writeExport = createExportProcessor({ db, sql });
+const readFile = createReadProcessor({ db: background });
+const writeExport = createExportProcessor({ db: background, sql: backgroundSql });
 const contactFiles = new Worker(
   queues.contactFiles,
   async (job: Job) => {
@@ -507,7 +527,7 @@ contactFiles.on("failed", (job, err) =>
 /* Message templates: publishing to channels, removing, importing. */
 const templates = new Worker<TemplateJob>(
   queues.templates,
-  createTemplateProcessor({ db, redis: connection }),
+  createTemplateProcessor({ db: background, redis: connection }),
   {
     connection,
     concurrency: 5,
@@ -609,7 +629,7 @@ async function shutdown() {
     sweepOutbox.close(),
   ]);
   connection.disconnect();
-  await sql.end();
+  await Promise.all([sql.end(), backgroundSql.end()]);
   process.exit(0);
 }
 process.on("SIGINT", shutdown);

@@ -1,6 +1,7 @@
 import { type InboxEvent, inboxChannel, publishInboxEvent } from "@relay/core";
+import { createBatcher } from "@relay/core/batch";
 import { type Access, canAnywhere, canSeeChat, reachableBranchIds } from "@relay/core/permissions";
-import { eq, loadAccessFor, schema } from "@relay/db";
+import { inArray, loadAccessFor, schema } from "@relay/db";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -8,13 +9,15 @@ import type { AppContext } from "../../context";
 import { requireSession } from "../auth/session";
 import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
+import { type ChatInfo, createFeeds } from "./feed";
 import { createEventHub } from "./hub";
 
 /*
  * GET /api/events: live updates for the open inbox, as Server-Sent Events.
  * The worker and the API publish small hints to Redis (see @relay/core inbox.ts); this forwards the
  * ones about conversations the caller can reach. The browser refetches what it shows, so a missed
- * event only delays a refresh, and on reconnect the browser refetches everything.
+ * event only delays a refresh, and on reconnect the browser refetches everything. Handing events out to
+ * the tabs is in feed.ts.
  *
  * `?branch=` limits the stream to the branch the browser shows (the app always passes it), so a busy
  * branch never makes the other branches' inboxes refetch.
@@ -34,28 +37,48 @@ const BRANCHES_REFRESH_MS = 60_000;
  * minute: one query per person, not one per tab. A change of access reaches open tabs within a minute.
  */
 function createAccessCache(ctx: AppContext) {
-  const entries = new Map<string, { at: number; access: Promise<Access | null> }>();
+  type Entry = { at: number; access: Promise<Access | null>; now: Access | null };
+  const entries = new Map<string, Entry>();
   // Drop people who closed their tabs a while ago.
   setInterval(() => {
     const cutoff = Date.now() - BRANCHES_REFRESH_MS * 5;
     for (const [key, e] of entries) if (e.at < cutoff) entries.delete(key);
   }, BRANCHES_REFRESH_MS * 5).unref();
-  return {
-    access(a: Access) {
-      const key = `${a.orgId}:${a.userId}`;
-      const hit = entries.get(key);
-      if (hit && Date.now() - hit.at < BRANCHES_REFRESH_MS) return hit.access;
-      const access = loadAccessFor(ctx.db, a.orgId, a.userId);
+  function load(a: Access) {
+    const key = `${a.orgId}:${a.userId}`;
+    const hit = entries.get(key);
+    if (hit && Date.now() - hit.at < BRANCHES_REFRESH_MS) return hit.access;
+    const access = loadAccessFor(ctx.db, a.orgId, a.userId);
+    // Until the answer is here, the one before it counts.
+    const entry: Entry = { at: Date.now(), access, now: hit?.now ?? null };
+    access.then(
+      (now) => {
+        entry.now = now;
+      },
       // A failed lookup isn't kept, so the next event asks again.
-      access.catch(() => entries.delete(key));
-      entries.set(key, { at: Date.now(), access });
-      return access;
+      () => {
+        if (entries.get(key) !== entry) return;
+        if (hit) entries.set(key, { ...hit, at: 0 });
+        else entries.delete(key);
+      },
+    );
+    entries.set(key, entry);
+    return access;
+  }
+  return {
+    access: load,
+    /**
+     * What this person may see, without waiting: refreshed in the background once a minute. Null when
+     * they've been removed, so their tabs go quiet rather than keep the access they connected with.
+     */
+    now(a: Access): Access | null {
+      const hit = entries.get(`${a.orgId}:${a.userId}`);
+      if (!hit || Date.now() - hit.at >= BRANCHES_REFRESH_MS) void load(a).catch(() => undefined);
+      return hit ? hit.now : null;
     },
     size: () => entries.size,
   };
 }
-
-type ChatInfo = { orgId: string; branchId: string | null; channelId: string; assignedUserId: string | null };
 
 /**
  * A conversation's branch, number and assignee, for deciding who hears about it. Shared by every
@@ -63,25 +86,49 @@ type ChatInfo = { orgId: string; branchId: string | null; channelId: string; ass
  */
 function createChatCache(ctx: AppContext) {
   const entries = new Map<string, { at: number; info: Promise<ChatInfo | null> }>();
+  // Many chats change in the same moment: they're looked up together.
+  const lookUp = createBatcher(
+    async (ids: string[]) => {
+      const rows = await ctx.db
+        .select({
+          id: schema.conversation.id,
+          orgId: schema.conversation.organizationId,
+          branchId: schema.conversation.branchId,
+          channelId: schema.conversation.channelAccountId,
+          assignedUserId: schema.conversation.assignedUserId,
+        })
+        .from(schema.conversation)
+        .where(inArray(schema.conversation.id, ids));
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      return ids.map((id): ChatInfo | null => byId.get(id) ?? null);
+    },
+    { max: 200, parallel: 2 },
+  );
   return (conversationId: string, maxAgeMs = 1000) => {
     const hit = entries.get(conversationId);
     if (hit && Date.now() - hit.at < maxAgeMs) return hit.info;
-    const info = ctx.db
-      .select({
-        orgId: schema.conversation.organizationId,
-        branchId: schema.conversation.branchId,
-        channelId: schema.conversation.channelAccountId,
-        assignedUserId: schema.conversation.assignedUserId,
-      })
-      .from(schema.conversation)
-      .where(eq(schema.conversation.id, conversationId))
-      .limit(1)
-      .then((r) => r[0] ?? null);
+    const info = lookUp(conversationId);
     info.catch(() => entries.delete(conversationId));
     entries.set(conversationId, { at: Date.now(), info });
     if (entries.size > 50_000) entries.clear();
     return info;
   };
+}
+
+/** Whether an event is this person's business. `info` is the chat it's about. */
+export function mayHear(a: Access, event: InboxEvent, info: ChatInfo | null): boolean {
+  if (event.type === "template.updated") return canAnywhere(a, "templates.view");
+  if (event.type === "conversation.read" && event.userId !== a.userId) return false;
+  // A mention is for the person mentioned only.
+  if (event.type === "mention" && event.userId !== a.userId) return false;
+  // Your own presence never comes back to you.
+  if (event.type === "presence" && event.userId === a.userId) return false;
+  // Only chats they may see: their branches and numbers, and (by role) only their own or unassigned.
+  if (!info || info.orgId !== a.orgId || !canSeeChat(a, info)) return false;
+  // A call rings for whoever may answer it: they see the chat and may reply on that number.
+  if (event.type === "call.updated")
+    return can(a, "chats.reply", { branchId: info.branchId, channelId: info.channelId });
+  return true;
 }
 
 export function eventRoutes(ctx: AppContext) {
@@ -90,6 +137,11 @@ export function eventRoutes(ctx: AppContext) {
   const hub = createEventHub(ctx.config.REDIS_URL);
   const reach = createAccessCache(ctx);
   const chat = createChatCache(ctx);
+  const feeds = createFeeds({
+    listen: (orgId, onMessage) => hub.listen(inboxChannel(orgId), onMessage),
+    chat: (conversationId) => chat(conversationId),
+    allowed: mayHear,
+  });
   // Proxies (the web app's /api rewrite in development, CDNs later) must pass events through as they
   // come: no compression (no-transform), no buffering. Set after the handler; streamSSE sets its own.
   app.use(async (c, next) => {
@@ -103,56 +155,29 @@ export function eventRoutes(ctx: AppContext) {
     const only = c.req.query("branch") || null;
     const atStart = reachableBranchIds(access);
     if (only && atStart !== "all" && !atStart.has(only)) return fail(c, 403, "forbidden");
+    // Loaded before the first event, which needs it at once.
+    await reach.access(access);
     return streamSSE(c, async (stream) => {
       let closed = false;
-      let queue = Promise.resolve();
-
-      const allowed = async (event: InboxEvent) => {
-        // Re-read access each time; null means they've been removed, so the stream goes quiet rather
-        // than falling back to the access they had when they connected.
-        const now = await reach.access(access);
-        if (!now) return false;
-        if (event.type === "template.updated") return canAnywhere(now, "templates.view");
-        if (event.type === "conversation.read" && event.userId !== access.userId) return false;
-        // A mention is for the person mentioned only.
-        if (event.type === "mention" && event.userId !== access.userId) return false;
-        // Your own presence never comes back to you.
-        if (event.type === "presence" && event.userId === access.userId) return false;
-        if (only && event.branchId !== only) return false;
-        // Only chats they may see: their branches and numbers, and (by role) only their own or unassigned.
-        const info = await chat(event.conversationId);
-        if (!info || info.orgId !== access.orgId) return false;
-        // A call rings for whoever may answer it: they see the chat and may reply on that number.
-        if (event.type === "call.updated")
-          return (
-            canSeeChat(now, info) &&
-            can(now, "chats.reply", { branchId: info.branchId, channelId: info.channelId })
-          );
-        return canSeeChat(now, info);
-      };
-
-      // Writes go one after another, in the order the events came.
-      const stop = await hub.listen(inboxChannel(access.orgId), (raw) => {
-        queue = queue.then(async () => {
-          if (closed) return;
-          try {
-            const event = JSON.parse(raw) as InboxEvent;
-            if (await allowed(event)) await stream.writeSSE({ event: event.type, data: raw });
-          } catch {
-            // A malformed hint is dropped; the next one refreshes the view anyway.
-          }
-        });
-      });
-
+      let stop: (() => void) | undefined;
       stream.onAbort(() => {
         closed = true;
+        stop?.();
       });
-
+      stop = await feeds.open(access.orgId, {
+        branchId: only,
+        access: () => reach.now(access),
+        write: (text) => stream.write(text),
+        close: () => stream.abort(),
+      });
       try {
         await stream.writeSSE({ event: "ready", data: "{}", retry: 3000 });
         while (!closed) {
           await stream.sleep(HEARTBEAT_MS);
-          if (!closed) await stream.writeSSE({ event: "ping", data: "{}" });
+          if (closed) break;
+          // Keeps what they may see fresh in quiet times too, so the next event is judged at once.
+          await reach.access(access).catch(() => null);
+          await stream.writeSSE({ event: "ping", data: "{}" });
         }
       } finally {
         stop();
@@ -239,7 +264,7 @@ export function eventRoutes(ctx: AppContext) {
   return {
     app,
     /** Open streams, subscribed organizations and cached people on this process, for health checks. */
-    stats: () => ({ ...hub.stats(), people: reach.size() }),
+    stats: () => ({ ...hub.stats(), ...feeds.stats(), people: reach.size() }),
     close: () => hub.close(),
   };
 }

@@ -9,12 +9,15 @@
  *            --out 200 outgoing messages a second      --tabs 200    open browser tabs
  *            --numbers 4  WhatsApp numbers             --db-ms 2     delay to the database, both ways together
  *            --meta-ms 150  how long Meta takes to answer a send
+ *            --kill-worker 1   kill the worker halfway and start it again (a message being sent at that
+ *                              moment is marked failed, never sent twice)
+ *            --restart-redis 1 restart the queues' Redis container halfway
  *
  * It can only run on this computer: every address below is fixed, .env is never read, and it works in a
  * database of its own ("relay_load", emptied at the start). Laptop numbers don't say what a server does;
  * they show what got faster or slower between two runs.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { createWriteStream, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
@@ -38,6 +41,8 @@ const TABS = opt("tabs", 200);
 const NUMBERS = opt("numbers", 4);
 const DB_MS = opt("db-ms", 2);
 const META_MS = opt("meta-ms", 150);
+const KILL_WORKER = opt("kill-worker", 0);
+const RESTART_REDIS = opt("restart-redis", 0);
 /** Customers writing in, and people being written to. */
 const PEOPLE = 500;
 const DRAIN_SECONDS = 90;
@@ -77,6 +82,7 @@ function delayedDatabase() {
 }
 
 const children: ChildProcess[] = [];
+const restarted = new Set<string>();
 function start(name: string, dir: string, file: string, extra: Record<string, string> = {}) {
   const child = spawn(process.execPath, ["--import", "tsx", file], {
     cwd: `${root}/${dir}`,
@@ -101,11 +107,13 @@ function start(name: string, dir: string, file: string, extra: Record<string, st
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const log = createWriteStream(`${logs}/${name}.log`);
+  const log = createWriteStream(`${logs}/${name}.log`, { flags: restarted.has(name) ? "a" : "w" });
+  restarted.add(name);
   child.stdout?.pipe(log);
   child.stderr?.pipe(log);
   child.on("exit", (code) => code && say(`${name} stopped (${code}); see ${logs}/${name}.log`));
   children.push(child);
+  return child;
 }
 
 async function ready(url: string) {
@@ -206,7 +214,7 @@ type Seen = { at: number; conversationId: string };
 /** What the first tab heard, to time messages from Meta to the screen. */
 const heard: Seen[] = [];
 let tabsOpen = 0;
-let tabEvents = 0;
+let tabBytes = 0;
 const agent = new http.Agent({ keepAlive: true, maxSockets: Number.POSITIVE_INFINITY });
 
 function openTab(first: boolean) {
@@ -226,17 +234,15 @@ function openTab(first: boolean) {
         tabsOpen++;
         resolve();
         let rest = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk: string) => {
-          if (!first) {
-            tabEvents += chunk.split("event: ").length - 1;
-            return;
-          }
+        // Only the first tab is read closely; for the rest it's enough that the data arrives.
+        if (first) res.setEncoding("utf8");
+        res.on("data", (chunk: string | Buffer) => {
+          tabBytes += chunk.length;
+          if (!first) return;
           rest += chunk;
           const parts = rest.split("\n\n");
           rest = parts.pop() ?? "";
           for (const part of parts) {
-            tabEvents++;
             const data = /^data: (.*)$/m.exec(part)?.[1];
             if (!data) continue;
             const event = JSON.parse(data) as { type?: string; conversationId?: string };
@@ -289,7 +295,7 @@ async function main() {
   });
   start("api", "apps/api", "src/index.ts");
   start("realtime", "apps/api", "src/realtime.ts");
-  start("worker", "apps/worker", "src/index.ts");
+  let worker = start("worker", "apps/worker", "src/index.ts");
   await Promise.all([
     ready(`http://127.0.0.1:${PORTS.api}/health`),
     ready(`http://127.0.0.1:${PORTS.realtime}/health`),
@@ -310,6 +316,19 @@ async function main() {
   };
   const outbox = new Queue(queues.outbox, { connection: redis });
   const started = Date.now();
+  if (KILL_WORKER)
+    setTimeout(() => {
+      worker.kill("SIGKILL");
+      say("worker killed");
+      setTimeout(() => {
+        worker = start("worker", "apps/worker", "src/index.ts");
+      }, 1000);
+    }, SECONDS * 500);
+  if (RESTART_REDIS)
+    setTimeout(() => {
+      say("redis restarting");
+      execFile("docker", ["restart", "-t", "1", "relay-redis-1"], () => say("redis is back"));
+    }, SECONDS * 500);
 
   await Promise.all([
     steady(IN, SECONDS, (i) => {
@@ -484,7 +503,7 @@ async function main() {
     },
     statuses: Object.fromEntries(statuses.map((s) => [s.status, s.n])),
     busiestSecondOfOneNumber: stats.peakPerSecond,
-    updatesToTabs: tabEvents,
+    megabytesToTabs: Math.round(tabBytes / 1e6),
     worker: (health as { system?: unknown } | null)?.system ?? null,
   };
   console.log(JSON.stringify(report, null, 2));

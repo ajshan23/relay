@@ -1,7 +1,8 @@
 import { type Publisher, publishInboxEvent } from "@relay/core";
-import { type createDb, eq, schema, sql } from "@relay/db";
+import { createBatcher } from "@relay/core/batch";
+import { type createDb, eq, inArray, schema, sql } from "@relay/db";
 import type { Job, Queue } from "bullmq";
-import { createIngest, type InboundHook, type IngestResult } from "./ingest";
+import { createIngest, type InboundCall, type InboundHook, type IngestResult } from "./ingest";
 import { channels } from "./registry";
 
 type Db = ReturnType<typeof createDb>["db"];
@@ -18,15 +19,35 @@ export function createWebhookProcessor({
   mediaQueue,
   redis,
   onInbound,
+  inboundCall,
   afterInbound,
 }: {
   db: Db;
   mediaQueue: Queue<MediaJob>;
   redis: Publisher;
   onInbound?: InboundHook;
+  inboundCall?: InboundCall;
   afterInbound?: () => void;
 }) {
-  const { ingest } = createIngest(db, channels(), { onInbound, afterInbound });
+  const { ingest } = createIngest(db, channels(), { onInbound, inboundCall, afterInbound });
+
+  // Many webhooks are worked on at once: they are read, and marked done, in groups.
+  const load = createBatcher(
+    async (ids: string[]) => {
+      const rows = await db.select().from(schema.webhookEvent).where(inArray(schema.webhookEvent.id, ids));
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      return ids.map((id) => byId.get(id) ?? null);
+    },
+    { max: 50 },
+  );
+  const markDone = createBatcher(async (done: { id: string; unrouted: boolean }[]) => {
+    await db.execute(sql`
+      update webhook_event w set processed_at = now() at time zone 'utc', attempts = w.attempts + 1,
+        error = null, unrouted = d.unrouted
+      from jsonb_to_recordset(${JSON.stringify(done)}::jsonb) as d(id text, unrouted boolean)
+      where w.id = d.id`);
+    return done;
+  });
 
   /** Tells open inboxes, once per conversation and kind of change. */
   async function announce(changed: IngestResult["changed"]) {
@@ -40,11 +61,7 @@ export function createWebhookProcessor({
   }
 
   return async function processWebhook(job: Job<WebhookJob>) {
-    const [event] = await db
-      .select()
-      .from(schema.webhookEvent)
-      .where(eq(schema.webhookEvent.id, job.data.eventId))
-      .limit(1);
+    const event = await load(job.data.eventId);
     if (!event) return;
     const changed: IngestResult["changed"] = [];
     try {
@@ -100,15 +117,7 @@ export function createWebhookProcessor({
           },
         );
       }
-      await db
-        .update(schema.webhookEvent)
-        .set({
-          processedAt: new Date(),
-          attempts: sql`${schema.webhookEvent.attempts} + 1`,
-          error: null,
-          unrouted: result.unrouted > 0,
-        })
-        .where(eq(schema.webhookEvent.id, event.id));
+      await markDone({ id: event.id, unrouted: result.unrouted > 0 });
       await announce(changed);
     } catch (err) {
       // What was saved before the failure is shown now: the retry finds it stored and says nothing.

@@ -117,14 +117,25 @@ const messageRow = async (id: string) =>
 
 let graph: Server;
 let sends = 0;
+/** This message's next send is refused with a Meta error code. */
+let refuse: { id: string; code: number } | null = null;
 
 before(async () => {
   graph = createServer((req, res) => {
-    req.resume();
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
     req.on("end", () =>
       setTimeout(() => {
-        sends++;
         res.setHeader("content-type", "application/json");
+        if (refuse && body.includes(refuse.id)) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ error: { message: "refused", code: refuse.code } }));
+          refuse = null;
+          return;
+        }
+        sends++;
         res.end(JSON.stringify({ messages: [{ id: `wamid.sent_${T}_${sends}` }] }));
       }, 40),
     );
@@ -243,6 +254,141 @@ describe("receiving", () => {
   });
 });
 
+describe("customers we know", () => {
+  const value = (from: string, message: Record<string, unknown>) => ({
+    contacts: [{ wa_id: from, profile: { name: "Asha" } }],
+    messages: [{ from, timestamp: seconds(), ...message }],
+  });
+  const stored = async (externalId: string) =>
+    (await db.select().from(schema.message).where(eq(schema.message.externalId, externalId)))[0];
+
+  it("saves an answer to our message, a photo and a reaction like before", async () => {
+    const chat = await newChat();
+    await db
+      .update(schema.conversation)
+      .set({ status: "closed", snoozedUntil: new Date(Date.now() + 86_400_000), windowExpiresAt: null })
+      .where(eq(schema.conversation.id, chat.id));
+    const ours = await outgoing(chat.id, { status: "sent", externalId: `wamid.ours_${T}` });
+    await run(
+      await webhook(
+        value(chat.phone, {
+          id: `wamid.answer_${T}`,
+          type: "text",
+          text: { body: 'It\'s "fine" 👍' },
+          context: { from: "1", id: `wamid.ours_${T}` },
+        }),
+      ),
+    );
+    const answer = await stored(`wamid.answer_${T}`);
+    assert.equal(answer?.replyToMessageId, ours);
+    assert.equal(answer?.content.text, 'It\'s "fine" 👍');
+    assert.equal(answer?.direction, "inbound");
+    assert.ok(answer?.senderIdentityId);
+    const [c] = await db.select().from(schema.conversation).where(eq(schema.conversation.id, chat.id));
+    assert.equal(c?.status, "open");
+    assert.equal(c?.snoozedUntil, null);
+    // The reply window: 24 hours from their message.
+    assert.ok(Math.abs((c?.windowExpiresAt?.getTime() ?? 0) - Date.now() - 86_400_000) < 10_000);
+    assert.ok(Math.abs((c?.lastInboundAt?.getTime() ?? 0) - Date.now()) < 10_000);
+
+    mediaJobs.length = 0;
+    await run(
+      await webhook(
+        value(chat.phone, {
+          id: `wamid.pic_${T}`,
+          type: "image",
+          image: { id: "media9", mime_type: "image/jpeg", sha256: "abc", caption: "Look" },
+        }),
+      ),
+    );
+    const [file] = await db
+      .select()
+      .from(schema.attachment)
+      .where(eq(schema.attachment.messageId, (await stored(`wamid.pic_${T}`))?.id ?? ""));
+    assert.equal(file?.providerMediaId, "media9");
+    assert.equal(file?.kind, "image");
+    assert.equal(file?.mimeType, "image/jpeg");
+    assert.deepEqual(mediaJobs, [file?.id]);
+
+    await run(
+      await webhook(
+        value(chat.phone, {
+          id: `wamid.heart_${T}`,
+          type: "reaction",
+          reaction: { message_id: `wamid.ours_${T}`, emoji: "❤️" },
+        }),
+      ),
+    );
+    assert.equal((await stored(`wamid.heart_${T}`))?.content.targetMessageId, ours);
+  });
+
+  it("still opts out on STOP and back in on START", async () => {
+    const chat = await newChat();
+    const optedOut = async () =>
+      (
+        await db.execute<{ n: number }>(sql`select count(*)::int as n from contact_opt_out o
+          join conversation c on c.contact_id = o.contact_id where c.id = ${chat.id}`)
+      )[0]?.n;
+    await run(await webhook(text(chat.phone, `wamid.stop_${T}`, "STOP")));
+    assert.equal(await optedOut(), 1);
+    await run(await webhook(text(chat.phone, `wamid.start_${T}`, "start")));
+    assert.equal(await optedOut(), 0);
+  });
+
+  it("follows a new name, once", async () => {
+    const chat = await newChat();
+    const renamed = { ...text(chat.phone, `wamid.name_${T}`), contacts: [] as unknown[] };
+    renamed.contacts = [{ wa_id: chat.phone, profile: { name: "Asha Rao" } }];
+    await run(await webhook(renamed));
+    const [row] = await db
+      .select()
+      .from(schema.contactIdentity)
+      .where(eq(schema.contactIdentity.externalId, chat.phone));
+    assert.equal(row?.profileName, "Asha Rao");
+    assert.ok(await stored(`wamid.name_${T}`));
+  });
+
+  it("saves one person's quick messages in the order they came", async () => {
+    const chat = await newChat();
+    const other = await newChat();
+    const ids: string[] = [];
+    for (let i = 0; i < 40; i++)
+      ids.push(await webhook(text(i % 4 ? chat.phone : other.phone, `wamid.q_${T}_${i}`, `${i}`)));
+    await Promise.all(ids.map(run));
+    const rows = await db.execute<{ text: string }>(sql`
+      select content ->> 'text' as text from message where conversation_id = ${chat.id}
+        and external_id like ${`wamid.q_${T}_%`} order by created_at, id`);
+    assert.deepEqual(
+      rows.map((x) => Number(x.text)),
+      Array.from({ length: 40 }, (_, i) => i).filter((i) => i % 4),
+    );
+  });
+
+  it("saves a webhook full of receipts together, and notes a number that isn't ours", async () => {
+    const chat = await newChat();
+    const ids: string[] = [];
+    for (let i = 0; i < 120; i++)
+      ids.push(await outgoing(chat.id, { status: "accepted", externalId: `wamid.many_${T}_${i}` }));
+    const statuses = ids.flatMap((_, i) => [
+      ...tick(`wamid.many_${T}_${i}`, "read").statuses,
+      ...tick(`wamid.many_${T}_${i}`, "delivered").statuses,
+    ]);
+    published.length = 0;
+    await run(await webhook({ statuses }));
+    const [{ n } = { n: 0 }] = await db.execute<{ n: number }>(sql`select count(*)::int as n from message
+      where external_id like ${`wamid.many_${T}_%`} and status = 'read' and delivered_at is not null and read_at is not null`);
+    assert.equal(n, 120);
+    assert.equal(published.length, 120);
+
+    const elsewhere = await webhook({ ...tick("x", "read"), metadata: { phone_number_id: "not-ours" } });
+    await run(elsewhere);
+    const [event] = await db.select().from(schema.webhookEvent).where(eq(schema.webhookEvent.id, elsewhere));
+    assert.equal(event?.unrouted, true);
+    assert.equal(event?.attempts, 1);
+    assert.ok(event?.processedAt);
+  });
+});
+
 describe("sending", () => {
   it("sends once when two jobs for one message run together", async () => {
     const chat = await newChat();
@@ -315,6 +461,33 @@ describe("sending", () => {
     assert.equal(whatsappPerSecond({ onboarding: { coexistence: true }, throughput: "HIGH" }), 18);
     // The number left the phone app since it was connected: Meta's word wins.
     assert.equal(whatsappPerSecond({ onboarding: { coexistence: true }, onBizApp: false }), 70);
+  });
+
+  it("slows the whole number down when Meta says it's too fast, and loses nothing", async () => {
+    const chat = await newChat();
+    const send = createOutboxProcessor({ db, redis });
+    const id = await outgoing(chat.id);
+    refuse = { id, code: 130429 };
+    const later: number[] = [];
+    const job = {
+      data: { messageId: id },
+      attemptsMade: 5,
+      opts: { attempts: 6 },
+      timestamp: Date.now(),
+      moveToDelayed: async (at: number) => later.push(at - Date.now()),
+    };
+    await assert.rejects(send(job as never, "token"), { name: "DelayedError" });
+    assert.ok((later[0] ?? 0) >= 900 && (later[0] ?? 0) <= 3100);
+    assert.equal((await messageRow(id))?.status, "queued", "even its last try isn't used up");
+    // Half the speed, for everything from this number.
+    await new Promise((r) => setTimeout(r, 1010 - (Date.now() % 1000)));
+    const taken = await Promise.all(Array.from({ length: 60 }, () => takeSend(redis, channel, 40)));
+    const went = taken.filter((w) => w === 0).length;
+    assert.ok(went >= 20 && went <= 22, `${went} went`);
+    await redis.del(`rate:slow:${channel}`);
+    await new Promise((r) => setTimeout(r, 1010 - (Date.now() % 1000)));
+    await send(job as never, "token");
+    assert.equal((await messageRow(id))?.status, "accepted");
   });
 
   it("keeps room for replies however many broadcast messages wait", async () => {

@@ -29,10 +29,24 @@ import {
 } from "@relay/channels";
 import { ALWAYS_OPEN, type InboxEvent, type MessagePreview, messagePreview, newId } from "@relay/core";
 import type { InboundEventPayload } from "@relay/core/automations";
+import { createInOrder } from "@relay/core/batch";
 import { optOutReply } from "@relay/core/contacts";
-import { type AnyColumn, and, type createDb, eq, inArray, isNull, ne, or, schema, sql } from "@relay/db";
+import {
+  type AnyColumn,
+  and,
+  type createDb,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  or,
+  type SQL,
+  schema,
+  sql,
+} from "@relay/db";
 import { AGENT_PICKUP_DELAY_MS } from "../calls/voice/answer";
 import { liveBridges } from "../calls/voice/registry";
+import { createReceiptWriter } from "./receipts";
 
 /*
  * Turns stored webhook events into contacts, conversations, groups and messages, for any channel.
@@ -74,8 +88,16 @@ export type InboundHook = (
   event: InboundEventPayload,
 ) => Promise<void>;
 
+/**
+ * The same as one SQL expression, selected inside the statement that stores the message (null: nothing to
+ * do now). It must not raise: an {error} in its result is logged and the message stays stored.
+ */
+export type InboundCall = (event: InboundEventPayload) => SQL | null;
+
 type IngestHooks = {
   onInbound?: InboundHook;
+  /** Used instead of onInbound for customers we already know (the fast path). */
+  inboundCall?: InboundCall;
   /** After the transaction that called onInbound committed (wakes the automation worker now). */
   afterInbound?: () => void;
 };
@@ -88,21 +110,29 @@ type AccountCache = Map<string, { account: Account; until: number }>;
  */
 export function createIngest(db: Db, registry: ChannelRegistry, hooks: IngestHooks = {}) {
   const accounts: AccountCache = new Map();
+  const shared: Shared = { saveReceipt: createReceiptWriter(db), inOrder: createInOrder() };
   return {
     /**
      * Applies every event in one stored webhook. `changed` can be passed in to keep what was already
      * saved when a later event fails.
      */
     ingest: (events: NormalizedEvent[], changed: IngestResult["changed"] = []) =>
-      createRun(db, registry, hooks, accounts, changed).ingest(events),
+      createRun(db, registry, hooks, accounts, shared, changed).ingest(events),
   };
 }
+
+type Shared = {
+  saveReceipt: ReturnType<typeof createReceiptWriter>;
+  /** One customer's (or group's) messages are saved in the order they came. */
+  inOrder: ReturnType<typeof createInOrder>;
+};
 
 function createRun(
   db: Db,
   registry: ChannelRegistry,
   hooks: IngestHooks,
   accounts: AccountCache,
+  shared: Shared,
   /** What this webhook changed, for open inboxes. */
   changed: IngestResult["changed"],
 ) {
@@ -432,8 +462,177 @@ function createRun(
     return row?.id ?? null;
   }
 
+  /** What automations hear about a customer's message. */
+  function inboundPayload(
+    account: Account,
+    conversation: { id: string; branchId: string | null; contactId: string | null },
+    messageId: string,
+    event: MessageReceived,
+    sentAt: Date,
+  ): InboundEventPayload {
+    const c = event.content as {
+      type: string;
+      text?: string;
+      caption?: string;
+      title?: string;
+      id?: string;
+      kind?: string;
+      payload?: string;
+    };
+    const said = saidIn(event);
+    return {
+      messageId,
+      organizationId: account.organizationId,
+      branchId: conversation.branchId,
+      channelAccountId: account.id,
+      conversationId: conversation.id,
+      contactId: conversation.contactId ?? "",
+      type: c.type,
+      text: said,
+      reply:
+        c.type === "interactive" && (c.kind === "button_reply" || c.kind === "list_reply") && c.id
+          ? { id: c.id, title: c.title ?? "" }
+          : c.type === "button" && c.payload
+            ? { id: c.payload, title: c.text ?? "" }
+            : null,
+      adId: adIdOf(event.context.adReferral),
+      optOut: optOutReply(said),
+      sentAt: sentAt.toISOString(),
+      location:
+        event.content.type === "location"
+          ? {
+              latitude: event.content.latitude,
+              longitude: event.content.longitude,
+              name: event.content.name,
+              address: event.content.address,
+            }
+          : null,
+    };
+  }
+
+  /**
+   * The usual case in two questions to the database: a customer we know, unchanged, writing in a
+   * one-to-one chat we have. The message, the chat, the contact, the file and what automations hear are
+   * saved by one statement, together or not at all. Null when it isn't that case: received() does the rest.
+   */
+  async function receivedFast(
+    account: Account,
+    event: MessageReceived | ReactionEvent,
+  ): Promise<string[] | null> {
+    if (account.type === "email" || event.conversation.kind === "group") return null;
+    const isReaction = event.kind === "reaction";
+    // STOP and START change opt-outs too.
+    if (!isReaction && optOutReply(saidIn(event))) return null;
+    const scope = identityScope(account.providerMeta, event.from.scope);
+    const ci = schema.contactIdentity;
+    const cv = schema.conversation;
+    const [known] = await db
+      .select({
+        identityId: ci.id,
+        contactId: ci.contactId,
+        phone: ci.phone,
+        username: ci.username,
+        profileName: ci.profileName,
+        conversation: {
+          id: cv.id,
+          organizationId: cv.organizationId,
+          branchId: cv.branchId,
+          contactId: cv.contactId,
+        },
+      })
+      .from(ci)
+      .innerJoin(
+        cv,
+        and(eq(cv.channelAccountId, account.id), eq(cv.contactIdentityId, ci.id), eq(cv.kind, "direct")),
+      )
+      .where(
+        and(
+          eq(ci.organizationId, account.organizationId),
+          eq(ci.branchId, account.branchId),
+          eq(ci.channelType, account.type),
+          eq(ci.scope, scope),
+          eq(ci.externalId, event.from.externalId),
+        ),
+      )
+      .limit(1);
+    if (!known) return null;
+    const same = (now: string | null | undefined, before: string | null) => now == null || now === before;
+    if (
+      !same(event.from.phone, known.phone) ||
+      !same(event.from.username, known.username) ||
+      !same(event.from.profileName, known.profileName)
+    )
+      return null;
+
+    const { conversation } = known;
+    const sentAt = isReaction ? event.at : event.sentAt;
+    const at = sql`${sentAt.toISOString()}::timestamptz at time zone 'utc'`;
+    const id = newId("message");
+    const content = isReaction
+      ? {
+          type: "reaction",
+          emoji: event.emoji,
+          targetExternalId: event.targetExternalId,
+          targetMessageId: await messageIdByExternal(account.id, event.targetExternalId),
+        }
+      : { ...event.content, context: event.context, errors: event.errors };
+    const type = isReaction ? "reaction" : event.content.type;
+    const replyTo = isReaction ? null : event.context.replyToExternalId;
+    const media =
+      !isReaction && "media" in event.content && event.content.media.providerMediaId ? event.content : null;
+    const window = windowAfter(account, "direct", sentAt);
+    const preview = messagePreview(type, content as Record<string, unknown>, "inbound", null);
+    const call =
+      !isReaction && conversation.contactId
+        ? (hooks.inboundCall?.(inboundPayload(account, conversation, id, event, sentAt)) ?? null)
+        : null;
+    const attachmentId = media ? newId("attachment") : null;
+
+    const [saved] = await db.execute<{ id: string | null; heard: { error?: string } | null }>(sql`
+      with stored as (
+        insert into message (id, organization_id, conversation_id, channel_account_id, direction, sender_type,
+          sender_identity_id, type, content, external_id, status, reply_to_message_id, sent_at)
+        values (${id}, ${account.organizationId}, ${conversation.id}, ${account.id}, 'inbound', 'contact',
+          ${known.identityId}, ${type}, ${JSON.stringify(content)}::jsonb, ${event.externalId}, 'received',
+          (select r.id from message r where r.channel_account_id = ${account.id} and r.external_id = ${replyTo}::text),
+          ${at})
+        on conflict do nothing
+        returning id
+      ), person as (
+        update contact set last_message_at = greatest(last_message_at, ${at})
+        where id = ${known.contactId} and exists (select 1 from stored)
+      ), chat as (
+        update conversation set
+          status = 'open',
+          snoozed_until = null,
+          last_message_preview = case when last_message_at is null or last_message_at <= ${at}
+            then ${JSON.stringify(preview)}::jsonb else last_message_preview end,
+          last_message_at = greatest(last_message_at, ${at}),
+          last_inbound_at = greatest(last_inbound_at, ${at}),
+          window_expires_at = greatest(window_expires_at, ${window ? window.toISOString() : null}::timestamptz at time zone 'utc'),
+          updated_at = now() at time zone 'utc'
+        where id = ${conversation.id} and exists (select 1 from stored)
+      ), file as (
+        insert into attachment (id, organization_id, message_id, kind, mime_type, file_name, sha256, provider_media_id)
+        select ${attachmentId}::text, ${account.organizationId}, stored.id, ${media?.type ?? ""}, ${media?.media.mimeType ?? null}::text,
+          ${media?.media.fileName ?? null}::text, ${media?.media.sha256 ?? null}::text, ${media?.media.providerMediaId ?? null}::text
+        from stored where ${attachmentId}::text is not null
+      ), told as (
+        select ${call ?? sql`null::jsonb`} as heard from stored
+      )
+      select (select id from stored) as id, (select heard from told) as heard`);
+    // Already stored: a repeated webhook.
+    if (!saved?.id) return waitingFiles(account.id, event.externalId);
+    touched(conversation);
+    if (saved.heard?.error) console.error(`automations missed message ${id}: ${saved.heard.error}`);
+    if (call) hooks.afterInbound?.();
+    return attachmentId ? [attachmentId] : [];
+  }
+
   /** Stores an inbound message (or reaction). Returns attachment ids that need downloading. */
   async function received(account: Account, event: MessageReceived | ReactionEvent): Promise<string[]> {
+    const fast = await receivedFast(account, event);
+    if (fast) return fast;
     const identity = await upsertIdentity(account, event.from);
     const sentAt = event.kind === "reaction" ? event.at : event.sentAt;
     let conversation: typeof schema.conversation.$inferSelect;
@@ -444,6 +643,9 @@ function createRun(
       await setParticipants(group, [identity], "active", sentAt);
     } else {
       conversation = await upsertDirectConversation(account, identity);
+      // A new customer (or one whose name changed) is an ordinary one from here.
+      const saved = await receivedFast(account, event);
+      if (saved) return saved;
     }
 
     const isReaction = event.kind === "reaction";
@@ -575,52 +777,8 @@ function createRun(
         account.type !== "email" &&
         conversation.contactId
       ) {
-        const c = event.content as {
-          type: string;
-          text?: string;
-          caption?: string;
-          title?: string;
-          id?: string;
-          kind?: string;
-          payload?: string;
-        };
-        const said =
-          c.type === "text"
-            ? (c.text ?? "")
-            : c.type === "button"
-              ? (c.text ?? "")
-              : c.type === "interactive"
-                ? (c.title ?? "")
-                : (c.caption ?? "");
         heard = true;
-        await hooks.onInbound(tx, {
-          messageId: id,
-          organizationId: account.organizationId,
-          branchId: conversation.branchId,
-          channelAccountId: account.id,
-          conversationId: conversation.id,
-          contactId: conversation.contactId,
-          type: c.type,
-          text: said,
-          reply:
-            c.type === "interactive" && (c.kind === "button_reply" || c.kind === "list_reply") && c.id
-              ? { id: c.id, title: c.title ?? "" }
-              : c.type === "button" && c.payload
-                ? { id: c.payload, title: c.text ?? "" }
-                : null,
-          adId: adIdOf(event.context.adReferral),
-          optOut: optOutReply(said),
-          sentAt: sentAt.toISOString(),
-          location:
-            event.content.type === "location"
-              ? {
-                  latitude: event.content.latitude,
-                  longitude: event.content.longitude,
-                  name: event.content.name,
-                  address: event.content.address,
-                }
-              : null,
-        });
+        await hooks.onInbound(tx, inboundPayload(account, conversation, id, event, sentAt));
       }
 
       if (emailFiles.length) {
@@ -701,7 +859,23 @@ function createRun(
       .onConflictDoNothing();
   }
 
-  /** Moves an outbound message's status forward. Matched by provider id, or by our own id echoed back. */
+  /** A one-to-one message's receipt (see receipts.ts). False when its number isn't connected here. */
+  async function receiptOf(event: MessageStatusEvent): Promise<boolean> {
+    const account = await findAccount(event);
+    if (!account) return false;
+    const moved = await shared.saveReceipt({ accountId: account.id, event });
+    if (moved)
+      touched(
+        { id: moved.conversationId, organizationId: moved.organizationId, branchId: moved.branchId },
+        moved.messageId,
+      );
+    return true;
+  }
+
+  /**
+   * A group message's receipt: moves the message forward, and the person's own receipt. Matched by
+   * provider id, or by our own id echoed back.
+   */
   async function status(account: Account, event: MessageStatusEvent) {
     const byExternal = and(
       eq(schema.message.channelAccountId, account.id),
@@ -1651,7 +1825,30 @@ function createRun(
       transcripts: [],
       voiceAnswers,
     };
+    // Receipts are saved in groups, so a webhook with a hundred of them must not wait for each in turn.
+    const receipts: Promise<void>[] = [];
     for (const event of events) {
+      if (event.kind === "message.status" && event.recipient.kind !== "group") {
+        const saved = receiptOf(event).then((known) => {
+          if (!known) result.unrouted++;
+        });
+        // Awaited below; until then a failure isn't an unhandled one.
+        saved.catch(() => {});
+        receipts.push(saved);
+        continue;
+      }
+      // Anything else sees the receipts before it.
+      if (receipts.length) await Promise.all(receipts.splice(0));
+      if (event.kind === "message.received" || event.kind === "reaction") {
+        const from =
+          event.conversation.kind === "group" ? event.conversation.groupExternalId : event.from.externalId;
+        await shared.inOrder(`${event.channel}:${event.accountExternalId}:${from}`, async () => {
+          const account = await findAccount(event);
+          if (account) result.media.push(...(await received(account, event)));
+          else result.unrouted++;
+        });
+        continue;
+      }
       if (event.kind === "template.status_changed") {
         await templateReviewed(event);
         continue;
@@ -1678,9 +1875,7 @@ function createRun(
         result.unrouted++;
         continue;
       }
-      if (event.kind === "message.received" || event.kind === "reaction")
-        result.media.push(...(await received(account, event)));
-      else if (event.kind === "contact.unreachable") await unreachable(account, event);
+      if (event.kind === "contact.unreachable") await unreachable(account, event);
       else if (event.kind === "message.status") await status(account, event);
       else if (event.kind === "contact.changed") await contactChanged(account, event);
       else if (event.kind === "message.edited" || event.kind === "message.revoked")
@@ -1700,10 +1895,18 @@ function createRun(
       } else if (event.kind.startsWith("group.")) await groupEvent(account, event as GroupEvent);
       // account.update with errors only: kept in webhook_event.
     }
+    await Promise.all(receipts);
     return result;
   }
 
   return { ingest };
+}
+
+/** The words of a customer's message: typed, tapped, or under a photo. */
+function saidIn(event: MessageReceived): string {
+  const c = event.content as { type: string; text?: string; caption?: string; title?: string };
+  if (c.type === "text" || c.type === "button") return c.text ?? "";
+  return (c.type === "interactive" ? c.title : c.caption) ?? "";
 }
 
 /** The ad id of a click-to-WhatsApp referral (Meta's source_id). */

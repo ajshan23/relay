@@ -181,6 +181,41 @@ export function createKairos(options: KairosOptions) {
   }
 
   /**
+   * publish() and start() as one database call to put inside your own statement:
+   * `select <schema>.deliver(<argument>::jsonb)`. The event is recorded, runs waiting for it wake, and
+   * `wf` starts with `input` plus `matched` (the ids of those runs). Returns {runId, matched}, or {error}.
+   * Call nudge() after committing.
+   */
+  function deliver(
+    event: PublishInput,
+    wf: { name: string; version: number },
+    input: Record<string, unknown>,
+    opts: Pick<StartOptions, "serialKey" | "idempotencyKey" | "labels">,
+  ): { fn: string; argument: string } {
+    const scope = event.scope ?? "";
+    return {
+      fn: `${S}.deliver`,
+      argument: JSON.stringify({
+        lock: lockKey(`${schemaName}:${event.tenantId}:${event.key}:${scope}`),
+        channel,
+        eventId: newId("evt"),
+        runId: newId("run"),
+        tenantId: event.tenantId,
+        key: event.key,
+        scope,
+        payload: event.payload ?? null,
+        dedupeKey: event.dedupeKey ?? null,
+        workflow: wf.name,
+        version: wf.version,
+        serialKey: opts.serialKey ?? null,
+        idempotencyKey: opts.idempotencyKey ?? null,
+        labels: opts.labels ?? {},
+        input,
+      }),
+    };
+  }
+
+  /**
    * Cancels a run. A sleeping, waiting or queued run stops at once; a run executing right now stops at
    * its next step. Finished runs are left alone. Returns whether the run is (or will be) cancelled.
    */
@@ -303,6 +338,7 @@ export function createKairos(options: KairosOptions) {
     migrate: () => migrate(sql, schemaName),
     start,
     publish,
+    deliver,
     cancel,
     retry,
     getRun,

@@ -74,7 +74,7 @@ import type { Queue } from "bullmq";
 import type { PhotoReader } from "../agent/photos";
 import { type AgentRuntimeDeps, createAgentRuntime } from "../agent/runtime";
 import type { VoiceListener } from "../agent/voice";
-import type { InboundHook } from "../channels/ingest";
+import type { InboundCall, InboundHook } from "../channels/ingest";
 import { channels } from "../channels/registry";
 import { nextTimeOfDay, readAnswer, readLocation, withinBusinessHours } from "./helpers";
 
@@ -1647,11 +1647,37 @@ export function createAutomations({
     }
   };
 
+  /**
+   * onInbound for ingest's fast path: the same work as one expression to select inside the statement that
+   * stores the message. It never fails that statement; an error comes back in the result.
+   */
+  const inboundCall: InboundCall = (ev) => {
+    if (!ready) return null;
+    const { fn, argument } = kairos.deliver(
+      {
+        tenantId: ev.organizationId,
+        key: automationEvents.messageReceived,
+        scope: ev.conversationId,
+        payload: ev as never,
+        dedupeKey: ev.messageId,
+      },
+      router,
+      { kind: "message", event: ev },
+      {
+        serialKey: ev.conversationId,
+        idempotencyKey: `in:${ev.messageId}`,
+        labels: { conversationId: ev.conversationId },
+      },
+    );
+    return sql`${sql.raw(fn)}(${argument}::jsonb)`;
+  };
+
   return {
     kairos,
     router,
     run,
     onInbound,
+    inboundCall,
     startRun,
     agents,
     worker: () => kairos.worker({ workflows: [router, run, agents.run], concurrency: 20, tenantCap: 10 }),
