@@ -95,8 +95,11 @@ if [ "$changed" = '*' ] || has '^packages/db/migrations/'; then
 fi
 
 reload="relay-api,relay-realtime,relay-worker"
-if [ "$changed" = '*' ] || has '^apps/web/|^packages/(core|ui)/|^pnpm-lock\.yaml$'; then
-  step "web build" pnpm --filter @relay/web build
+if [ "$changed" = '*' ] || has '^apps/web/|^packages/(core|ui|errors)/|^pnpm-lock\.yaml$'; then
+  # With this token the build also makes source maps; without it nothing changes.
+  sentry_token="$(grep -E '^SENTRY_AUTH_TOKEN=' .env | tail -1 | cut -d= -f2-)"
+  step "web build" env "SENTRY_AUTH_TOKEN=$sentry_token" pnpm --filter @relay/web build
+  [ -n "$sentry_token" ] && step "source maps" bash scripts/upload-source-maps.sh
 fi
 reload="relay-web,$reload"
 

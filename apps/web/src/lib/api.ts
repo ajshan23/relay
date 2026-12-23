@@ -88,7 +88,21 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
     body: json === undefined ? rest.body : JSON.stringify(json),
   });
   if (res.status === 204) return undefined as T;
-  const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
-  if (!res.ok) throw new ApiError(res.status, body?.error ?? "request_failed", body?.message, body);
+  const body = (await res.json().catch(() => null)) as {
+    error?: string;
+    message?: string;
+    reference?: string;
+  } | null;
+  if (!res.ok)
+    throw new ApiError(
+      res.status,
+      body?.error ?? "request_failed",
+      // A failure on our side has no words of its own; its reference leads us to what happened.
+      body?.message ??
+        (res.status >= 500
+          ? `Something went wrong on our side. Try again in a moment.${body?.reference ? ` If it keeps happening, send us this reference: ${body.reference}` : ""}`
+          : undefined),
+      body,
+    );
   return body as T;
 }

@@ -51,6 +51,7 @@ import {
   schema,
   sql,
 } from "@relay/db";
+import { reportError } from "@relay/errors";
 import { AGENT_PICKUP_DELAY_MS } from "../calls/voice/answer";
 import { liveBridges } from "../calls/voice/registry";
 import { createReceiptWriter } from "./receipts";
@@ -641,7 +642,13 @@ function createRun(
     // Already stored: a repeated webhook.
     if (!saved?.id) return waitingFiles(account.id, event.externalId);
     touched(conversation);
-    if (saved.heard?.error) console.error(`automations missed message ${id}: ${saved.heard.error}`);
+    if (saved.heard?.error)
+      reportError(saved.heard.error, {
+        area: "automations",
+        orgId: account.organizationId,
+        ids: { messageId: id },
+        group: "missed a message",
+      });
     if (call) hooks.afterInbound?.();
     return attachmentId ? [attachmentId] : [];
   }

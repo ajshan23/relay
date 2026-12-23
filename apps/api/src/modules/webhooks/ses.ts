@@ -9,6 +9,7 @@ import {
 } from "@relay/channels";
 import { fileStorage, newId } from "@relay/core";
 import { schema } from "@relay/db";
+import { reportError } from "@relay/errors";
 import { Hono } from "hono";
 import type { AppContext } from "../../context";
 import { enqueue } from "../../lib/enqueue";
@@ -42,7 +43,7 @@ export function sesWebhookRoutes(ctx: AppContext) {
       check = await checkSnsMessage(body, topics);
     } catch (err) {
       // The certificate couldn't be fetched: SNS retries later.
-      console.error("[ses webhook] certificate", err);
+      reportError(err, { area: "email receiving", level: "warning", group: "certificate" });
       return c.text("Try again", 503);
     }
     if (!check.ok) return c.text(check.reason, check.status);

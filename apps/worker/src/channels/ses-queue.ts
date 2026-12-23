@@ -8,6 +8,7 @@ import {
 } from "@relay/channels";
 import { newId } from "@relay/core";
 import { type createDb, schema } from "@relay/db";
+import { reportError } from "@relay/errors";
 import type { Queue } from "bullmq";
 import { webhookJobOptions } from "../maintenance/requeue";
 import type { WebhookJob } from "./webhooks";
@@ -115,7 +116,7 @@ export function createSesQueueReader({
         outcomes.push(await handle(m.body));
       } catch (err) {
         // Left on the queue: SQS shows it again after the visibility timeout.
-        console.error("[ses queue] couldn't store a message, it stays queued", err);
+        reportError(err, { area: "email receiving", group: "not stored, stays queued" });
         continue;
       }
       await sqs.remove(m.receipt);
@@ -137,7 +138,9 @@ export function createSesQueueReader({
           if (abort.signal.aborted) break;
           failures++;
           // AWS away or keys wrong: say so, then wait a little longer each time (up to a minute).
-          console.error(`[ses queue] receive failed (${failures})`, (err as Error).message);
+          // Once is a hiccup; the third time in a row somebody should look.
+          if (failures === 3) reportError(err, { area: "email receiving", group: "queue not readable" });
+          else console.warn(`[ses queue] receive failed (${failures})`, (err as Error).message);
           await new Promise((r) => setTimeout(r, Math.min(60_000, 2_000 * 2 ** Math.min(failures, 5))));
         }
       }

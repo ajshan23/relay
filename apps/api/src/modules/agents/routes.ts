@@ -51,6 +51,7 @@ import {
   taskConnectionOf,
 } from "@relay/db";
 import { catalogEmbeddingDimensions } from "@relay/db/schema";
+import { reportError } from "@relay/errors";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../context";
@@ -537,7 +538,7 @@ export function agentRoutes(ctx: AppContext) {
         })),
       });
     } catch (err) {
-      console.warn("agent try failed", err);
+      reportError(err, { area: "ai agent", orgId: c.var.access.orgId, group: "try it" });
       return fail(c, 502, "ai_failed", `The AI didn't answer: ${(err as Error).message.slice(0, 200)}`);
     }
   });

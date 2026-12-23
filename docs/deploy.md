@@ -148,6 +148,9 @@ server {
 ```
 - First time: `pnpm --filter @relay/kairos-dashboard build && pm2 start ecosystem.config.cjs --only kairos-dashboard`.
 
+**10. Error tracking.** See [error-tracking.md](error-tracking.md): a Sentry DSN in `.env` and one in
+`apps/web/.env.production.local`. Without them errors are only in the logs.
+
 ## Updating
 
 ### Automatically (every push to main)

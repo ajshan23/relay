@@ -1,7 +1,26 @@
+import { execFileSync } from "node:child_process";
 import type { NextConfig } from "next";
 
+/** The commit being built, so an error in a browser says which version it had. */
+function release() {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim().slice(0, 12);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Source maps turn an error in the shrunk code back into our own lines. They're only made when they can be
+ * uploaded (scripts/upload-source-maps.sh, which then deletes them), so they're never on the site.
+ */
+const sourceMaps = !!process.env.SENTRY_AUTH_TOKEN;
+
 const nextConfig: NextConfig = {
-  transpilePackages: ["@relay/ui", "@relay/core"],
+  transpilePackages: ["@relay/ui", "@relay/core", "@relay/errors"],
+  serverExternalPackages: ["@sentry/node"],
+  env: { NEXT_PUBLIC_RELEASE: process.env.RELAY_RELEASE || release() },
+  productionBrowserSourceMaps: sourceMaps,
   // The browser talks to the API through the web app's own origin, so sign-in cookies are first-party.
   async rewrites() {
     const api = process.env.API_URL ?? "http://localhost:3201";
@@ -24,6 +43,7 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   cacheComponents: true,
   turbopack: {
+    debugIds: sourceMaps,
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],

@@ -63,7 +63,8 @@ export function createEmailSender({ db, provider }: { db: Db; provider: EmailPro
           error: message,
         })
         .where(eq(schema.emailLog.id, logId));
-      console.error(
+      // The worker reports it when the last try is used up (watchJobs).
+      console.warn(
         `[email] ${kind} to ${to} failed (attempt ${attempt}${permanent ? ", permanent" : ""}): ${message}`,
       );
       if (permanent) throw new UnrecoverableError(message);

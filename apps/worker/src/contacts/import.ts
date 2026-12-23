@@ -8,6 +8,7 @@ import {
 } from "@relay/core/contacts";
 import { readWorkbook } from "@relay/core/sheets";
 import { and, type createDb, eq, inArray, isNull, or, schema, sql } from "@relay/db";
+import { reportError } from "@relay/errors";
 import type { Job } from "bullmq";
 
 /*
@@ -348,7 +349,7 @@ export function createImportProcessor({ db }: { db: Db }) {
       }
       await save({ status: "done", finishedAt: new Date() });
     } catch (err) {
-      console.error(`contact import ${imp.id} failed`, err);
+      reportError(err, { area: "contact imports", orgId: imp.organizationId, ids: { importId: imp.id } });
       errors.unshift({ row: 0, reason: "The import stopped unexpectedly. Rows before this were imported." });
       await save({ status: "failed", finishedAt: new Date() });
     }

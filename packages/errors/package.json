@@ -1,0 +1,23 @@
+{
+  "name": "@relay/errors",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./privacy": "./src/privacy.ts",
+    "./limit": "./src/limit.ts",
+    "./node": "./src/node.ts",
+    "./jobs": "./src/jobs.ts",
+    "./browser": "./src/browser.ts",
+    "./tunnel": "./src/tunnel.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@sentry/browser": "^11.29.0",
+    "@sentry/node": "^11.29.0"
+  }
+}

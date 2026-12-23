@@ -1,4 +1,5 @@
 import { type createDb, sql } from "@relay/db";
+import { reportProblem } from "@relay/errors";
 import type { Queue } from "bullmq";
 import type { Redis } from "ioredis";
 
@@ -56,8 +57,9 @@ export function createRequeue({
 
     const memory = await redisMemory(redis);
     if (memory.ratio !== null && memory.ratio > 0.8)
-      console.warn(
+      reportProblem(
         `redis memory at ${Math.round(memory.ratio * 100)}% of maxmemory: new jobs will fail when it is full`,
+        { area: "queues", level: "warning", group: "redis memory" },
       );
     return { webhookEvents: events.length, messages: messages.length, redisMemory: memory.ratio };
   };

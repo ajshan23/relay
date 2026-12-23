@@ -1,6 +1,7 @@
 import { type EmailProviderMeta, emailDomain, inboundLocalPart, normalizeEmail } from "@relay/channels";
 import { encryptSecret, newId } from "@relay/core";
 import { and, eq, schema, sql } from "@relay/db";
+import { reportError } from "@relay/errors";
 import { Hono } from "hono";
 import { z } from "zod";
 import { channels as registry } from "../../channels";
@@ -251,7 +252,7 @@ async function domainCheck(fromAddress: string): Promise<Partial<EmailProviderMe
       domainCheckedAt: new Date().toISOString(),
     };
   } catch (err) {
-    console.error("[email] domain check", err);
+    reportError(err, { area: "email channels", group: "domain check" });
     return { domainStatus: "pending", domainCheckedAt: new Date().toISOString() };
   }
 }

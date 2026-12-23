@@ -8,6 +8,7 @@ import {
   urgentQueues,
 } from "@relay/core";
 import { type createDb, sql } from "@relay/db";
+import { reportProblem } from "@relay/errors";
 import type { Queue } from "bullmq";
 import type { Redis } from "ioredis";
 import { redisMemory } from "./requeue";
@@ -82,8 +83,9 @@ export function createSystemHealth({ db, redis, queues }: { db: Db; redis: Redis
       const slow = health.queues.filter((q) => urgentQueues.includes(q.name) && q.oldestMs > SLOW_QUEUE_MS);
       if (slow.length && Date.now() - warnedAt > WARN_EVERY_MS) {
         warnedAt = Date.now();
-        console.warn(
+        reportProblem(
           `messages are waiting: ${slow.map((q) => `${q.name} ${q.waiting} (oldest ${Math.round(q.oldestMs / 1000)} s)`).join(", ")}; database ${health.databaseMs ?? "no answer"} ms`,
+          { area: "queues", group: "messages are waiting" },
         );
       }
     } catch (err) {

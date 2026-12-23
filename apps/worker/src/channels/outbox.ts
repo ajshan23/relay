@@ -8,6 +8,7 @@ import {
 import { fileStorage, publishInboxEvent } from "@relay/core";
 import { createBatcher } from "@relay/core/batch";
 import { and, type createDb, eq, inArray, schema, sql } from "@relay/db";
+import { reportError } from "@relay/errors";
 import { DelayedError, type Job, UnrecoverableError } from "bullmq";
 import type { Redis } from "ioredis";
 import { perSecondFor, slowDown, takeSend } from "./rate";
@@ -228,7 +229,11 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
         return;
       } catch (err) {
         if (attempt === 3) {
-          console.error(`[outbox] ${messageId} was accepted as ${externalId} but could not be recorded`, err);
+          reportError(err, {
+            area: "sending",
+            ids: { messageId, externalId },
+            group: "sent but not recorded",
+          });
           throw new UnrecoverableError("sent, but the result could not be recorded");
         }
         await new Promise((resolve) => setTimeout(resolve, attempt * 500));

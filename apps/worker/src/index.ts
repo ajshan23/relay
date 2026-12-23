@@ -1,3 +1,4 @@
+import "./errors";
 import { createServer } from "node:http";
 import {
   aiConfigured,
@@ -12,10 +13,21 @@ import {
   speechConfigured,
 } from "@relay/agent";
 import { snsTopics } from "@relay/channels";
-import { type ExportJob, env, fileStorage, queues, type SignalJob, sesConfig } from "@relay/core";
+import {
+  type ExportJob,
+  env,
+  fileStorage,
+  type PreviewJob,
+  queues,
+  type SignalJob,
+  sesConfig,
+} from "@relay/core";
 import { and, calendarDepsFrom, createDb, eq, schema, settleCreditOverage } from "@relay/db";
 import { catalogEmbeddingDimensions } from "@relay/db/schema";
 import { createEmailSender, type EmailJob, providerFromEnv } from "@relay/email";
+import { reportError } from "@relay/errors";
+import { watchJobs } from "@relay/errors/jobs";
+import { flushErrors } from "@relay/errors/node";
 import { type Job, Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { createKnowledgeProcessor, type KnowledgeJob } from "./agent/knowledge";
@@ -51,6 +63,9 @@ import { createSystemHealth } from "./maintenance/system-health";
 import { createWebhookCopySweep } from "./maintenance/webhook-copies";
 
 const config = env();
+/** A timer that couldn't be set up: whatever it does won't happen until the next start. */
+const notScheduled = (area: string) => (err: unknown) =>
+  void reportError(err, { area, group: "timer not set up" });
 const connection = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
 /*
  * Two sets of database connections: messages (coming in, going out, automations) and everything else, so
@@ -69,6 +84,7 @@ const emails = new Worker<EmailJob>(
     concurrency: 5,
   },
 );
+watchJobs(emails, { area: "account emails", about: (d: EmailJob) => ({ ids: { emailId: d.logId } }) });
 emails.on("ready", () => console.log(`emails worker ready (provider: ${emailProvider.name})`));
 
 /* Automations run on Kairos (Postgres only): durable steps, waits for replies, delays. */
@@ -143,7 +159,10 @@ const knowledge = new Worker<KnowledgeJob>(
   }),
   { connection, concurrency: 2 },
 );
-knowledge.on("failed", (job, err) => console.warn(`knowledge ${job?.data.sourceId} failed: ${err.message}`));
+watchJobs(knowledge, {
+  area: "agent knowledge",
+  about: (d: KnowledgeJob) => ({ ids: { sourceId: d.sourceId } }),
+});
 
 /* The catalogue: embed changed items (a branch at a time, batched) so Mira finds them by meaning. */
 const embedCatalog = createCatalogEmbedder({
@@ -183,13 +202,14 @@ const catalog = new Worker<CatalogJob>(
   ),
   { connection, concurrency: 2 },
 );
-catalog.on("failed", (job, err) => console.warn(`catalog ${job?.name} failed: ${err.message}`));
+watchJobs(catalog, { area: "catalogue", about: (d: CatalogJob) => ({ orgId: d.organizationId }) });
 void automations
   .startWorker(automationWorker)
   .then(() =>
     console.log(`automations worker ready${config.KAIROS_LISTEN_URL ? " (instant wake-ups)" : " (polling)"}`),
   )
-  .catch((err) => console.error("automations failed to start", err));
+  // Without it no automation or AI agent answers anybody.
+  .catch((err) => reportError(err, { area: "automations", level: "fatal", group: "start" }));
 
 /* Channel webhooks: stored raw by the API, turned into contacts, conversations and messages here. */
 const mediaQueue = new Queue<MediaJob>(queues.media, { connection });
@@ -235,18 +255,14 @@ const sendOutbound = createOutboxProcessor({ db, redis: connection });
 const outbox = new Worker<OutboxJob>(queues.outbox, sendOutbound, { connection, concurrency: 60 });
 const outboxBulk = new Worker<OutboxJob>(queues.outboxBulk, sendOutbound, { connection, concurrency: 100 });
 for (const sender of [outbox, outboxBulk])
-  sender.on("failed", (job, err) =>
-    console.error(`send ${job?.data.messageId} failed (attempt ${job?.attemptsMade}): ${err.message}`),
-  );
+  watchJobs(sender, { area: "sending", about: (d: OutboxJob) => ({ ids: { messageId: d.messageId } }) });
 
 /* Read receipts and "typing…" for customers: small, many, best effort. */
 const signals = new Worker<SignalJob>(queues.signals, createSignalProcessor({ db }), {
   connection,
   concurrency: 20,
 });
-signals.on("failed", (job, err) =>
-  console.warn(`signal ${job?.data.kind} ${job?.data.messageId}: ${err.message}`),
-);
+watchJobs(signals, { area: "read signals", about: (d: SignalJob) => ({ ids: { messageId: d.messageId } }) });
 
 /* After Embedded Signup: coexistence contact and history sync requests (see channels/onboarding.ts). */
 const onboarding = new Worker<OnboardingJob>(
@@ -257,11 +273,10 @@ const onboarding = new Worker<OnboardingJob>(
     concurrency: 5,
   },
 );
-onboarding.on("failed", (job, err) =>
-  console.warn(
-    `onboarding ${job?.name} ${job?.data.channelAccountId} (attempt ${job?.attemptsMade}): ${err.message}`,
-  ),
-);
+watchJobs(onboarding, {
+  area: "connecting numbers",
+  about: (d: OnboardingJob) => ({ ids: { channelId: d.channelAccountId } }),
+});
 
 /* Housekeeping on a timer. One scheduler entry per job, so several workers never double up. */
 const maintenanceQueue = new Queue(queues.maintenance, { connection });
@@ -272,21 +287,21 @@ void maintenanceQueue
     { every: 60 * 60_000 },
     { name: "settle-credits", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
-  .catch((err) => console.error("maintenance scheduler", err));
+  .catch(notScheduled("housekeeping"));
 void maintenanceQueue
   .upsertJobScheduler(
     "wake-snoozed",
     { every: 60_000 },
     { name: "wake-snoozed", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
-  .catch((err) => console.error("maintenance scheduler", err));
+  .catch(notScheduled("housekeeping"));
 void maintenanceQueue
   .upsertJobScheduler(
     "sweep-files",
     { pattern: "30 3 * * *" },
     { name: "sweep-files", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
-  .catch((err) => console.error("maintenance scheduler", err));
+  .catch(notScheduled("housekeeping"));
 // Raw webhook copies older than 30 days are deleted every night (maintenance/webhook-copies.ts).
 void maintenanceQueue
   .upsertJobScheduler(
@@ -295,7 +310,7 @@ void maintenanceQueue
     { pattern: "50 3 * * *", tz: "Asia/Kolkata" },
     { name: "sweep-webhook-copies", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
-  .catch((err) => console.error("maintenance scheduler", err));
+  .catch(notScheduled("housekeeping"));
 // Template reviews: Meta tells us by webhook, but a missed one (a changed tunnel, an outage) must not
 // leave a template "in review" forever, so pending ones are re-checked every 10 minutes.
 void maintenanceQueue
@@ -304,7 +319,7 @@ void maintenanceQueue
     { every: 10 * 60_000 },
     { name: "check-template-reviews", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
-  .catch((err) => console.error("maintenance scheduler", err));
+  .catch(notScheduled("housekeeping"));
 // Webhook events and outgoing messages whose queue job went missing (Redis was down or lost data) are
 // put back every minute from Postgres (maintenance/requeue.ts).
 void maintenanceQueue
@@ -313,7 +328,7 @@ void maintenanceQueue
     { every: 60_000 },
     { name: "requeue-stuck", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
-  .catch((err) => console.error("maintenance scheduler", err));
+  .catch(notScheduled("housekeeping"));
 // Voice calls whose end never arrived are settled (missed, failed, ended) every minute (calls/sweep.ts).
 void maintenanceQueue
   .upsertJobScheduler(
@@ -321,7 +336,7 @@ void maintenanceQueue
     { every: 60_000 },
     { name: "settle-calls", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
-  .catch((err) => console.error("maintenance scheduler", err));
+  .catch(notScheduled("housekeeping"));
 // The inbox counts' facts, kept by database triggers, are checked every hour (maintenance/chat-state.ts).
 void maintenanceQueue
   .upsertJobScheduler(
@@ -329,7 +344,7 @@ void maintenanceQueue
     { every: 60 * 60_000 },
     { name: "check-chat-state", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
-  .catch((err) => console.error("maintenance scheduler", err));
+  .catch(notScheduled("housekeeping"));
 const templatesQueue = new Queue(queues.templates, { connection });
 async function checkTemplateReviews() {
   const rows = await background
@@ -378,7 +393,7 @@ const maintenance = new Worker(
   },
   { connection, concurrency: 1 },
 );
-maintenance.on("failed", (job, err) => console.error(`maintenance ${job?.name} failed: ${err.message}`));
+watchJobs(maintenance, { area: "housekeeping" });
 
 /*
  * Google Calendar meetings for meeting automations: a read when Google pings (queued by the API), a
@@ -399,7 +414,7 @@ const calendar = new Worker<CalendarJob>(
   async (job) => (meetingJobs ? meetingJobs.process(job) : null),
   { connection, concurrency: 1 },
 );
-calendar.on("failed", (job, err) => console.warn(`calendar ${job?.name} failed: ${err.message}`));
+watchJobs(calendar, { area: "calendar" });
 if (meetingJobs)
   for (const [name, every] of [
     ["sweep", 15 * 60_000],
@@ -407,7 +422,7 @@ if (meetingJobs)
   ] as const)
     void calendarQueue
       .upsertJobScheduler(name, { every }, { name, opts: { removeOnComplete: 10, removeOnFail: 50 } })
-      .catch((err) => console.error("calendar scheduler", err));
+      .catch(notScheduled("calendar"));
 
 /* Broadcasts: a tick every 10 s (start, prepare, send, sync, totals) and a reconcile every minute. */
 const broadcastsQueue = new Queue(queues.broadcasts, { connection });
@@ -422,7 +437,7 @@ for (const [name, every] of [
       { every },
       { name, opts: { removeOnComplete: 20, removeOnFail: 50 } },
     )
-    .catch((err) => console.error("broadcast scheduler", err));
+    .catch(notScheduled("broadcasts"));
 const broadcastEngine = createBroadcastEngine({
   db: background,
   redis: connection,
@@ -435,7 +450,7 @@ const broadcasts = new Worker(
   // One at a time per worker; the database row locks keep several workers from clashing.
   { connection, concurrency: 1 },
 );
-broadcasts.on("failed", (job, err) => console.error(`broadcast ${job?.name} failed: ${err.message}`));
+watchJobs(broadcasts, { area: "broadcasts" });
 
 /* Small previews of stored images and video frames, for the chat. */
 const previewQueue = new Queue(queues.previews, { connection });
@@ -447,7 +462,7 @@ const previews = new Worker(
     concurrency: 2,
   },
 );
-previews.on("failed", (job, err) => console.warn(`preview ${job?.data.fileId} failed: ${err.message}`));
+watchJobs(previews, { area: "previews", about: (d: PreviewJob) => ({ ids: { fileId: d.fileId } }) });
 
 /* Catalogue gallery files: prepared for WhatsApp (photos resized, videos converted), one at a time per business. */
 const prepareCatalogMedia = createCatalogMediaProcessor({
@@ -472,9 +487,10 @@ const catalogMedia = new Worker<CatalogMediaJob>(
   ),
   { connection, concurrency: 3 },
 );
-catalogMedia.on("failed", (job, err) =>
-  console.warn(`catalog media ${job?.data.mediaId} failed: ${err.message}`),
-);
+watchJobs(catalogMedia, {
+  area: "catalogue files",
+  about: (d: CatalogMediaJob) => ({ ids: { mediaId: d.mediaId } }),
+});
 
 /* Customer media: copied from Meta into our storage soon after arrival. */
 const downloadMedia = createMediaProcessor({ db: background, redis: connection, previewQueue });
@@ -512,24 +528,22 @@ const media = new Worker<MediaJob>(
     concurrency: 5,
   },
 );
-media.on("failed", (job, err) =>
-  console.error(
-    `media ${job?.name} ${job?.data.attachmentId ?? job?.data.callId} failed (attempt ${job?.attemptsMade}): ${err.message}`,
-  ),
-);
+watchJobs(media, {
+  area: "files and calls",
+  about: (d: MediaJob) => ({ ids: { attachmentId: d.attachmentId, callId: d.callId } }),
+});
 
-webhooks.on("failed", (job, err) =>
-  console.error(`webhook ${job?.data.eventId} failed (attempt ${job?.attemptsMade})`, err.message),
-);
+watchJobs(webhooks, { area: "receiving", about: (d: WebhookJob) => ({ ids: { eventId: d.eventId } }) });
 
 /* Contact imports from Excel or CSV: one at a time, rows in order, a batch at a time. */
 const contactImports = new Worker<ImportJob>(queues.contacts, createImportProcessor({ db: background }), {
   connection,
   concurrency: 1,
 });
-contactImports.on("failed", (job, err) =>
-  console.error(`contact import ${job?.data.importId} failed: ${err.message}`),
-);
+watchJobs(contactImports, {
+  area: "contact imports",
+  about: (d: ImportJob) => ({ ids: { importId: d.importId } }),
+});
 
 /* Contacts files: reading uploaded spreadsheets and writing exports, off the API's CPU. */
 const readFile = createReadProcessor({ db: background });
@@ -543,9 +557,7 @@ const contactFiles = new Worker(
   },
   { connection, concurrency: 3 },
 );
-contactFiles.on("failed", (job, err) =>
-  console.error(`contacts ${job?.name} ${job?.id} failed: ${err.message}`),
-);
+watchJobs(contactFiles, { area: "contact files" });
 
 /* Message templates: publishing to channels, removing, importing. */
 const templates = new Worker<TemplateJob>(
@@ -556,9 +568,7 @@ const templates = new Worker<TemplateJob>(
     concurrency: 5,
   },
 );
-templates.on("failed", (job, err) =>
-  console.error(`template ${job?.data.action} failed (attempt ${job?.attemptsMade}): ${err.message}`),
-);
+watchJobs(templates, { area: "templates" });
 
 /* How long messages wait, for /admin and the log. */
 const systemHealth = createSystemHealth({
@@ -653,6 +663,7 @@ async function shutdown() {
   ]);
   connection.disconnect();
   await Promise.all([sql.end(), backgroundSql.end()]);
+  await flushErrors();
   process.exit(0);
 }
 process.on("SIGINT", shutdown);

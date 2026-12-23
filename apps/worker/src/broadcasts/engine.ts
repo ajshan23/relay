@@ -19,6 +19,7 @@ import {
   sql,
 } from "@relay/db";
 import { type BroadcastRules, type BroadcastValues, defaultBroadcastRules } from "@relay/db/schema";
+import { reportError } from "@relay/errors";
 import type { Queue } from "bullmq";
 import type { Redis } from "ioredis";
 import type { OutboxJob } from "../channels/outbox";
@@ -988,7 +989,7 @@ export function createBroadcastEngine({
       try {
         await startFollowUp(id);
       } catch (err) {
-        console.error(`broadcast ${id} follow-up failed`, err);
+        reportError(err, { area: "broadcasts", ids: { broadcastId: id }, group: "follow-up" });
       }
     }
   }
@@ -1262,7 +1263,12 @@ export function createBroadcastEngine({
         if (account) await refreshHealth(account);
         await prepare(bc);
       } catch (err) {
-        console.error(`broadcast ${bc.id} prepare failed`, err);
+        reportError(err, {
+          area: "broadcasts",
+          orgId: bc.organizationId,
+          ids: { broadcastId: bc.id },
+          group: "prepare",
+        });
         await setStatus(bc.id, "failed", "prepare", (err as Error).message.slice(0, 300));
       }
     }
@@ -1297,7 +1303,12 @@ export function createBroadcastEngine({
         }
         await rollup(bc.id, ticks % 6 === 0);
       } catch (err) {
-        console.error(`broadcast ${bc.id} tick failed`, err);
+        reportError(err, {
+          area: "broadcasts",
+          orgId: bc.organizationId,
+          ids: { broadcastId: bc.id },
+          group: "send",
+        });
       }
     }
     if (ticks % 6 === 0) await startFollowUps();

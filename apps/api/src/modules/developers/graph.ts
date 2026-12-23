@@ -8,6 +8,7 @@ import {
   templateMessageContent,
 } from "@relay/core";
 import { and, eq, isNull, schema, sql } from "@relay/db";
+import { reportError } from "@relay/errors";
 import { type Context, Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { accountRef } from "../../channels";
@@ -201,7 +202,7 @@ export function developerGraphRoutes(ctx: AppContext) {
     if (out.status >= 200 && out.status < 300)
       await recordSent(ctx, key, body, out.json).catch((err) =>
         // The message went out; failing to show it in the inbox must not fail the app's request.
-        console.warn("developer api: couldn't save the sent message", err),
+        reportError(err, { area: "developer api", orgId: key.organizationId, group: "sent but not saved" }),
       );
     return c.json(out.json, out.status as ContentfulStatusCode);
   });

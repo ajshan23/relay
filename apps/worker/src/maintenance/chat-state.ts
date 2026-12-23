@@ -1,4 +1,5 @@
 import { type createDb, sql } from "@relay/db";
+import { reportProblem } from "@relay/errors";
 
 /*
  * The facts about each chat's messages that the inbox counts by (unread, who wrote last, hand-overs) are
@@ -28,7 +29,10 @@ export function createChatStateCheck({ db }: { db: Db }) {
       after = last;
       if (rows.length < CHUNK) break;
     }
-    if (repaired) console.error(`chat state: ${repaired} of ${checked} chats were wrong and are repaired`);
+    if (repaired)
+      reportProblem(`${repaired} of ${checked} chats had wrong counts and are repaired`, {
+        area: "chat counts",
+      });
     return { checked, repaired };
   };
 }

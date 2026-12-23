@@ -12,6 +12,7 @@ import {
   syncStorageLimit,
 } from "@relay/db";
 import { createEmailOutbox } from "@relay/email";
+import { reportError } from "@relay/errors";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { emailOTP, organization } from "better-auth/plugins";
@@ -37,7 +38,7 @@ const INVITATION_DAYS = 2;
  * times the same whether or not an email was sent, so they reveal nothing about accounts.
  */
 function queueInBackground(work: Promise<unknown>) {
-  work.catch((err) => console.error("[email] could not queue", err));
+  work.catch((err) => reportError(err, { area: "account emails", group: "not queued" }));
 }
 
 /** The invitation email (Better Auth's invites and Relay's own Team invites both send it). */

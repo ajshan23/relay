@@ -1,6 +1,7 @@
 "use client";
 
 import { companyPermissions } from "@relay/core/permissions";
+import { setErrorPerson } from "@relay/errors/browser";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ApiError, api, type Me, type Permission } from "./api";
@@ -46,6 +47,7 @@ export function MeProvider({ children, fallback = null }: { children: ReactNode;
         return;
       }
       setMe(next);
+      setErrorPerson({ userId: next.user.id, orgId: next.organization.id });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         router.replace(`/sign-in?next=${encodeURIComponent(pathname)}`);

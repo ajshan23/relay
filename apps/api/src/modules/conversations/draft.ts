@@ -37,6 +37,7 @@ import {
   sql,
 } from "@relay/db";
 import { catalogEmbeddingDimensions } from "@relay/db/schema";
+import { reportError } from "@relay/errors";
 import type { AppContext } from "../../context";
 import type { Conversation } from "./access";
 
@@ -320,7 +321,7 @@ export async function draftReply(
       };
     return { ok: true, draft: { text, agentName: agent.name, note, sources: [...sources] } };
   } catch (err) {
-    console.warn("draft failed", err);
+    reportError(err, { area: "ai agent", orgId: conversation.organizationId, group: "draft a reply" });
     return {
       ok: false,
       status: 502,

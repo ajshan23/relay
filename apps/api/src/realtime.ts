@@ -1,7 +1,10 @@
+import "./errors-realtime";
 import { serve } from "@hono/node-server";
+import { flushErrors } from "@relay/errors/node";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { createContext } from "./context";
+import { internalError } from "./lib/internal-error";
 import { eventRoutes } from "./modules/events/routes";
 
 /*
@@ -22,10 +25,7 @@ app.use(cors({ origin: ctx.config.WEB_URL, credentials: true }));
 app.get("/health", (c) => c.json({ ok: true, ...events.stats() }));
 app.route("/api/events", events.app);
 app.notFound((c) => c.json({ error: "not_found" }, 404));
-app.onError((err, c) => {
-  console.error(err);
-  return c.json({ error: "internal_error" }, 500);
-});
+app.onError((err, c) => internalError(err, c, "live updates"));
 
 const server = serve(
   { fetch: app.fetch, port: ctx.config.REALTIME_PORT, hostname: ctx.config.HOST },
@@ -39,6 +39,7 @@ async function shutdown() {
   server.close();
   events.close();
   await ctx.close();
+  await flushErrors();
   process.exit(0);
 }
 process.on("SIGINT", shutdown);

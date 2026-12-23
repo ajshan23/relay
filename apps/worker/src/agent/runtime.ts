@@ -104,6 +104,7 @@ import {
   taskConnectionOf,
   upcomingBookingsFor,
 } from "@relay/db";
+import { reportError } from "@relay/errors";
 import { isKairosControl, type Kairos, type RunRow, type WorkflowContext } from "@relay/kairos";
 import type { Queue } from "bullmq";
 import type { PhotoReader } from "./photos";
@@ -873,7 +874,12 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     } catch (err) {
       if (isKairosControl(err)) throw err;
       const message = err instanceof Error ? err.message : String(err);
-      console.warn(`ai agent ${agent.id} turn failed in ${input.conversationId}: ${message}`);
+      reportError(err, {
+        area: "ai agent",
+        orgId: input.organizationId,
+        ids: { agentId: agent.id, conversationId: input.conversationId },
+        group: "answer a customer",
+      });
       return {
         kind: "handoff",
         reason: "The AI had a problem",

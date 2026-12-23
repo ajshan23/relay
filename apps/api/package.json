@@ -16,6 +16,7 @@
     "@relay/core": "workspace:*",
     "@relay/db": "workspace:*",
     "@relay/email": "workspace:*",
+    "@relay/errors": "workspace:*",
     "@relay/kairos": "workspace:*",
     "better-auth": "^1.7.22",
     "bullmq": "^6.7.5",

@@ -360,7 +360,7 @@ export class Worker {
             `update ${S}.wait set status = 'cancelled', resolved_at = now() where run_id = any($1::text[]) and status = 'open'`,
             [poison],
           );
-          this.opts.log("warn", "failed poison runs", poison);
+          this.opts.log("error", "runs that kept stopping the worker were failed", { runs: poison });
         }
         if (Date.now() - this.lastRetention > RETENTION_EVERY_MS) {
           this.lastRetention = Date.now();
@@ -508,6 +508,13 @@ class Execution implements WorkflowContext {
       await this.closeOpenWaits(ex);
     });
     this.w.stats.failed++;
+    // Said out loud: nothing else tells the app that this run won't go on.
+    this.w.log("error", "run failed", {
+      runId: this.runId,
+      tenantId: this.tenantId,
+      workflow: this.workflow,
+      ...error,
+    });
   }
 
   private closeOpenWaits(ex: Executor) {

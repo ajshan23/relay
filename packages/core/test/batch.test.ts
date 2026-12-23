@@ -7,14 +7,25 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 describe("working in groups", () => {
   it("sends the first at once and gathers the rest, each with its own answer", async () => {
     const groups: number[][] = [];
+    // The first group runs until it's let go, however slow the machine is.
+    let letGo: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    let begun: () => void = () => {};
+    const running = new Promise<void>((resolve) => {
+      begun = resolve;
+    });
     const double = createBatcher(async (items: number[]) => {
       groups.push(items);
-      await wait(10);
+      begun();
+      await held;
       return items.map((x) => x * 2);
     });
     const first = double(1);
-    await wait(2);
+    await running;
     const rest = Promise.all([2, 3, 4].map(double));
+    letGo();
     assert.equal(await first, 2);
     assert.deepEqual(await rest, [4, 6, 8]);
     assert.deepEqual(groups, [[1], [2, 3, 4]]);

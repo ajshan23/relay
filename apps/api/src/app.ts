@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import type { AppContext } from "./context";
+import { internalError } from "./lib/internal-error";
 import { adminRoutes } from "./modules/admin/routes";
 import { agentRoutes } from "./modules/agents/routes";
 import { auth } from "./modules/auth/auth";
@@ -124,8 +125,7 @@ export function createApp(ctx: AppContext) {
   app.onError((err, c) => {
     // Any upload past the business's storage limit, wherever it was stored.
     if (err instanceof StorageFullError) return c.json({ error: "storage_full", message: err.message }, 413);
-    console.error(err);
-    return c.json({ error: "internal_error" }, 500);
+    return internalError(err, c, "api");
   });
 
   return app;

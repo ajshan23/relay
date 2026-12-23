@@ -62,6 +62,7 @@ import {
   sql,
   sqlExecutor,
 } from "@relay/db";
+import { reportError } from "@relay/errors";
 import {
   createKairos,
   isKairosControl,
@@ -76,6 +77,7 @@ import { type AgentRuntimeDeps, createAgentRuntime } from "../agent/runtime";
 import type { VoiceListener } from "../agent/voice";
 import type { InboundCall, InboundHook } from "../channels/ingest";
 import { channels } from "../channels/registry";
+import { engineLog } from "./engine-log";
 import { nextTimeOfDay, readAnswer, readLocation, withinBusinessHours } from "./helpers";
 
 /*
@@ -163,7 +165,7 @@ export function createAutomations({
     calendar?: AgentRuntimeDeps["calendar"];
   };
 }) {
-  const kairos: Kairos = createKairos({ databaseUrl, listenUrl, maxConnections: 8 });
+  const kairos: Kairos = createKairos({ databaseUrl, listenUrl, maxConnections: 8, log: engineLog });
 
   const announce = (c: { organizationId: string; id: string; branchId: string | null }) =>
     publishInboxEvent(redis, c.organizationId, {
@@ -1643,7 +1645,12 @@ export function createAutomations({
         );
       });
     } catch (err) {
-      console.error(`automations missed message ${ev.messageId}: ${(err as Error).message}`);
+      reportError(err, {
+        area: "automations",
+        orgId: ev.organizationId,
+        ids: { messageId: ev.messageId },
+        group: "missed a message",
+      });
     }
   };
 
