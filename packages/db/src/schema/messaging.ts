@@ -165,6 +165,20 @@ export const conversation = pgTable(
     automationRunId: text("automation_run_id"),
     /** The AI agent whose run holds the chat (automationRunId is then that run). Null otherwise. */
     aiAgentId: text("ai_agent_id").references((): AnyPgColumn => aiAgent.id, { onDelete: "set null" }),
+    /*
+     * What the lists and counts need to know about the chat's messages, so they never read the messages
+     * themselves. Kept by triggers on `message` (migration 0047), never written by the app.
+     */
+    /** The newest customer message that counts as unread (not a reaction, not imported history). */
+    unreadAt: timestamp("unread_at"),
+    /** The newest real message, "inbound:contact" or "outbound:ai_agent" (notes and reactions aside). */
+    lastReal: text("last_real"),
+    lastRealAt: timestamp("last_real_at"),
+    /** The last time a teammate wrote to the customer. */
+    teamRepliedAt: timestamp("team_replied_at"),
+    /** The AI agent's newest hand-over; pending while no teammate has written since. */
+    handoffAt: timestamp("handoff_at"),
+    handoffReason: text("handoff_reason"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },

@@ -330,6 +330,13 @@
       "when": 1796931977160,
       "tag": "0046_calendar_meetings",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798025033646,
+      "tag": "0047_chat_state",
+      "breakpoints": true
     }
   ]
 }

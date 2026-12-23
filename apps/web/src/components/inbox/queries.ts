@@ -18,6 +18,7 @@ import type {
   InboxView,
   Message,
   MessagePage,
+  MessageStatus,
   Person,
   Upload,
 } from "./types";
@@ -159,6 +160,37 @@ export async function refreshNewest(qc: QueryClient, id: string, messageIds: str
     refreshing.delete(id);
     if (refreshAgain.delete(id)) void refreshNewest(qc, id);
   }
+}
+
+const tickOrder = ["queued", "sending", "accepted", "sent", "delivered", "read", "played"];
+
+/**
+ * Moves the ticks of one message on screen, without asking the server. Returns false when the chat has to
+ * be fetched after all: the message isn't among those loaded, it had failed, or the chat is being fetched
+ * right now (that answer may be from before this tick, and would put the old one back).
+ */
+export function applyTick(
+  qc: QueryClient,
+  conversationId: string,
+  messageId: string,
+  tick: { status: MessageStatus; deliveredAt: string | null; readAt: string | null },
+): boolean {
+  const key = keys.messages(conversationId);
+  const data = qc.getQueryData<InfiniteData<MessagePage>>(key);
+  if (!data) return true; // Not open here: nothing to show.
+  const now = data.pages.flatMap((p) => p.messages).find((m) => m.id === messageId);
+  if (!now || now.status === "failed") return false;
+  if (tickOrder.indexOf(tick.status) <= tickOrder.indexOf(now.status)) return true;
+  qc.setQueryData<InfiniteData<MessagePage>>(key, {
+    ...data,
+    // Only the page and the message that changed are new objects, so nothing else is drawn again.
+    pages: data.pages.map((p) =>
+      p.messages.includes(now)
+        ? { ...p, messages: p.messages.map((m) => (m === now ? { ...m, ...tick } : m)) }
+        : p,
+    ),
+  });
+  return !refreshing.has(conversationId) && !qc.isFetching({ queryKey: key });
 }
 
 export function useAssignees(id: string, enabled: boolean) {

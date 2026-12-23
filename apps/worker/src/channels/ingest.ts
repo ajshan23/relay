@@ -27,7 +27,14 @@ import {
   toStoredStatus,
   windowExpiresAt,
 } from "@relay/channels";
-import { ALWAYS_OPEN, type InboxEvent, type MessagePreview, messagePreview, newId } from "@relay/core";
+import {
+  ALWAYS_OPEN,
+  type InboxEvent,
+  type MessagePreview,
+  type MessageTick,
+  messagePreview,
+  newId,
+} from "@relay/core";
 import type { InboundEventPayload } from "@relay/core/automations";
 import { createInOrder } from "@relay/core/batch";
 import { optOutReply } from "@relay/core/contacts";
@@ -160,11 +167,21 @@ function createRun(
     return rows.map((r) => r.id);
   }
 
-  const touched = (c: { id: string; organizationId: string; branchId: string | null }, messageId?: string) =>
+  const touched = (
+    c: { id: string; organizationId: string; branchId: string | null },
+    messageId?: string,
+    tick?: MessageTick | null,
+  ) =>
     changed.push({
       organizationId: c.organizationId,
       event: messageId
-        ? { type: "message.updated", conversationId: c.id, branchId: c.branchId, messageId }
+        ? {
+            type: "message.updated",
+            conversationId: c.id,
+            branchId: c.branchId,
+            messageId,
+            ...(tick ? { tick } : {}),
+          }
         : { type: "conversation.updated", conversationId: c.id, branchId: c.branchId },
     });
 
@@ -868,6 +885,7 @@ function createRun(
       touched(
         { id: moved.conversationId, organizationId: moved.organizationId, branchId: moved.branchId },
         moved.messageId,
+        moved.tick,
       );
     return true;
   }

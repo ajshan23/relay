@@ -3,31 +3,19 @@ import { schema, sql } from "@relay/db";
 /*
  * Who has a chat right now, as SQL on the conversation row: shared by the inbox (tags, the Needs you and
  * With AI agent views) and Today (what's waiting, what the AI agent is handling, what it finished).
+ *
+ * The facts about a chat's messages live on the conversation, kept by database triggers on `message`
+ * (migration 0047), so counting a branch's chats reads one row per chat, not all their messages. The
+ * worker checks them every hour (maintenance/chat-state.ts).
  */
 
 const cv = schema.conversation;
 
 /** The newest real message ("inbound:contact", "outbound:ai_agent"…): notes, reactions and imported phone history aside. */
-const lastReal = sql`(
-  select m.direction::text || ':' || m.sender_type::text from ${schema.message} m
-  where m.conversation_id = ${cv.id} and m.type not in ('note', 'reaction')
-    and coalesce(m.content ->> 'via', '') <> 'phone_app_history'
-  order by m.sent_at desc limit 1
-)`;
+const lastReal = sql`${cv.lastReal}`;
 
 /** When the newest real message was sent (the same message as lastReal). */
-const lastRealAt = sql<string | null>`(
-  select m.sent_at from ${schema.message} m
-  where m.conversation_id = ${cv.id} and m.type not in ('note', 'reaction')
-    and coalesce(m.content ->> 'via', '') <> 'phone_app_history'
-  order by m.sent_at desc limit 1
-)`;
-
-/** The last time a teammate wrote to the customer (notes aside). */
-const lastTeamReply = sql`(
-  select max(p.sent_at) from ${schema.message} p
-  where p.conversation_id = ${cv.id} and p.direction = 'outbound' and p.sender_type = 'user' and p.type <> 'note'
-)`;
+const lastRealAt = sql<string | null>`${cv.lastRealAt}`;
 
 /** A hand-over note: marked ones carry content.handoff; older ones only say so in words. */
 const isHandoffNote = (alias: string) =>
@@ -36,28 +24,13 @@ const isHandoffNote = (alias: string) =>
   );
 
 /** The AI agent handed the chat over and no teammate has written to the customer since. */
-const handoffPending = sql`exists (
-  select 1 from ${schema.message} h
-  where h.conversation_id = ${cv.id} and ${isHandoffNote("h")}
-    and h.sent_at > coalesce(${lastTeamReply}, '-infinity'::timestamp)
-)`;
+const handoffPending = sql`(${cv.handoffAt} is not null and ${cv.handoffAt} > coalesce(${cv.teamRepliedAt}, '-infinity'::timestamp))`;
 
 /** The pending hand-over's reason ("billing question"), when there is one. */
-const handoffReason = sql<string | null>`(
-  select coalesce(h.content -> 'handoff' ->> 'reason',
-    substring(h.content ->> 'text' from ' handed this (?:chat|call) over: ([^\n]*?)\\.?(?:\n|$)'))
-  from ${schema.message} h
-  where h.conversation_id = ${cv.id} and ${isHandoffNote("h")}
-    and h.sent_at > coalesce(${lastTeamReply}, '-infinity'::timestamp)
-  order by h.sent_at desc limit 1
-)`;
+const handoffReason = sql<string | null>`(case when ${handoffPending} then ${cv.handoffReason} end)`;
 
 /** When the pending hand-over happened. */
-const handoffAt = sql<string | null>`(
-  select max(h.sent_at) from ${schema.message} h
-  where h.conversation_id = ${cv.id} and ${isHandoffNote("h")}
-    and h.sent_at > coalesce(${lastTeamReply}, '-infinity'::timestamp)
-)`;
+const handoffAt = sql<string | null>`(case when ${handoffPending} then ${cv.handoffAt} end)`;
 
 /**
  * Who has an open direct chat right now: "ai" (an AI agent is answering it), "needs_you" (the

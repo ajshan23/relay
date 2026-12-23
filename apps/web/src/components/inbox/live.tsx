@@ -5,19 +5,28 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { type ReactNode, useEffect, useState } from "react";
 import { CALL_EVENT } from "@/components/calls/calls";
 import { useBranch } from "@/components/shell/branch-context";
+import { useMe } from "@/lib/me";
+import { connectLive } from "./live-connection";
 import { applyPresence } from "./presence";
-import { keys, refreshNewest } from "./queries";
+import { applyTick, keys, refreshNewest } from "./queries";
+import type { MessageStatus } from "./types";
 
 /*
  * Data for the signed-in app, plus live updates from /api/events.
  * Events are hints ("conversation X changed"); this refreshes the matching queries, a few at a time,
- * so a burst of webhooks causes one refetch, not fifty. After a reconnect everything is refreshed,
- * since events sent while offline are lost. The stream carries only the selected branch's events and
- * reconnects when the branch changes. A delivery receipt (message.updated) refreshes only that
- * conversation's messages, never the lists or counts.
+ * so a burst of webhooks causes one refetch, not fifty. After a short time away the server sends what was
+ * missed; after a longer one everything is refreshed. The stream carries only the selected branch's
+ * events, reconnects when the branch changes, and is shared by the person's tabs (live-connection.ts).
+ * A delivery receipt carries the new ticks and changes just that message, with no request at all.
  */
 
-type Hint = { type: string; conversationId: string; messageId?: string; userId?: string };
+type Hint = {
+  type: string;
+  conversationId: string;
+  messageId?: string;
+  userId?: string;
+  tick?: { status: MessageStatus; deliveredAt: string | null; readAt: string | null };
+};
 
 const COUNTS_EVERY_MS = 2_000;
 
@@ -25,13 +34,10 @@ const COUNTS_EVERY_MS = 2_000;
 export function LiveUpdates() {
   const qc = useQueryClient();
   const branchId = useBranch().branch.id;
+  const personId = useMe().me.user.id;
   useEffect(() => {
     if (!branchId) return;
-    let source: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let everConnected = false;
-    let stopped = false;
     const changed = new Set<string>();
     /** Messages a "message.updated" named, per conversation (to check they were refreshed). */
     const changedMessages = new Map<string, string[]>();
@@ -74,87 +80,59 @@ export function LiveUpdates() {
       timer ??= setTimeout(flush, 50);
     };
 
-    const onTemplate = () => {
-      void qc.invalidateQueries({ queryKey: ["templates"] });
-    };
-    const onHint = (e: MessageEvent<string>) => {
-      try {
-        const hint = JSON.parse(e.data) as Hint;
-        if (hint.type !== "conversation.read") changed.add(hint.conversationId);
-        if (hint.messageId)
-          changedMessages.set(hint.conversationId, [
-            ...(changedMessages.get(hint.conversationId) ?? []),
-            hint.messageId,
-          ]);
-        if (hint.type !== "message.updated") lists.stale = true;
-        schedule();
-      } catch {
-        // Ignore a malformed hint.
-      }
+    const onHint = (hint: Hint) => {
+      if (hint.tick && hint.messageId && applyTick(qc, hint.conversationId, hint.messageId, hint.tick))
+        return;
+      if (hint.type !== "conversation.read") changed.add(hint.conversationId);
+      if (hint.messageId)
+        changedMessages.set(hint.conversationId, [
+          ...(changedMessages.get(hint.conversationId) ?? []),
+          hint.messageId,
+        ]);
+      if (hint.type !== "message.updated") lists.stale = true;
+      schedule();
     };
 
-    const connect = () => {
-      if (stopped) return;
-      source = new EventSource(`/api/events?branch=${encodeURIComponent(branchId)}`);
-      source.addEventListener("ready", () => {
-        if (everConnected) void qc.invalidateQueries({ queryKey: keys.all });
-        everConnected = true;
+    /** Someone @mentioned you in a note (the stream only sends you your own). */
+    const onMention = (m: { conversationId: string; byName: string }) => {
+      refreshCounts();
+      void qc.invalidateQueries({ queryKey: keys.lists() });
+      notify.info(`${m.byName} mentioned you in a note`, {
+        action: {
+          label: "Open",
+          onClick: () => {
+            window.location.href = `/conversations?view=mentions&c=${encodeURIComponent(m.conversationId)}`;
+          },
+        },
       });
-      for (const type of ["conversation.updated", "message.updated", "conversation.read"])
-        source.addEventListener(type, onHint as EventListener);
-      source.addEventListener("template.updated", onTemplate);
-      // Someone @mentioned you in a note (the stream only sends you your own).
-      source.addEventListener("mention", ((e: MessageEvent<string>) => {
-        try {
-          const m = JSON.parse(e.data) as { conversationId: string; byName: string };
-          void qc.invalidateQueries({ queryKey: ["inbox", "counts"] });
-          void qc.invalidateQueries({ queryKey: keys.lists() });
-          notify.info(`${m.byName} mentioned you in a note`, {
-            action: {
-              label: "Open",
-              onClick: () => {
-                window.location.href = `/conversations?view=mentions&c=${encodeURIComponent(m.conversationId)}`;
-              },
-            },
-          });
-        } catch {
-          // Ignore a malformed hint.
-        }
-      }) as EventListener);
-      // A voice call rang, was picked up or ended: the call overlay (components/calls) takes it.
-      source.addEventListener("call.updated", ((e: MessageEvent<string>) => {
-        try {
-          window.dispatchEvent(new CustomEvent(CALL_EVENT, { detail: JSON.parse(e.data) }));
-        } catch {
-          // Ignore a malformed hint.
-        }
-      }) as EventListener);
-      // Teammates viewing or typing: shown in the open conversation only, never a refetch.
-      source.addEventListener("presence", ((e: MessageEvent<string>) => {
-        try {
-          applyPresence(JSON.parse(e.data));
-        } catch {
-          // Ignore a malformed hint.
-        }
-      }) as EventListener);
-      source.onerror = () => {
-        // The browser retries on its own unless the stream was refused (closed); then retry later.
-        if (source?.readyState === EventSource.CLOSED) {
-          source.close();
-          // A random wait, so after a restart everyone's tabs don't come back at the same moment.
-          retry = setTimeout(connect, 1_000 + Math.random() * 5_000);
-        }
-      };
     };
-    connect();
+
+    const disconnect = connectLive({
+      person: personId,
+      branchId,
+      onMissed: () => void qc.invalidateQueries({ queryKey: keys.all }),
+      onEvent: (type, data) => {
+        try {
+          const event = JSON.parse(data);
+          if (type === "template.updated") void qc.invalidateQueries({ queryKey: ["templates"] });
+          else if (type === "mention") onMention(event);
+          // A voice call rang, was picked up or ended: the call overlay (components/calls) takes it.
+          else if (type === "call.updated")
+            window.dispatchEvent(new CustomEvent(CALL_EVENT, { detail: event }));
+          // Teammates viewing or typing: shown in the open conversation only, never a refetch.
+          else if (type === "presence") applyPresence(event);
+          else onHint(event as Hint);
+        } catch {
+          // Ignore a malformed hint.
+        }
+      },
+    });
     return () => {
-      stopped = true;
-      source?.close();
+      disconnect();
       clearTimeout(timer);
-      clearTimeout(retry);
       clearTimeout(countsTimer);
     };
-  }, [qc, branchId]);
+  }, [qc, branchId, personId]);
   return null;
 }
 

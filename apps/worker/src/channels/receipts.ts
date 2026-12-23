@@ -5,6 +5,7 @@ import {
   statusesBefore,
   toStoredStatus,
 } from "@relay/channels";
+import type { MessageTick } from "@relay/core";
 import { createBatcher } from "@relay/core/batch";
 import { type createDb, sql } from "@relay/db";
 
@@ -23,6 +24,8 @@ export type Moved = {
   conversationId: string;
   organizationId: string;
   branchId: string | null;
+  /** Its ticks now; null when it failed (the browser then asks why). */
+  tick: MessageTick | null;
 };
 
 type Furthest = {
@@ -92,6 +95,9 @@ export function createReceiptWriter(db: Db) {
         conversation_id: string;
         organization_id: string;
         branch_id: string | null;
+        status: StoredStatus;
+        delivered_at: string | null;
+        read_at: string | null;
       }>(sql`
         with incoming as (
           select * from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as i(
@@ -117,7 +123,9 @@ export function createReceiptWriter(db: Db) {
           from found f
           where m.id = f.message_id and m.id in (select id from locked)
             and m.status::text = any(string_to_array(f.before, ','))
-          returning f.account, f.ext, m.id, m.conversation_id
+          returning f.account, f.ext, m.id, m.conversation_id, m.status,
+            to_char(m.delivered_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as delivered_at,
+            to_char(m.read_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as read_at
         )
         select moved.*, c.organization_id, c.branch_id from moved join conversation c on c.id = moved.conversation_id`);
       const results = new Map(
@@ -128,6 +136,14 @@ export function createReceiptWriter(db: Db) {
             conversationId: m.conversation_id,
             organizationId: m.organization_id,
             branchId: m.branch_id,
+            tick:
+              m.status === "failed"
+                ? null
+                : {
+                    status: m.status as MessageTick["status"],
+                    deliveredAt: m.delivered_at,
+                    readAt: m.read_at,
+                  },
           },
         ]),
       );

@@ -14,6 +14,8 @@ function setup(over: { chatMs?: (id: string) => number } = {}) {
   let listening = 0;
   let lookups = 0;
   let checks = 0;
+  /** The kept events, as [place, event]. */
+  const kept: [string, InboxEvent][] = [];
   const feeds = createFeeds({
     listen: async (_org, onMessage) => {
       listening++;
@@ -27,28 +29,40 @@ function setup(over: { chatMs?: (id: string) => number } = {}) {
       await wait(over.chatMs?.(id) ?? 0);
       return { orgId: "org", branchId: "b1", channelId: "ch", assignedUserId: null };
     },
+    log: async (_org, since) => {
+      const at = kept.findIndex(([id]) => id === since);
+      return {
+        after: at < 0 ? null : kept.slice(at + 1).map(([id, e]) => JSON.stringify({ _id: id, ...e })),
+        cursor: kept.at(-1)?.[0] ?? null,
+      };
+    },
     // "secret" chats are for Asha only.
     allowed: (a, event) => {
       checks++;
       return !("conversationId" in event && event.conversationId.startsWith("secret")) || a.userId === "asha";
     },
   });
-  const open = async (over: Partial<Tab> = {}) => {
+  const open = async (over: Partial<Tab> = {}, since: string | null = null, start = true) => {
     const writes: string[] = [];
     let closed = false;
     const access = person("omar");
-    const leave = await feeds.open("org", {
-      branchId: null,
-      access: () => access,
-      write: async (text) => writes.push(text),
-      close: () => {
-        closed = true;
+    const opened = await feeds.open(
+      "org",
+      {
+        branchId: null,
+        access: () => access,
+        write: async (text) => writes.push(text),
+        close: () => {
+          closed = true;
+        },
+        ...over,
       },
-      ...over,
-    });
+      since,
+    );
+    if (start) opened.start();
     return {
+      ...opened,
       writes,
-      leave,
       closed: () => closed,
       /** Event names and ids received, in order. */
       got: () =>
@@ -62,8 +76,12 @@ function setup(over: { chatMs?: (id: string) => number } = {}) {
         }),
     };
   };
-  const send = (e: InboxEvent) => publish(JSON.stringify(e));
+  const send = (e: InboxEvent, id?: string) => {
+    if (id) kept.push([id, e]);
+    publish(JSON.stringify(id ? { _id: id, ...e } : e));
+  };
   return {
+    kept,
     feeds,
     open,
     send,
@@ -193,5 +211,69 @@ describe("live updates to tabs", () => {
     b.leave();
     await wait(5);
     assert.equal(s.counts().listening, 0);
+  });
+
+  it("gives a returning tab exactly what it missed, in order, then carries on", async () => {
+    const s = setup();
+    const first = await s.open();
+    s.send(chat("c1"), "1-0");
+    s.send(chat("c2"), "2-0");
+    await wait(GATHER_MS + 40);
+    assert.match(first.writes.join(""), /^id: 2-0$/m);
+    first.leave();
+    s.kept.push(["3-0", chat("c3")], ["4-0", chat("secret1")], ["5-0", chat("c1")]);
+
+    const back = await s.open({}, "2-0", false);
+    assert.equal(back.complete, true);
+    // Something happens before it starts: c3 again, newer.
+    s.send(chat("c3"), "6-0");
+    await wait(10);
+    assert.equal(back.writes.length, 0, "nothing before start");
+    back.start();
+    await wait(20);
+    assert.deepEqual(back.got(), ["c1", "c3"], "each once, the newest last, and nothing it may not see");
+    s.send(chat("c4"), "7-0");
+    await wait(GATHER_MS + 40);
+    assert.deepEqual(back.got(), ["c1", "c3", "c4"]);
+  });
+
+  it("says so when it can't know what was missed", async () => {
+    const s = setup();
+    s.kept.push(["8-0", chat("c1")], ["9-0", chat("c2")]);
+    const old = await s.open({}, "1-0");
+    assert.equal(old.complete, false);
+    assert.equal(old.cursor, "9-0");
+    assert.equal((await s.open()).complete, false);
+  });
+
+  it("keeps a quiet tab's place up to date", async () => {
+    const s = setup();
+    const tab = await s.open();
+    s.send(chat("secret1"), "5-0");
+    await wait(20);
+    assert.equal(tab.writes.length, 0);
+    tab.ping();
+    assert.match(tab.writes.join(""), /^event: ping\nid: 5-0\n/);
+  });
+
+  it("never lets new ticks hide another change of the same message", async () => {
+    const s = setup();
+    const tab = await s.open();
+    s.send(chat("c1"));
+    await wait(10);
+    s.send(tick("m1"));
+    for (const status of ["sent", "delivered", "read"] as const)
+      s.send({
+        type: "message.updated",
+        conversationId: "c1",
+        branchId: "b1",
+        messageId: "m1",
+        tick: { status, deliveredAt: null, readAt: null },
+      });
+    await wait(GATHER_MS + 40);
+    const said = tab.writes.slice(1).join("");
+    assert.equal(said.split("event: message.updated").length - 1, 2);
+    assert.match(said, /"status":"read"/);
+    assert.doesNotMatch(said, /"status":"delivered"/);
   });
 });

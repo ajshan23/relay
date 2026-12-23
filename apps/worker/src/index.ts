@@ -45,6 +45,7 @@ import { createSnoozeWaker } from "./conversations/snooze";
 import { createPreviewProcessor } from "./files/preview";
 import { createFileSweep } from "./files/sweep";
 import { onePerOrg } from "./lib/per-org";
+import { createChatStateCheck } from "./maintenance/chat-state";
 import { createRequeue, redisMemory } from "./maintenance/requeue";
 import { createSystemHealth } from "./maintenance/system-health";
 
@@ -311,6 +312,14 @@ void maintenanceQueue
     { name: "settle-calls", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
   .catch((err) => console.error("maintenance scheduler", err));
+// The inbox counts' facts, kept by database triggers, are checked every hour (maintenance/chat-state.ts).
+void maintenanceQueue
+  .upsertJobScheduler(
+    "check-chat-state",
+    { every: 60 * 60_000 },
+    { name: "check-chat-state", opts: { removeOnComplete: 10, removeOnFail: 50 } },
+  )
+  .catch((err) => console.error("maintenance scheduler", err));
 const templatesQueue = new Queue(queues.templates, { connection });
 async function checkTemplateReviews() {
   const rows = await background
@@ -342,6 +351,7 @@ const requeueStuck = createRequeue({
   outboxJobOptions,
 });
 const sweepFiles = createFileSweep({ db: background, storage: fileStorage() });
+const checkChatState = createChatStateCheck({ db: background });
 const settleCalls = createCallSweep({ db: background, redis: connection });
 const maintenance = new Worker(
   queues.maintenance,
@@ -352,6 +362,7 @@ const maintenance = new Worker(
     if (job.name === "sweep-files") return sweepFiles();
     if (job.name === "requeue-stuck") return requeueStuck();
     if (job.name === "settle-calls") return settleCalls();
+    if (job.name === "check-chat-state") return checkChatState();
   },
   { connection, concurrency: 1 },
 );

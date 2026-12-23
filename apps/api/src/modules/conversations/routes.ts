@@ -285,7 +285,7 @@ export function conversationRoutes(ctx: AppContext) {
         snoozed: sql<number>`count(*) filter (where ${cv.status} = 'open' and ${snoozed})::int`,
         mentions: sql<number>`count(*) filter (where ${mentioned(me)})::int`,
         closed: sql<number>`count(*) filter (where ${cv.status} = 'closed')::int`,
-        unread: sql<number>`count(*) filter (where ${isOpen} and ${unreadCount} > 0)::int`,
+        unread: sql<number>`count(*) filter (where ${isOpen} and ${cv.unreadAt} > coalesce(${schema.conversationRead.lastReadAt}, '-infinity'::timestamp))::int`,
       })
       .from(schema.conversation)
       .leftJoin(

@@ -1,4 +1,4 @@
-import { type InboxEvent, inboxChannel, publishInboxEvent } from "@relay/core";
+import { EVENT_LOG_MAX, eventLogKey, type InboxEvent, inboxChannel, publishInboxEvent } from "@relay/core";
 import { createBatcher } from "@relay/core/batch";
 import { type Access, canAnywhere, canSeeChat, reachableBranchIds } from "@relay/core/permissions";
 import { inArray, loadAccessFor, schema } from "@relay/db";
@@ -131,6 +131,23 @@ export function mayHear(a: Access, event: InboxEvent, info: ChatInfo | null): bo
   return true;
 }
 
+/** Kept events after `since` (see @relay/core inbox.ts); `after` is null when some may be missing. */
+async function readLog(ctx: AppContext, orgId: string, since: string | null) {
+  const key = eventLogKey(orgId);
+  const text = ([id, fields]: [string, string[]]) => `{"_id":"${id}",${(fields[1] ?? "{}").slice(1)}`;
+  try {
+    // From `since` itself: still being there proves nothing after it was dropped.
+    const [entries, newest] = await Promise.all([
+      since ? ctx.redis.xrange(key, since, "+", "COUNT", EVENT_LOG_MAX * 2) : Promise.resolve([]),
+      ctx.redis.xrevrange(key, "+", "-", "COUNT", 1),
+    ]);
+    const known = !!since && entries[0]?.[0] === since;
+    return { after: known ? entries.slice(1).map(text) : null, cursor: newest[0]?.[0] ?? null };
+  } catch {
+    return { after: null, cursor: null }; // Without the log, the browser loads everything again.
+  }
+}
+
 export function eventRoutes(ctx: AppContext) {
   const app = new Hono<AccessEnv>();
   app.use(requireSession, requireOrg(ctx));
@@ -141,6 +158,7 @@ export function eventRoutes(ctx: AppContext) {
     listen: (orgId, onMessage) => hub.listen(inboxChannel(orgId), onMessage),
     chat: (conversationId) => chat(conversationId),
     allowed: mayHear,
+    log: (orgId, since) => readLog(ctx, orgId, since),
   });
   // Proxies (the web app's /api rewrite in development, CDNs later) must pass events through as they
   // come: no compression (no-transform), no buffering. Set after the handler; streamSSE sets its own.
@@ -155,6 +173,9 @@ export function eventRoutes(ctx: AppContext) {
     const only = c.req.query("branch") || null;
     const atStart = reachableBranchIds(access);
     if (only && atStart !== "all" && !atStart.has(only)) return fail(c, 403, "forbidden");
+    // The last event the browser had: its own reconnects send a header, a new stream ?since=.
+    const last = c.req.header("last-event-id") || c.req.query("since") || "";
+    const since = /^\d{1,16}-\d{1,16}$/.test(last) ? last : null;
     // Loaded before the first event, which needs it at once.
     await reach.access(access);
     return streamSSE(c, async (stream) => {
@@ -164,20 +185,34 @@ export function eventRoutes(ctx: AppContext) {
         closed = true;
         stop?.();
       });
-      stop = await feeds.open(access.orgId, {
-        branchId: only,
-        access: () => reach.now(access),
-        write: (text) => stream.write(text),
-        close: () => stream.abort(),
-      });
+      const tab = await feeds.open(
+        access.orgId,
+        {
+          branchId: only,
+          access: () => reach.now(access),
+          write: (text) => stream.write(text),
+          close: () => stream.abort(),
+        },
+        since,
+      );
+      stop = tab.leave;
       try {
-        await stream.writeSSE({ event: "ready", data: "{}", retry: 3000 });
+        await stream.writeSSE({
+          event: "ready",
+          // Anything missed? Then the browser loads everything again.
+          data: JSON.stringify({ resync: !tab.complete }),
+          // Everything up to here is on its way in the updates after this one.
+          ...(tab.complete || !tab.cursor ? {} : { id: tab.cursor }),
+          // Different for everyone, so a restart doesn't bring all tabs back in the same second.
+          retry: 1000 + Math.floor(Math.random() * 4000),
+        });
+        tab.start();
         while (!closed) {
           await stream.sleep(HEARTBEAT_MS);
           if (closed) break;
           // Keeps what they may see fresh in quiet times too, so the next event is judged at once.
           await reach.access(access).catch(() => null);
-          await stream.writeSSE({ event: "ping", data: "{}" });
+          tab.ping();
         }
       } finally {
         stop();

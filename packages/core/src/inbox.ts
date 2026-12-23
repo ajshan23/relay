@@ -101,11 +101,25 @@ export type PresenceState = "viewing" | "typing" | "left";
  */
 export const ALWAYS_OPEN = new Date("2100-01-01T00:00:00.000Z");
 
+/** Where an outgoing message got to, with the times it brought (ISO). */
+export type MessageTick = {
+  status: "sent" | "delivered" | "read" | "played";
+  deliveredAt: string | null;
+  readAt: string | null;
+};
+
 export type InboxEvent =
   /** Anything on the conversation changed: new message, assignee, status, window. */
   | { type: "conversation.updated"; conversationId: string; branchId: string | null }
   /** A message changed (status, attachment stored) without a new message arriving. */
-  | { type: "message.updated"; conversationId: string; branchId: string | null; messageId: string }
+  | {
+      type: "message.updated";
+      conversationId: string;
+      branchId: string | null;
+      messageId: string;
+      /** Only its ticks moved, to this: the browser changes them on screen without asking again. */
+      tick?: MessageTick;
+    }
   /** One person read a conversation. Only that person's unread count changes. */
   | { type: "conversation.read"; conversationId: string; branchId: string | null; userId: string }
   /** A teammate opened, is typing in, or left a conversation. Only shown inside Relay. */
@@ -143,15 +157,50 @@ export type InboxEvent =
   /** A template or its review state on a channel changed. Templates are organization-wide. */
   | { type: "template.updated"; templateId: string };
 
-/** Anything with Redis's publish (ioredis client). */
-export type Publisher = { publish(channel: string, message: string): Promise<unknown> };
+/** Anything with Redis's publish (an ioredis client). With eval, events are also kept for a while. */
+export type Publisher = {
+  publish(channel: string, message: string): Promise<unknown>;
+  eval?(script: string, keys: number, ...args: (string | number)[]): Promise<unknown>;
+};
+
+/**
+ * The organization's latest events, so a browser that was away for a moment gets exactly what it missed
+ * instead of loading everything again. Short, because Redis memory is shared with the queues.
+ */
+export const eventLogKey = (organizationId: string) => `relay:events:${organizationId}`;
+export const EVENT_LOG_MAX = 1_000;
+export const EVENT_LOG_TTL_S = 5 * 60;
+
+/**
+ * Keeps the event and tells the listeners, with its place in the log as "_id" in front of the event.
+ * KEYS: log, channel. ARGV: event, most to keep, seconds to keep.
+ */
+const KEEP_AND_TELL = `
+local id = redis.call('XADD', KEYS[1], 'MAXLEN', '~', ARGV[2], '*', 'e', ARGV[1])
+redis.call('EXPIRE', KEYS[1], ARGV[3])
+redis.call('PUBLISH', KEYS[2], '{"_id":"' .. id .. '",' .. string.sub(ARGV[1], 2))
+return id`;
 
 export const inboxChannel = (organizationId: string) => `relay:org:${organizationId}`;
 
 /** Tells every open inbox of the organization. Never throws: a missed hint only delays a refresh. */
 export async function publishInboxEvent(redis: Publisher, organizationId: string, event: InboxEvent) {
+  const text = JSON.stringify(event);
   try {
-    await redis.publish(inboxChannel(organizationId), JSON.stringify(event));
+    // Who is typing right now is no news a minute later.
+    if (redis.eval && event.type !== "presence") {
+      await redis.eval(
+        KEEP_AND_TELL,
+        2,
+        eventLogKey(organizationId),
+        inboxChannel(organizationId),
+        text,
+        EVENT_LOG_MAX,
+        EVENT_LOG_TTL_S,
+      );
+      return;
+    }
+    await redis.publish(inboxChannel(organizationId), text);
   } catch (err) {
     console.warn("inbox event not published", err);
   }
