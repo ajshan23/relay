@@ -37,6 +37,20 @@ The model proposes, code decides (`packages/core/src/learn.ts`):
 People's own words win: a job, booking hours or "Business facts" note someone wrote or changed is never
 overwritten by a later reading.
 
+## Trying her on a phone
+
+"Try it on your phone" (on `/start` and AI agent → Try) shows a QR code and a link: `/try#<secret>`. Anyone
+with it can chat with the agent for 7 days, with no account. One working link per agent; it can be switched off
+or replaced (`apps/api/src/modules/agents/try-link.ts`).
+
+- **The secret** is the link's id signed with `BETTER_AUTH_SECRET` (`packages/core/src/try-link.ts`). It isn't
+  stored, and it sits after the `#`, so it never reaches a log. Changing `BETTER_AUTH_SECRET` ends every link.
+- **A stranger gets the answer and nothing else:** not what was searched, not the business's own tools, contacts
+  or chats, not why a chat would be handed over.
+- **Limits** are counted in Redis per visitor, link and business (`tryLimits`). If they can't be counted,
+  strangers aren't answered. The visitor's address comes from nginx's `X-Real-IP`, which they can't set.
+- An ended, switched-off or made-up link gives the same answer, so guessing teaches nothing.
+
 ## Checking quality
 
 ```bash

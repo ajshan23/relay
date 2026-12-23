@@ -27,6 +27,8 @@ export const startSteps = [
   "learned",
   "tried",
   "taught",
+  /** Someone opened the link to try her. */
+  "shared",
   "whatsapp_connected",
   "live",
   "first_customer",
@@ -88,6 +90,9 @@ export const learnLimits = {
   /** Typed or pasted notes. */
   textChars: 30_000,
 } as const;
+
+/** Longest message someone trying the agent from a link can send. */
+export const tryChars = 1_000;
 
 /* ------------------------------------------------------------------ what the model is asked for */
 

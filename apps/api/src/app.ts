@@ -6,6 +6,7 @@ import type { AppContext } from "./context";
 import { internalError } from "./lib/internal-error";
 import { adminRoutes } from "./modules/admin/routes";
 import { agentRoutes } from "./modules/agents/routes";
+import { tryLinkRoutes } from "./modules/agents/try-link";
 import { auth } from "./modules/auth/auth";
 import { authOptionsRoutes } from "./modules/auth/routes";
 import { linkRoutes } from "./modules/automations/links";
@@ -76,6 +77,7 @@ export function createApp(ctx: AppContext) {
   // uploads, so cap the surfaces that take no large upload. Received emails arrive from S3, not here.
   app.use("/webhooks/*", bodyLimit({ maxSize: 6 * 1024 * 1024 }));
   app.use("/api/auth/*", bodyLimit({ maxSize: 256 * 1024 }));
+  app.use("/api/try-link/*", bodyLimit({ maxSize: 256 * 1024 }));
 
   app.route("/health", healthRoutes(ctx));
   app.route("/webhooks/meta", metaWebhookRoutes(ctx));
@@ -102,6 +104,8 @@ export function createApp(ctx: AppContext) {
   app.route("/api/automations", automationRoutes(ctx));
   app.route("/api/agents", agentRoutes(ctx));
   app.route("/api/start", startRoutes(ctx));
+  // Trying an agent from a shared link (public: the person has no account).
+  app.route("/api/try-link", tryLinkRoutes(ctx));
   // Google sends managers back here without ?branch=, so before the branch-scoped routes.
   app.route("/api/bookings/google/callback", googleCallbackRoutes(ctx));
   app.route("/api/bookings", bookingRoutes(ctx));

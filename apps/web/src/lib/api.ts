@@ -78,6 +78,11 @@ export class ApiError extends Error {
   }
 }
 
+/** An error in words for the person looking at it. */
+export function errorText(err: unknown): string {
+  return err instanceof ApiError ? err.message : "Something went wrong. Try again.";
+}
+
 /** Calls the API through this app's /api proxy, with the session cookie. Throws ApiError on a non-2xx reply. */
 export async function api<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, headers, ...rest } = init ?? {};

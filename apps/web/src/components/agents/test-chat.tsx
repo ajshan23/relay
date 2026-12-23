@@ -9,10 +9,8 @@ import { TextArea } from "@relay/ui/components/text-input";
 import { cn } from "@relay/ui/lib/utils";
 import { Button } from "@relay/ui/ui/button";
 import { useEffect, useRef, useState } from "react";
-import { mediaUrl } from "@/components/catalog/items-view";
-import { useBranch } from "@/components/shell/branch-context";
-import { errorText } from "./agents-page";
-import { type Agent, type TryCard, type TryResult, useTryAgent } from "./queries";
+import { errorText } from "@/lib/api";
+import type { TryCard, TryResult } from "./queries";
 
 /*
  * A pretend WhatsApp chat with the agent, used by Try and by a business's first day. Each message runs
@@ -64,32 +62,43 @@ export const commonQuestions = [
 
 export type TestChat = ReturnType<typeof useTestChat>;
 
-/** A pretend chat with the agent: what was said, sending the next message, starting over. */
-export function useTestChat(agent: Pick<Agent, "id" | "name"> & { handoffMessage?: string }) {
+/** Sends the chat so far and gives back the agent's answer. */
+export type AskAgent = (messages: { from: "customer" | "agent"; text: string }[]) => Promise<TryResult>;
+
+/**
+ * A pretend chat with the agent: what was said, sending the next message, starting over. The grey lines
+ * between messages explain things to the business; `visitor` is someone trying it from a link, who gets
+ * them in a customer's words.
+ */
+export function useTestChat(
+  agent: { name: string; handoffMessage?: string; ask: AskAgent },
+  { visitor = false } = {},
+) {
   const [lines, setLines] = useState<Line[]>([]);
   const [last, setLast] = useState<TryResult | null>(null);
   const [ended, setEnded] = useState(false);
-  const tryAgent = useTryAgent(agent.id);
+  const [pending, setPending] = useState(false);
   /** `fresh` starts a new chat with it, as a new customer would. */
   const send = (message: string, { fresh = false } = {}) => {
     const said = message.trim();
-    if (!said || tryAgent.isPending || (ended && !fresh)) return;
+    if (!said || pending || (ended && !fresh)) return;
     const next: Line[] = [...(fresh ? [] : lines), line({ from: "customer", text: said })];
     setLines(next);
     if (fresh) setEnded(false);
     const history = next
       .filter((l): l is Exclude<Line, { from: "event" }> => l.from !== "event")
       .map((l) => ({ from: l.from, text: l.text }));
-    tryAgent.mutate(
-      { messages: history },
-      {
-        onSuccess: (r) => {
+    setPending(true);
+    agent
+      .ask(history)
+      .then((r) => {
+        {
           setLast(r);
           const o = r.outcome;
           const add: Line[] = [];
           if (o.kind === "reply") {
             add.push(line({ from: "agent", text: o.text }));
-            if (o.gap)
+            if (o.gap && !visitor)
               add.push(
                 line({
                   from: "event",
@@ -119,8 +128,9 @@ export function useTestChat(agent: Pick<Agent, "id" | "name"> & { handoffMessage
             add.push(
               line({
                 from: "event",
-                text:
-                  w?.kind === "booking"
+                text: visitor
+                  ? "In a real chat, tapping Yes would do it. This is a test, so nothing changes."
+                  : w?.kind === "booking"
                     ? `In a real chat, tapping Yes would ${w.text}. Try doesn't make bookings.`
                     : `In a real chat, tapping Yes would call ${what}. Try doesn't send changes.`,
               }),
@@ -130,13 +140,23 @@ export function useTestChat(agent: Pick<Agent, "id" | "name"> & { handoffMessage
             if (o.text) add.push(line({ from: "agent", text: o.text }));
             if (agent.handoffMessage) add.push(line({ from: "agent", text: agent.handoffMessage }));
             add.push(
-              line({ from: "event", text: `${agent.name} would hand this chat to your team: ${o.reason}.` }),
+              line({
+                from: "event",
+                text: visitor
+                  ? "In a real chat, a person from the team takes over here."
+                  : `${agent.name} would hand this chat to your team: ${o.reason}.`,
+              }),
             );
             setEnded(true);
           }
           if (o.kind === "close") {
             if (o.text) add.push(line({ from: "agent", text: o.text }));
-            add.push(line({ from: "event", text: `${agent.name} would close this chat.` }));
+            add.push(
+              line({
+                from: "event",
+                text: visitor ? "The chat ends here." : `${agent.name} would close this chat.`,
+              }),
+            );
             setEnded(true);
           }
           if (o.kind === "items") {
@@ -170,20 +190,19 @@ export function useTestChat(agent: Pick<Agent, "id" | "name"> & { handoffMessage
           if (o.kind === "silent")
             add.push(line({ from: "event", text: `${agent.name} chose not to reply.` }));
           setLines((cur) => [...cur, ...add]);
-        },
-        onError: (err) => setLines((cur) => [...cur, line({ from: "event", text: errorText(err) })]),
-      },
-    );
+        }
+      })
+      .catch((err) => setLines((cur) => [...cur, line({ from: "event", text: errorText(err) })]))
+      .finally(() => setPending(false));
   };
 
   const restart = () => {
     setLines([]);
     setLast(null);
     setEnded(false);
-    tryAgent.reset();
   };
 
-  return { lines, last, ended, pending: tryAgent.isPending, send, restart };
+  return { lines, last, ended, pending, send, restart };
 }
 
 /** The chat itself. Give it the chat from useTestChat, so the page around it can send messages too. */
@@ -195,8 +214,9 @@ export function TestChatPanel({
   showSources = false,
   keepSuggesting = false,
   className,
+  maxLength = 2000,
 }: {
-  agent: Pick<Agent, "name">;
+  agent: { name: string };
   chat: TestChat;
   /** Things to tap instead of typing. */
   suggestions?: string[];
@@ -206,6 +226,8 @@ export function TestChatPanel({
   /** Keep offering the suggestions nobody has asked yet. */
   keepSuggesting?: boolean;
   className?: string;
+  /** Longest message, when it isn't the usual. */
+  maxLength?: number;
 }) {
   const { lines, ended, pending } = chat;
   const [text, setText] = useState("");
@@ -359,9 +381,9 @@ export function TestChatPanel({
           value={text}
           minRows={1}
           maxRows={5}
-          maxLength={2000}
+          maxLength={maxLength}
           disabled={ended}
-          placeholder={ended ? "This test chat has ended. Start over to try again." : "Write as a customer…"}
+          placeholder={ended ? "Chat ended. Start over." : "Write as a customer…"}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -390,7 +412,6 @@ function TryCards({
   disabled: boolean;
   onTap: (label: string, card: TryCard) => void;
 }) {
-  const branch = useBranch().branch.id;
   const buttons = ["More details", ...(action === "order" ? ["Order"] : action === "book" ? ["Book"] : [])];
   return (
     <div className="flex max-w-[22rem] gap-2 overflow-x-auto pb-1 sm:max-w-md">
@@ -399,13 +420,9 @@ function TryCards({
           key={c.id}
           className="flex w-44 shrink-0 flex-col overflow-hidden rounded-lg border bg-card text-sm"
         >
-          {c.primaryMediaId ? (
-            // biome-ignore lint/performance/noImgElement: served by our API with auth cookies
-            <img
-              src={mediaUrl(branch, c.primaryMediaId, true)}
-              alt=""
-              className="aspect-square w-full bg-muted object-cover"
-            />
+          {c.photo ? (
+            // biome-ignore lint/performance/noImgElement: served by our API or storage, already small
+            <img src={c.photo} alt="" className="aspect-square w-full bg-muted object-cover" />
           ) : null}
           <div className="flex flex-1 flex-col gap-0.5 p-2">
             <span className="line-clamp-2 font-medium">{c.title}</span>

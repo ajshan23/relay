@@ -16,7 +16,7 @@ import { Gallery } from "@/components/catalog/gallery";
 import { ImportView } from "@/components/catalog/import-view";
 import { ItemsView } from "@/components/catalog/items-view";
 import { TypesView } from "@/components/catalog/types-view";
-import { ApiError } from "@/lib/api";
+import { errorText } from "@/lib/api";
 import { AgentSwitcher, useSelectedAgent } from "./agent-switcher";
 import { GoLiveView } from "./go-live";
 import { useGoLive } from "./go-live-dialog";
@@ -87,9 +87,7 @@ export const statusWords: Record<Agent["status"], { label: string; tone: "good" 
   paused: { label: "Paused", tone: "warning" },
 };
 
-export function errorText(err: unknown) {
-  return err instanceof ApiError ? err.message : "Something went wrong. Try again.";
-}
+export { errorText };
 
 export function AgentsPage() {
   const params = useSearchParams();
@@ -174,7 +172,9 @@ export function AgentsPage() {
             />
           ) : null}
           {view === "tools" ? <ToolsView key={agent.id} agent={agent} /> : null}
-          {view === "try" ? <TryView key={agent.id} agent={agent} aiReady={q.data.aiReady} /> : null}
+          {view === "try" ? (
+            <TryView key={agent.id} agent={agent} aiReady={q.data.aiReady} canManage={q.data.canManage} />
+          ) : null}
           {view === "go-live" ? <GoLiveView key={agent.id} agent={agent} overview={q.data} /> : null}
           {view === "improve" ? (
             <ImproveView key={agent.id} agent={agent} canManage={q.data.canManage} />

@@ -3,7 +3,9 @@
 import { EmptyState } from "@relay/ui/components/empty-state";
 import { Icon } from "@relay/ui/components/icon";
 import { Panel, Section } from "@relay/ui/components/section";
-import { type Agent, useTools } from "./queries";
+import { useMe } from "@/lib/me";
+import { type Agent, useAskAgent, useTools } from "./queries";
+import { ShareLinkButton } from "./share-link";
 import { TestChatPanel, useTestChat } from "./test-chat";
 
 /*
@@ -11,8 +13,21 @@ import { TestChatPanel, useTestChat } from "./test-chat";
  * last answer: what it found, which tools it used, and what the answer cost.
  */
 
-export function TryView({ agent, aiReady }: { agent: Agent; aiReady: boolean }) {
-  const chat = useTestChat({ id: agent.id, name: agent.name, handoffMessage: agent.handoff.message });
+export function TryView({
+  agent,
+  aiReady,
+  canManage,
+}: {
+  agent: Agent;
+  aiReady: boolean;
+  canManage: boolean;
+}) {
+  const { me } = useMe();
+  const chat = useTestChat({
+    name: agent.name,
+    handoffMessage: agent.handoff.message,
+    ask: useAskAgent(agent.id),
+  });
   const { last } = chat;
   // The business's own tools by the name the agent calls them (MCP ones are "server__tool").
   const ownTools = useTools(agent.id).data?.tools ?? [];
@@ -33,7 +48,16 @@ export function TryView({ agent, aiReady }: { agent: Agent; aiReady: boolean }) 
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <TestChatPanel agent={agent} chat={chat} />
+      <div className="flex min-w-0 flex-col gap-3">
+        <TestChatPanel agent={agent} chat={chat} />
+        {canManage ? (
+          <ShareLinkButton
+            agent={agent}
+            businessName={me.organization?.name ?? "our business"}
+            className="self-start"
+          />
+        ) : null}
+      </div>
 
       <Section title="What it did" description="For the last answer." as="h3">
         {!last ? (

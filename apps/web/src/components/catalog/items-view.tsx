@@ -20,6 +20,7 @@ import { useBranch } from "@/components/shell/branch-context";
 import { ApiError } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { ItemEditor } from "./item-editor";
+import { mediaUrl } from "./media-url";
 import {
   type CatalogCategory,
   type CatalogItem,
@@ -42,10 +43,6 @@ import { TypePicker } from "./types-view";
 const col = createDataTableColumns<ItemRow>();
 const errorText = (err: unknown) =>
   err instanceof ApiError ? err.message : "Something went wrong. Try again.";
-
-export function mediaUrl(branchId: string, mediaId: string, preview = false) {
-  return `/api/catalog/media/${mediaId}/file?branch=${branchId}${preview ? "&preview=1" : ""}`;
-}
 
 export function Thumb({ media, size = 40 }: { media: ItemRow["primaryMedia"]; size?: number }) {
   const branch = useBranch().branch.id;

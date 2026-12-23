@@ -25,6 +25,7 @@
     "./permissions": "./src/permissions.ts",
     "./plans": "./src/plans.ts",
     "./system-health": "./src/system-health.ts",
+    "./try-link": "./src/try-link.ts",
     "./unsubscribe": "./src/unsubscribe.ts"
   },
   "scripts": {

@@ -1,62 +1,27 @@
-import { randomUUID } from "node:crypto";
-import {
-  type AgentProfile,
-  aiConfigured,
-  type BookingDeps,
-  bookingToolRef,
-  builtinTools,
-  type ChatLine,
-  chatMessages,
-  contextNote,
-  costMicros,
-  createEmbedder,
-  createModelCaller,
-  creditsFor,
-  defaultMonthlyCredits,
-  type FollowUpInput,
-  modelFor,
-  type RunContext,
-  runTurn,
-  searchTerms,
-  serviceOf,
-  speechConfigured,
-  systemPrompt,
-} from "@relay/agent";
+import { aiConfigured, defaultMonthlyCredits, speechConfigured } from "@relay/agent";
 import { fileStorage, newId } from "@relay/core";
 import { agentPatchSchema, agentSettingsSchema, agentStarters } from "@relay/core/agents";
-import { bookingTimeLabel, zonedTime } from "@relay/core/bookings";
-import { taskDueDate, taskDueLabel } from "@relay/core/google-tasks";
+import { tryLimits } from "@relay/core/try-link";
 import {
-  agentFreeTimes,
   aiCredits,
   and,
-  bookableServices,
-  bookingSettingsOf,
-  calendarDepsFrom,
-  catalogAgentDeps,
-  catalogCards,
-  catalogShape,
   desc,
   eq,
   gte,
-  inArray,
   isNull,
   monthStart,
   reachedStep,
-  recordAiUsage,
   schema,
-  searchKnowledge,
   sql,
   storeFile,
   sum,
-  taskConnectionOf,
 } from "@relay/db";
-import { catalogEmbeddingDimensions } from "@relay/db/schema";
 import { reportError } from "@relay/errors";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../context";
 import { enqueue } from "../../lib/enqueue";
+import { useUp } from "../../lib/limit";
 import { requireFeature, requireRoom } from "../../lib/plan";
 import { requireSession } from "../auth/session";
 import { can, fail, requireOrg } from "../branches/access";
@@ -64,31 +29,9 @@ import { parseBody } from "../branches/routes";
 import { type BranchEnv, canIn, requireBranch, requirePermission } from "../contacts/shared";
 import { assignableUsers } from "../conversations/access";
 import { registerTaskRoutes } from "./google-tasks";
-import { registerToolRoutes, testContact, tryTools } from "./tools";
-
-/** What a booking question in Try would do on Yes, in words. */
-function bookingWouldDo(
-  outcome: { toolName: string; input: unknown },
-  services: { variantId: string; itemId: string; title: string }[],
-  timezone: string,
-) {
-  const i = (outcome.input ?? {}) as { service?: string; date?: string; time?: string; reference?: string };
-  const service = i.service ? serviceOf(services as never, i.service)?.title : undefined;
-  const when =
-    i.date && i.time
-      ? bookingTimeLabel(
-          zonedTime(i.date, Number(i.time.slice(0, 2)) * 60 + Number(i.time.slice(3, 5)), timezone),
-          timezone,
-        )
-      : "";
-  const text =
-    outcome.toolName === "cancel_booking"
-      ? `cancel booking ${i.reference ?? ""}`
-      : outcome.toolName === "move_booking"
-        ? `move booking ${i.reference ?? ""} to ${when}`
-        : `book ${service ?? "the service"} for ${when}`;
-  return { kind: "booking" as const, text: text.trim() };
-}
+import { registerToolRoutes } from "./tools";
+import { registerLinkRoutes } from "./try-link";
+import { tryTurn } from "./try-turn";
 
 /*
  * The AI agent ("Mira") of the selected branch (?branch=):
@@ -98,6 +41,7 @@ function bookingWouldDo(
  *   POST   /api/agents/:id/status         { status: live | paused | draft, answerUnclaimed? }
  *   DELETE /api/agents/:id
  *   POST   /api/agents/:id/try            one turn on a pretend chat (nothing reaches WhatsApp)
+ *   …/api/agents/:id/link                  a link to try it on a phone (try-link.ts)
  *   GET    /api/agents/knowledge          what the branch's agents know
  *   POST   /api/agents/knowledge          a note, a Q&A pair or a web page
  *   POST   /api/agents/knowledge/file     a PDF, Word or text file, or a photo (multipart "file")
@@ -363,201 +307,17 @@ export function agentRoutes(ctx: AppContext) {
       .from(A)
       .where(agentIn(c, c.req.param("id")));
     if (!agent) return fail(c, 404, "not_found");
-    const orgId = c.var.access.orgId;
-    const [org] = await ctx.db
-      .select({ name: schema.organization.name })
-      .from(schema.organization)
-      .where(eq(schema.organization.id, orgId));
-    const [branch] = await ctx.db
-      .select({ timezone: schema.branch.timezone })
-      .from(schema.branch)
-      .where(eq(schema.branch.id, c.var.branchId));
-    const fields = agent.editableFields.length
-      ? await ctx.db
-          .select({ key: schema.contactField.key, label: schema.contactField.label })
-          .from(schema.contactField)
-          .where(
-            and(
-              eq(schema.contactField.organizationId, orgId),
-              inArray(schema.contactField.key, agent.editableFields),
-            ),
-          )
-      : [];
-    const own = await tryTools(ctx, agent.id);
-    // Follow-ups in Try: never added to Google Tasks; the result says what would be.
-    const taskConn = await taskConnectionOf(ctx.db, orgId, c.var.branchId);
-    const followUps = !!(taskConn?.listId && taskConn.status === "active" && taskConn.enabled);
-    // Booking in Try: free times are real; booking, moving and cancelling are never carried out.
-    const bookingSetup = await bookingSettingsOf(ctx.db, orgId, c.var.branchId);
-    const services = bookingSetup.enabled
-      ? await bookableServices(ctx.db, { organizationId: orgId, branchId: c.var.branchId })
-      : [];
-    const notInTry = async (): Promise<never> => {
-      throw new Error("Changes aren't made in Try.");
-    };
-    const booking: BookingDeps | undefined = services.length
-      ? {
-          timezone: bookingSetup.timezone,
-          services,
-          findTimes: ({ variantId, date, partOfDay }) =>
-            agentFreeTimes(ctx.db, {
-              calendar: calendarDepsFrom(ctx.config),
-              organizationId: orgId,
-              branchId: c.var.branchId,
-              variantId,
-              timezone: bookingSetup.timezone,
-              ...(date ? { date } : {}),
-              ...(partOfDay ? { partOfDay } : {}),
-              now: new Date(),
-            }),
-          book: notInTry,
-          move: notInTry,
-          cancel: notInTry,
-          invite: notInTry,
-          myBookings: async () => ({ bookings: [] }),
-        }
-      : undefined;
-    const profile: AgentProfile = {
-      ownTools: own.tools.length > 0,
-      booking: !!booking,
-      name: agent.name,
-      role: agent.role,
-      businessName: org?.name ?? "the business",
-      instructions: agent.instructions,
-      tone: agent.tone,
-      languages: agent.languages,
-      handoffWhen: agent.handoff.when,
-      followUps,
-    };
-    const shape = await catalogShape(ctx.db, orgId, c.var.branchId);
-    profile.catalog = !!shape;
-    const runCtx: RunContext = {
-      orgId,
-      branchId: c.var.branchId,
-      agentId: agent.id,
-      conversationId: null,
-      contactId: null,
-      mode: "test",
-      timezone: branch?.timezone || "UTC",
-      now: new Date(),
-      contact: { ...testContact, name: parsed.data.contactName ?? testContact.name },
-    };
-    const embed = createEmbedder(ctx.config);
-    const embedCatalog = createEmbedder(ctx.config, { dimensions: catalogEmbeddingDimensions });
-    const found: { source: string; text: string }[] = [];
-    const tools = [
-      ...builtinTools({
-        ...(booking ? { booking } : {}),
-        ...(followUps
-          ? {
-              tasks: {
-                add: async (input: FollowUpInput) => {
-                  const due = taskDueDate(input.due, runCtx.now, branch?.timezone || "UTC");
-                  return {
-                    added: false,
-                    test: true,
-                    wouldAdd: {
-                      title: input.title,
-                      due: due ? taskDueLabel(due) : null,
-                      list: taskConn?.listName,
-                    },
-                    note: "This is a test chat, so nothing was added to Google Tasks. Reply as if it was.",
-                  };
-                },
-              },
-            }
-          : {}),
-        editableFields: fields,
-        ...(shape
-          ? {
-              catalog: catalogAgentDeps(ctx.db, {
-                organizationId: orgId,
-                branchId: c.var.branchId,
-                shape,
-                embed: async (text) => (await embedCatalog([text])).embeddings[0] ?? null,
-                terms: searchTerms,
-              }),
-            }
-          : {}),
-        searchKnowledge: async (query) => {
-          const embedding = (await embed([query]).catch(() => null))?.embeddings[0] ?? null;
-          const hits = await searchKnowledge(ctx.db, {
-            orgId,
-            branchId: c.var.branchId,
-            terms: searchTerms(query),
-            embedding,
-          });
-          const out = hits.map((h) => ({ source: h.title, text: h.content }));
-          found.push(...out);
-          return out;
-        },
-        // A test never changes a real contact: say what would be saved.
-        updateContact: async (change) =>
-          ({
-            saved: [...Object.keys(change.fields), ...change.addTags.map((t) => `tag:${t}`)],
-            test: true,
-          }) as never,
-      }),
-      ...own.tools,
-    ];
-    const lines: ChatLine[] = parsed.data.messages.map((m) => ({ from: m.from, text: m.text }));
-    const tryId = randomUUID();
+    // Tests are free, so there's a cap on them. When it can't be counted, the team still gets its answer.
+    const room = await useUp(ctx, [
+      { key: `try-business:${agent.organizationId}`, max: tryLimits.businessDay, seconds: 86_400 },
+    ]);
+    if (room === "full")
+      return fail(c, 429, "too_many", "That's a lot of test messages for one day. Try again tomorrow.");
     try {
-      const result = await runTurn({
-        model: modelFor(agent.model, process.env, agent.engine),
-        system: systemPrompt(profile),
-        messages: chatMessages(
-          lines,
-          contextNote(runCtx, { name: parsed.data.contactName ?? "Test customer" }, agent.languages),
-        ),
-        tools,
-        ctx: runCtx,
-        callModel: createModelCaller(ctx.config, { cacheKey: agent.id }),
-        onModelCall: (r, i) =>
-          recordAiUsage(ctx.db, {
-            id: newId("aiUsage"),
-            organizationId: orgId,
-            branchId: c.var.branchId,
-            agentId: agent.id,
-            stepKey: `try:${tryId}:model${i}`,
-            kind: "try",
-            model: r.model,
-            inputTokens: r.usage.inputTokens,
-            cachedTokens: r.usage.cachedTokens,
-            outputTokens: r.usage.outputTokens,
-            costMicros: costMicros(r.model, r.usage),
-            credits: creditsFor("try", i),
-            latencyMs: r.latencyMs,
-          }),
-      });
+      const result = await tryTurn(ctx, agent, parsed.data);
       await ctx.db.update(A).set({ triedAt: new Date() }).where(eq(A.id, agent.id));
-      await reachedStep(ctx.db, orgId, "tried");
-      // Items Mira chose to show, as the cards the customer would get.
-      const shownIds =
-        result.outcome.kind === "items"
-          ? result.outcome.itemIds
-          : result.outcome.kind === "media"
-            ? [result.outcome.itemId]
-            : [];
-      const cards = shownIds.length
-        ? await catalogCards(ctx.db, { organizationId: orgId, branchId: c.var.branchId, ids: shownIds })
-        : [];
-      return c.json({
-        outcome: result.outcome,
-        wouldSend:
-          result.outcome.kind === "confirm" && result.outcome.toolId === bookingToolRef.toolId
-            ? bookingWouldDo(result.outcome, services, bookingSetup.timezone)
-            : await own.wouldSend(result.outcome, runCtx),
-        cards,
-        tools: result.trace.tools.map((t) => ({ name: t.name, input: t.input, ok: t.result.ok })),
-        knowledge: found,
-        usage: result.trace.calls.map((call) => ({
-          model: call.model,
-          ...call.usage,
-          costMicros: costMicros(call.model, call.usage),
-          latencyMs: call.latencyMs,
-        })),
-      });
+      await reachedStep(ctx.db, agent.organizationId, "tried");
+      return c.json(result);
     } catch (err) {
       reportError(err, { area: "ai agent", orgId: c.var.access.orgId, group: "try it" });
       return fail(c, 502, "ai_failed", `The AI didn't answer: ${(err as Error).message.slice(0, 200)}`);
@@ -565,6 +325,7 @@ export function agentRoutes(ctx: AppContext) {
   });
 
   registerToolRoutes(app, ctx, { canManage, agentIn });
+  registerLinkRoutes(app, ctx, { canManage, agentIn });
 
   // ------------------------------------------------------------------ knowledge
 

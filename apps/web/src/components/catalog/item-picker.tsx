@@ -13,7 +13,7 @@ import { useState } from "react";
 import { inBranch } from "@/components/contacts/queries";
 import { useBranch } from "@/components/shell/branch-context";
 import { ApiError, api } from "@/lib/api";
-import { mediaUrl } from "./items-view";
+import { mediaUrl } from "./media-url";
 
 /*
  * Send items from the inbox: search the branch's catalogue, tick up to 10, add a line, and they go out

@@ -312,6 +312,38 @@ export const learnRun = pgTable(
   ],
 );
 
+/**
+ * A link that lets anyone who has it chat with the agent as a test, on their own phone. The secret in
+ * the link isn't stored: it's worked out from this row's id and the server's key (@relay/core/try-link).
+ */
+export const tryLink = pgTable(
+  "try_link",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    branchId: text("branch_id")
+      .notNull()
+      .references(() => branch.id, { onDelete: "cascade" }),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => aiAgent.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    openedAt: timestamp("opened_at", { withTimezone: true }),
+    /** Messages answered through it. */
+    turns: integer("turns").notNull().default(0),
+    createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("try_link_agent_idx").on(t.agentId, t.createdAt),
+    // One working link per agent.
+    uniqueIndex("try_link_active_uidx").on(t.agentId).where(sql`${t.revokedAt} is null`),
+  ],
+);
+
 /** When a business first reached each step of its first day (once each). */
 export const startMilestone = pgTable(
   "start_milestone",

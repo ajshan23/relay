@@ -3,9 +3,11 @@
 import type { AgentToolSave, HttpToolConfig, McpServerTool, McpToolConfig } from "@relay/core/agent-tools";
 import type { AgentSettings } from "@relay/core/agents";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { mediaUrl } from "@/components/catalog/media-url";
 import { inBranch } from "@/components/contacts/queries";
 import { useBranch } from "@/components/shell/branch-context";
 import { api } from "@/lib/api";
+import type { AskAgent } from "./test-chat";
 
 /** The branch's AI agent ("Mira"): settings, what it knows, trying it out, and what it costs. */
 
@@ -75,6 +77,8 @@ export type TryCard = {
   priceText: string | null;
   details: string[];
   primaryMediaId: string | null;
+  /** Where its small photo is, set by whoever shows the card. */
+  photo?: string | null;
   mediaCount: number;
   variants: { id: string; title: string; available: boolean }[];
 };
@@ -141,14 +145,53 @@ export function useAgentActions() {
   };
 }
 
-export function useTryAgent(agentId: string) {
+/** Asks the agent as someone from the business: one real turn, nothing sent. */
+export function useAskAgent(agentId: string): AskAgent {
   const branch = useBranchId();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: { messages: { from: "customer" | "agent"; text: string }[] }) =>
-      api<TryResult>(inBranch(`/agents/${agentId}/try`, branch), { method: "POST", json: body }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: agentKeys.overview(branch) }),
-  });
+  return async (messages) => {
+    const r = await api<TryResult>(inBranch(`/agents/${agentId}/try`, branch), {
+      method: "POST",
+      json: { messages },
+    });
+    void qc.invalidateQueries({ queryKey: agentKeys.overview(branch) });
+    return {
+      ...r,
+      cards: r.cards.map((c) => ({
+        ...c,
+        photo: c.primaryMediaId ? mediaUrl(branch, c.primaryMediaId, true) : null,
+      })),
+    };
+  };
+}
+
+export type TryLink = { secret: string; expiresAt: string; openedAt: string | null; turns: number };
+
+/** The link that lets anyone who has it chat with the agent on their phone. */
+export function useTryLink(agentId: string, enabled: boolean) {
+  const branch = useBranchId();
+  const qc = useQueryClient();
+  const queryKey = ["agents", branch, "link", agentId] as const;
+  const path = inBranch(`/agents/${agentId}/link`, branch);
+  const set = (r: { link: TryLink | null }) => qc.setQueryData(queryKey, r);
+  return {
+    // Opening the dialog makes the link when there's none, so the code is there straight away.
+    link: useQuery({
+      queryKey,
+      queryFn: () => api<{ link: TryLink | null }>(path, { method: "POST", json: {} }),
+      enabled,
+      staleTime: 0,
+      refetchOnWindowFocus: false,
+    }),
+    renew: useMutation({
+      mutationFn: () => api<{ link: TryLink }>(path, { method: "POST", json: { renew: true } }),
+      onSuccess: set,
+    }),
+    off: useMutation({
+      mutationFn: () => api<{ link: null }>(path, { method: "DELETE" }),
+      onSuccess: set,
+    }),
+  };
 }
 
 export function useKnowledge() {

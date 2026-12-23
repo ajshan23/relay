@@ -29,7 +29,7 @@ import { inBranch } from "@/components/contacts/queries";
 import { formatBytes, storageKey } from "@/components/settings/storage-settings";
 import { useBranch } from "@/components/shell/branch-context";
 import { ApiError, api } from "@/lib/api";
-import { mediaUrl } from "./items-view";
+import { mediaUrl } from "./media-url";
 import { type CatalogItem, type CatalogMedia, catalogKeys, useCatalog } from "./queries";
 
 /*

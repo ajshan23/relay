@@ -14,7 +14,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { RelayMark } from "@/components/account/auth-frame";
 import { errorText } from "@/components/agents/agents-page";
-import { useKnowledge } from "@/components/agents/queries";
+import { useAskAgent, useKnowledge } from "@/components/agents/queries";
+import { ShareLinkButton } from "@/components/agents/share-link";
 import { commonQuestions, TestChatPanel, useTestChat } from "@/components/agents/test-chat";
 import { useMe } from "@/lib/me";
 import { Learned } from "./learned";
@@ -282,7 +283,8 @@ function FirstFacts({ facts }: { facts: BusinessFacts }) {
 // ------------------------------------------------------------------ meeting her
 
 function Meet({ start, run, agent }: { start: Start; run: LearnRun; agent: NonNullable<Start["agent"]> }) {
-  const chat = useTestChat({ id: agent.id, name: agent.name });
+  const { me } = useMe();
+  const chat = useTestChat({ name: agent.name, ask: useAskAgent(agent.id) });
   const facts = run.facts;
   const taught = (useKnowledge().data ?? []).flatMap((s) => (s.kind === "qa" && s.qa ? [s.qa.question] : []));
   const questions = facts?.questions.length ? facts.questions : commonQuestions;
@@ -311,6 +313,13 @@ function Meet({ start, run, agent }: { start: Start; run: LearnRun; agent: NonNu
             }
             className="h-[min(620px,75dvh)] shadow-sm"
           />
+          {start.canManage ? (
+            <ShareLinkButton
+              agent={agent}
+              businessName={me.organization?.name ?? "our business"}
+              className="mt-3 w-full"
+            />
+          ) : null}
         </div>
         <div className="flex min-w-0 flex-col gap-8 lg:order-1">
           {start.canManage && facts ? (
