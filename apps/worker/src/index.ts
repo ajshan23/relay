@@ -46,6 +46,7 @@ import { createPreviewProcessor } from "./files/preview";
 import { createFileSweep } from "./files/sweep";
 import { onePerOrg } from "./lib/per-org";
 import { createRequeue, redisMemory } from "./maintenance/requeue";
+import { createSystemHealth } from "./maintenance/system-health";
 
 const config = env();
 const connection = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
@@ -516,6 +517,14 @@ templates.on("failed", (job, err) =>
   console.error(`template ${job?.data.action} failed (attempt ${job?.attemptsMade}): ${err.message}`),
 );
 
+/* How long messages wait, for /admin and the log. */
+const systemHealth = createSystemHealth({
+  db,
+  redis: connection,
+  queues: [webhookQueue, automationOutbox, bulkQueue, mediaQueue, automationSignals],
+});
+const stopSystemHealth = systemHealth.start();
+
 /* Health check for the process manager (and the local launcher): 200 while the workers run. */
 const port = Number(process.env.WORKER_PORT ?? 3202);
 const health = createServer((_req, res) => {
@@ -538,6 +547,7 @@ const health = createServer((_req, res) => {
       JSON.stringify({
         ok,
         redis,
+        system: systemHealth.latest(),
         workers: {
           emails: emails.isRunning(),
           webhooks: webhooks.isRunning(),
@@ -563,6 +573,7 @@ health.listen(port, config.HOST, () => console.log(`worker health on ${config.HO
 async function shutdown() {
   health.close();
   stopBookingReminders();
+  stopSystemHealth();
   await stopSesQueue?.();
   // Automations first: running steps finish (up to 25 s) and the rest is handed back.
   await automations.kairos.close();

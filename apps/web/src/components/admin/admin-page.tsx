@@ -25,6 +25,7 @@ import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { SystemPanel } from "@/components/admin/system-panel";
 import { formatDate } from "@/components/settings/plan";
 import { formatBytes } from "@/components/settings/storage-settings";
 import { ApiError, api, type MePlan } from "@/lib/api";
@@ -182,7 +183,10 @@ export function AdminPage() {
         title="Relay admin"
         description="Every business on Relay: its plan, what it uses, and AI credits."
       />
-      <div className="flex flex-col gap-4 px-5 pt-6 sm:px-8">
+      <div className="px-5 pt-6 sm:px-8">
+        <SystemPanel />
+      </div>
+      <div className="flex flex-col gap-4 px-5 pt-8 sm:px-8">
         <TextInput
           type="search"
           placeholder="Search businesses"

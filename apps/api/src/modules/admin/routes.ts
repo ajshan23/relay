@@ -1,4 +1,4 @@
-import { newId } from "@relay/core";
+import { newId, type SystemHealth, systemHealthKey } from "@relay/core";
 import { type PlanKey, planKeys } from "@relay/core/plans";
 import {
   aiCredits,
@@ -53,6 +53,12 @@ export function adminRoutes(ctx: AppContext) {
   app.use(async (c, next) => {
     if (!isPlatformAdmin(ctx, c.var.user.email)) return fail(c, 404, "not_found");
     await next();
+  });
+
+  /** How Relay is doing, as the worker last measured it. Null when it hasn't for a minute (it's down). */
+  app.get("/system", async (c) => {
+    const raw = await ctx.redis.get(systemHealthKey).catch(() => null);
+    return c.json({ system: raw ? (JSON.parse(raw) as SystemHealth) : null });
   });
 
   /** Every business with its plan, status and what it uses. */

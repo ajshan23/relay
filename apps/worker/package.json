@@ -11,6 +11,8 @@
     "simulate": "tsx --env-file=../../.env scripts/simulate-meta-webhook.ts",
     "replay": "tsx --env-file=../../.env scripts/replay-webhooks.ts",
     "fake-graph": "tsx --env-file=../../.env scripts/fake-graph.ts",
+    "load-test": "tsx scripts/load-test.ts",
+    "db:latency": "tsx --env-file=../../.env src/scripts/db-latency.ts",
     "s3:setup": "tsx --env-file=../../.env src/scripts/s3-setup.ts",
     "media:migrate": "tsx --env-file=../../.env src/scripts/migrate-media.ts",
     "previews:backfill": "tsx --env-file=../../.env src/scripts/backfill-previews.ts",

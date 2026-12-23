@@ -22,6 +22,7 @@
     "./net": "./src/net.ts",
     "./permissions": "./src/permissions.ts",
     "./plans": "./src/plans.ts",
+    "./system-health": "./src/system-health.ts",
     "./unsubscribe": "./src/unsubscribe.ts"
   },
   "scripts": {

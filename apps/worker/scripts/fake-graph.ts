@@ -26,7 +26,10 @@
  *                   fail with that Meta error: at once (HTTP error) or later (a failed status webhook)
  *   POST /_limit    { tier: "TIER_2K" | "TIER_UNLIMITED" | ..., quality?: "GREEN" | "RED" }
  *   POST /_webhook  { wabaId, field, value }  sends any signed webhook (template paused, quality, …)
- *   GET  /_stats    messages accepted, the busiest second per number, and the faults hit
+ *   GET  /_stats    messages accepted (and sent to us twice), the busiest second per number, and the
+ *                   faults hit
+ * Load tests: FAKE_PORT; FAKE_SEND_MS (how long a send takes to answer); FAKE_SHUFFLE=1 (each message's
+ * receipts come close together, in any order, some of them twice).
  *
  * Calls (WhatsApp Calling):
  *   POST /_call     { phoneId, wabaId?, from?, name?, event?: "connect" | "terminate", callId?, duration? }
@@ -117,7 +120,18 @@ let faults: Fault[] = [];
 let readRates: Record<string, number> = {};
 let tier = process.env.FAKE_TIER ?? "TIER_UNLIMITED";
 let quality = "GREEN";
-const stats = { accepted: 0, failedSync: 0, failedAsync: 0, perSecond: new Map<string, number>(), peak: 0 };
+const SEND_MS = Number(process.env.FAKE_SEND_MS ?? 0);
+const SHUFFLE = process.env.FAKE_SHUFFLE === "1";
+/** Our own ids of accepted messages: one coming twice is a double send. */
+const accepted = new Set<string>();
+const stats = {
+  accepted: 0,
+  duplicates: 0,
+  failedSync: 0,
+  failedAsync: 0,
+  perSecond: new Map<string, number>(),
+  peak: 0,
+};
 const STATUS_WEBHOOKS = process.env.FAKE_STATUS_WEBHOOKS !== "0";
 
 app.post("/_faults", async (c) => {
@@ -147,6 +161,7 @@ app.post("/_webhook", async (c) => {
 app.get("/_stats", (c) =>
   c.json({
     accepted: stats.accepted,
+    duplicates: stats.duplicates,
     failedSync: stats.failedSync,
     failedAsync: stats.failedAsync,
     peakPerSecond: stats.peak,
@@ -155,7 +170,8 @@ app.get("/_stats", (c) =>
 app.post("/_reset", (c) => {
   faults = [];
   readRates = {};
-  stats.accepted = stats.failedSync = stats.failedAsync = stats.peak = 0;
+  accepted.clear();
+  stats.accepted = stats.duplicates = stats.failedSync = stats.failedAsync = stats.peak = 0;
   stats.perSecond.clear();
   return c.json({ ok: true });
 });
@@ -217,6 +233,12 @@ function statusWebhooks(
         message: fail.message ?? `Error ${fail.code}`,
       },
     ]);
+    return;
+  }
+  if (SHUFFLE) {
+    // As bad as it gets: close together, any order, one of them again a moment later.
+    for (const status of ["sent", "delivered", "read"]) send(status, 100 + Math.random() * 60);
+    if (Math.random() < 0.1) send("delivered", 400);
     return;
   }
   send("sent", 200);
@@ -441,6 +463,8 @@ app.post("/:version/:phoneId/messages", async (c) => {
     recipient?: string;
   };
   received.push({ at: new Date().toISOString(), path: c.req.path, body });
+  if (received.length > 5000) received.splice(0, 1000);
+  if (SEND_MS) await new Promise((resolve) => setTimeout(resolve, SEND_MS));
   if (body.status === "read") return c.json({ success: true });
   const text = body.text?.body ?? "";
   if (text.includes("#window"))
@@ -470,6 +494,9 @@ app.post("/:version/:phoneId/messages", async (c) => {
   stats.peak = Math.max(stats.peak, inSecond);
   if (stats.perSecond.size > 5000) stats.perSecond.clear();
   stats.accepted++;
+  const ourId = body.biz_opaque_callback_data;
+  if (ourId && accepted.has(ourId)) stats.duplicates++;
+  if (ourId) accepted.add(ourId);
   const wamid = `wamid.fake.${Date.now()}.${counter}`;
   if (fault?.async) stats.failedAsync++;
   if (body.type === "template" || !body.text?.body?.includes("#"))
@@ -975,4 +1002,5 @@ app.post("/:version/:groupId", async (c) => {
   await record(c);
   return c.json({ request_id: requestId() });
 });
-serve({ fetch: app.fetch, port: 3299 }, () => console.log("fake Graph API on http://localhost:3299"));
+const port = Number(process.env.FAKE_PORT ?? 3299);
+serve({ fetch: app.fetch, port }, () => console.log(`fake Graph API on http://localhost:${port}`));
