@@ -1,7 +1,7 @@
 import { type Publisher, publishInboxEvent } from "@relay/core";
 import { type createDb, eq, schema, sql } from "@relay/db";
 import type { Job, Queue } from "bullmq";
-import { createIngest, type InboundHook } from "./ingest";
+import { createIngest, type InboundHook, type IngestResult } from "./ingest";
 import { channels } from "./registry";
 
 type Db = ReturnType<typeof createDb>["db"];
@@ -28,6 +28,17 @@ export function createWebhookProcessor({
 }) {
   const { ingest } = createIngest(db, channels(), { onInbound, afterInbound });
 
+  /** Tells open inboxes, once per conversation and kind of change. */
+  async function announce(changed: IngestResult["changed"]) {
+    const seen = new Set<string>();
+    for (const { organizationId, event: change } of changed) {
+      const key = JSON.stringify(change);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      await publishInboxEvent(redis, organizationId, change);
+    }
+  }
+
   return async function processWebhook(job: Job<WebhookJob>) {
     const [event] = await db
       .select()
@@ -35,6 +46,7 @@ export function createWebhookProcessor({
       .where(eq(schema.webhookEvent.id, job.data.eventId))
       .limit(1);
     if (!event) return;
+    const changed: IngestResult["changed"] = [];
     try {
       // Some webhooks only point at their content (SES: the email in S3). Fetch it once and keep it on
       // the stored event, so a replay needs nothing from the provider.
@@ -47,7 +59,7 @@ export function createWebhookProcessor({
           .set({ payload: prepared as Record<string, unknown> })
           .where(eq(schema.webhookEvent.id, event.id));
       }
-      const result = await ingest(channels().parse(event.provider, payload));
+      const result = await ingest(channels().parse(event.provider, payload), changed);
       // The AI agent picks up: now, or after the team's browsers rang a while.
       for (const v of result.voiceAnswers) {
         await mediaQueue.add(
@@ -97,15 +109,10 @@ export function createWebhookProcessor({
           unrouted: result.unrouted > 0,
         })
         .where(eq(schema.webhookEvent.id, event.id));
-      // Tell open inboxes, once per conversation and kind of change.
-      const seen = new Set<string>();
-      for (const { organizationId, event: change } of result.changed) {
-        const key = JSON.stringify(change);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        await publishInboxEvent(redis, organizationId, change);
-      }
+      await announce(changed);
     } catch (err) {
+      // What was saved before the failure is shown now: the retry finds it stored and says nothing.
+      await announce(changed);
       await db
         .update(schema.webhookEvent)
         .set({

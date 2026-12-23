@@ -21,16 +21,16 @@ import {
   type PhoneAppMessageEvent,
   type ReactionEvent,
   type StoredStatus,
-  shouldApplyStatus,
+  statusesBefore,
   type TemplateQualityEvent,
   type TemplateStatusEvent,
   toStoredStatus,
   windowExpiresAt,
 } from "@relay/channels";
-import { ALWAYS_OPEN, type InboxEvent, messagePreview, newId } from "@relay/core";
+import { ALWAYS_OPEN, type InboxEvent, type MessagePreview, messagePreview, newId } from "@relay/core";
 import type { InboundEventPayload } from "@relay/core/automations";
 import { optOutReply } from "@relay/core/contacts";
-import { type AnyColumn, and, type createDb, eq, inArray, ne, or, schema, sql } from "@relay/db";
+import { type AnyColumn, and, type createDb, eq, inArray, isNull, ne, or, schema, sql } from "@relay/db";
 import { AGENT_PICKUP_DELAY_MS } from "../calls/voice/answer";
 import { liveBridges } from "../calls/voice/registry";
 
@@ -74,19 +74,62 @@ export type InboundHook = (
   event: InboundEventPayload,
 ) => Promise<void>;
 
-export function createIngest(
+type IngestHooks = {
+  onInbound?: InboundHook;
+  /** After the transaction that called onInbound committed (wakes the automation worker now). */
+  afterInbound?: () => void;
+};
+type AccountCache = Map<string, { account: Account; until: number }>;
+
+/**
+ * Many webhooks are ingested at the same time, so each call gets a run of its own: what one webhook
+ * changed must never end up in another's result (its live updates and calls would be lost). Only the
+ * channel cache is shared.
+ */
+export function createIngest(db: Db, registry: ChannelRegistry, hooks: IngestHooks = {}) {
+  const accounts: AccountCache = new Map();
+  return {
+    /**
+     * Applies every event in one stored webhook. `changed` can be passed in to keep what was already
+     * saved when a later event fails.
+     */
+    ingest: (events: NormalizedEvent[], changed: IngestResult["changed"] = []) =>
+      createRun(db, registry, hooks, accounts, changed).ingest(events),
+  };
+}
+
+function createRun(
   db: Db,
   registry: ChannelRegistry,
-  hooks: {
-    onInbound?: InboundHook;
-    /** After the transaction that called onInbound committed (wakes the automation worker now). */
-    afterInbound?: () => void;
-  } = {},
+  hooks: IngestHooks,
+  accounts: AccountCache,
+  /** What this webhook changed, for open inboxes. */
+  changed: IngestResult["changed"],
 ) {
-  /** Changes made while ingesting the current webhook; reset per ingest() call. */
-  let changed: IngestResult["changed"] = [];
-  /** Calls for the AI agent found while ingesting the current webhook; reset per ingest() call. */
-  let voiceAnswers: IngestResult["voiceAnswers"] = [];
+  /** Calls for the AI agent found in this webhook. */
+  const voiceAnswers: IngestResult["voiceAnswers"] = [];
+  /** The list's preview, unless a newer message is already there (webhooks can arrive out of order). */
+  const previewIfNewest = (at: Date, preview: MessagePreview) =>
+    sql`case when ${schema.conversation.lastMessageAt} is null or ${schema.conversation.lastMessageAt} <= ${at.toISOString()}::timestamptz at time zone 'UTC' then ${JSON.stringify(preview)}::jsonb else ${schema.conversation.lastMessagePreview} end`;
+
+  /** Files of a message stored earlier that were never fetched: a retried webhook queues them again. */
+  async function waitingFiles(accountId: string, externalId: string) {
+    const rows = await db
+      .select({ id: schema.attachment.id })
+      .from(schema.attachment)
+      .innerJoin(schema.message, eq(schema.message.id, schema.attachment.messageId))
+      .where(
+        and(
+          eq(schema.message.channelAccountId, accountId),
+          eq(schema.message.externalId, externalId),
+          eq(schema.attachment.status, "pending"),
+          isNull(schema.attachment.fileId),
+          isNull(schema.attachment.storageKey),
+        ),
+      );
+    return rows.map((r) => r.id);
+  }
+
   const touched = (c: { id: string; organizationId: string; branchId: string | null }, messageId?: string) =>
     changed.push({
       organizationId: c.organizationId,
@@ -97,7 +140,6 @@ export function createIngest(
 
   // Found channels are remembered briefly (a number can be disconnected); misses are never
   // remembered, so a number connected a moment ago is picked up straight away.
-  const accounts = new Map<string, { account: Account; until: number }>();
   const ACCOUNT_CACHE_MS = 30_000;
 
   async function findAccount(
@@ -449,7 +491,7 @@ export function createIngest(
         })
         .onConflictDoNothing()
         .returning({ id: schema.message.id });
-      if (!inserted.length) return []; // Already stored: a repeated webhook.
+      if (!inserted.length) return null; // Already stored: a repeated webhook.
       touched(conversation);
       // The first email shows the business that forwarding works.
       if (account.type === "email" && !account.providerMeta.firstReceivedAt) {
@@ -511,14 +553,17 @@ export function createIngest(
           lastMessageAt: latest(schema.conversation.lastMessageAt, sentAt),
           lastInboundAt: latest(schema.conversation.lastInboundAt, sentAt),
           ...(window ? { windowExpiresAt: latest(schema.conversation.windowExpiresAt, window) } : {}),
-          lastMessagePreview: messagePreview(
-            isReaction ? "reaction" : event.content.type,
-            content as Record<string, unknown>,
-            "inbound",
-            event.conversation.kind === "group" ? (identity.profileName ?? identity.phone) : null,
+          lastMessagePreview: previewIfNewest(
+            sentAt,
+            messagePreview(
+              isReaction ? "reaction" : event.content.type,
+              content as Record<string, unknown>,
+              "inbound",
+              event.conversation.kind === "group" ? (identity.profileName ?? identity.phone) : null,
+            ),
           ),
           updatedAt: new Date(),
-        })
+        } as never)
         .where(eq(schema.conversation.id, conversation.id));
 
       // Automations hear about the message in the same transaction (Kairos rows commit with it).
@@ -608,7 +653,7 @@ export function createIngest(
       return [attachmentId];
     });
     if (heard) hooks.afterInbound?.();
-    return saved;
+    return saved ?? (await waitingFiles(account.id, event.externalId));
   }
 
   /**
@@ -678,61 +723,62 @@ export function createIngest(
     // Group messages: track each participant's delivery and read on its own.
     if (event.recipient.kind === "group" && event.recipient.participant) {
       const who = await upsertIdentity(account, event.recipient.participant);
-      const [receipt] = await db
-        .select()
-        .from(schema.messageReceipt)
-        .where(
-          and(
-            eq(schema.messageReceipt.messageId, row.id),
-            eq(schema.messageReceipt.contactIdentityId, who.id),
-          ),
-        )
-        .limit(1);
-      if (!receipt || shouldApplyStatus(receipt.status as StoredStatus, next)) {
-        const times = {
-          ...(next === "delivered" || next === "read" || next === "played"
-            ? { deliveredAt: receipt?.deliveredAt ?? event.at }
-            : {}),
-          ...(next === "read" || next === "played" ? { readAt: receipt?.readAt ?? event.at } : {}),
+      const mr = schema.messageReceipt;
+      const arrived = next === "delivered" || next === "read" || next === "played";
+      const seen = next === "read" || next === "played";
+      await db
+        .insert(mr)
+        .values({
+          id: newId("receipt"),
+          organizationId: row.organizationId,
+          messageId: row.id,
+          contactIdentityId: who.id,
+          status: next,
+          ...(arrived ? { deliveredAt: event.at } : {}),
+          ...(seen ? { readAt: event.at } : {}),
           ...(next === "failed" ? { failedAt: event.at, error: { errors: event.errors } } : {}),
-        };
-        await db
-          .insert(schema.messageReceipt)
-          .values({
-            id: newId("receipt"),
-            organizationId: row.organizationId,
-            messageId: row.id,
-            contactIdentityId: who.id,
+        })
+        .onConflictDoUpdate({
+          target: [mr.messageId, mr.contactIdentityId],
+          set: {
             status: next,
-            ...times,
-          })
-          .onConflictDoUpdate({
-            target: [schema.messageReceipt.messageId, schema.messageReceipt.contactIdentityId],
-            set: { status: next, ...times, updatedAt: new Date() },
-          });
-      }
+            // The first time each happened is kept.
+            deliveredAt: sql`coalesce(${mr.deliveredAt}, excluded.delivered_at)`,
+            readAt: sql`coalesce(${mr.readAt}, excluded.read_at)`,
+            failedAt: sql`coalesce(excluded.failed_at, ${mr.failedAt})`,
+            error: sql`coalesce(excluded.error, ${mr.error})`,
+            updatedAt: new Date(),
+          },
+          setWhere: inArray(mr.status, statusesBefore(next)),
+        });
     }
-    if (!shouldApplyStatus(row.status as StoredStatus, next)) {
-      if (event.recipient.kind === "group") await messageChanged(row); // a receipt may have changed
-      return;
-    }
+    const m = schema.message;
+    const at = sql`${event.at.toISOString()}::timestamptz at time zone 'UTC'`;
     const stamp = {
       sent: {},
       delivered: { deliveredAt: event.at },
-      read: { readAt: event.at, deliveredAt: row.deliveredAt ?? event.at },
+      read: { readAt: event.at, deliveredAt: sql`coalesce(${m.deliveredAt}, ${at})` },
       // A first play implies it was read; keep the earlier read time when there is one.
-      played: { readAt: row.readAt ?? event.at, deliveredAt: row.deliveredAt ?? event.at },
+      played: {
+        readAt: sql`coalesce(${m.readAt}, ${at})`,
+        deliveredAt: sql`coalesce(${m.deliveredAt}, ${at})`,
+      },
       failed: { failedAt: event.at },
     }[next as "sent" | "delivered" | "read" | "played" | "failed"];
-    await db
-      .update(schema.message)
+    // The status now is checked by the update itself: receipts of one message arrive together and in
+    // any order, and a "delivered" must never undo a "read" saved a moment earlier.
+    const [moved] = await db
+      .update(m)
       .set({
         status: next,
-        externalId: row.externalId ?? event.externalId,
+        externalId: sql`coalesce(${m.externalId}, ${event.externalId})`,
         ...stamp,
         ...(event.errors.length ? { error: { errors: event.errors } } : {}),
       })
-      .where(eq(schema.message.id, row.id));
+      .where(and(eq(m.id, row.id), inArray(m.status, statusesBefore(next))))
+      .returning({ id: m.id });
+    // Nothing new, unless one group member's receipt changed.
+    if (!moved && event.recipient.kind !== "group") return;
     await messageChanged(row);
   }
 
@@ -1038,7 +1084,7 @@ export function createIngest(
     const hours = windowHours(account, "direct");
     const window = !outbound && hours !== null ? windowExpiresAt(event.sentAt, hours) : null;
 
-    return db.transaction(async (tx) => {
+    const saved = await db.transaction(async (tx) => {
       const id = newId("message");
       const inserted = await tx
         .insert(schema.message)
@@ -1058,7 +1104,7 @@ export function createIngest(
         })
         .onConflictDoNothing()
         .returning({ id: schema.message.id });
-      if (!inserted.length) return []; // Already imported (history can repeat; echoes of our own sends too).
+      if (!inserted.length) return null; // Already imported (history can repeat; echoes of our own sends too).
       touched(conversation);
       await tx
         .update(schema.contact)
@@ -1070,7 +1116,10 @@ export function createIngest(
           lastMessageAt: latest(schema.conversation.lastMessageAt, event.sentAt),
           ...(!outbound ? { lastInboundAt: latest(schema.conversation.lastInboundAt, event.sentAt) } : {}),
           ...(window ? { windowExpiresAt: latest(schema.conversation.windowExpiresAt, window) } : {}),
-          lastMessagePreview: sql`case when ${schema.conversation.lastMessageAt} is null or ${schema.conversation.lastMessageAt} <= ${event.sentAt.toISOString()}::timestamp then ${JSON.stringify(messagePreview(event.content.type, content, event.direction, null))}::jsonb else ${schema.conversation.lastMessagePreview} end`,
+          lastMessagePreview: previewIfNewest(
+            event.sentAt,
+            messagePreview(event.content.type, content, event.direction, null),
+          ),
           updatedAt: new Date(),
         } as never)
         .where(eq(schema.conversation.id, conversation.id));
@@ -1088,6 +1137,7 @@ export function createIngest(
       });
       return [attachmentId];
     });
+    return saved ?? (await waitingFiles(account.id, event.externalId));
   }
 
   /** Adds the phone app's contacts to the number's branch (removals are ignored: we never delete people). */
@@ -1592,10 +1642,7 @@ export function createIngest(
     callChanged(updated);
   }
 
-  /** Applies every event in one stored webhook. */
   async function ingest(events: NormalizedEvent[]): Promise<IngestResult> {
-    changed = [];
-    voiceAnswers = [];
     const result: IngestResult = {
       events: events.length,
       unrouted: 0,

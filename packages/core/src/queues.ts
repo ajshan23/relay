@@ -3,6 +3,11 @@ export const queues = {
   webhooks: "webhooks",
   /** Outbound channel messages. The job id is the message id. */
   outbox: "outbox",
+  /**
+   * Broadcast messages, in a line of their own so thousands of them never hold up a reply. Same jobs
+   * and processor as "outbox".
+   */
+  outboxBulk: "outbox-bulk",
   emails: "emails",
   media: "media",
   /** Publishing, editing, removing and importing message templates on channels. */

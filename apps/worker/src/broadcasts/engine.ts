@@ -22,6 +22,7 @@ import { type BroadcastRules, type BroadcastValues, defaultBroadcastRules } from
 import type { Queue } from "bullmq";
 import type { Redis } from "ioredis";
 import type { OutboxJob } from "../channels/outbox";
+import { perSecondFor } from "../channels/rate";
 import { accountRef, channels } from "../channels/registry";
 import { nextSendTime, perDayFor, retryOf, startOfLocalDay, windowState } from "./schedule";
 
@@ -410,6 +411,9 @@ export function createBroadcastEngine({
         ...account.providerMeta,
         messagingLimit: h.dailyLimit,
         qualityRating: h.quality,
+        // How fast the number may send (channels/rate.ts).
+        ...(h.onBizApp !== undefined ? { onBizApp: h.onBizApp } : {}),
+        ...(h.throughput !== undefined ? { throughput: h.throughput } : {}),
         healthAt: new Date().toISOString(),
       };
       await db
@@ -496,7 +500,8 @@ export function createBroadcastEngine({
         : dailyLimit - (await portfolioUsed(bc.organizationId, account.type));
     // The number's speed, minus a back-off when the channel asked to slow down.
     const slow = await redis.get(`bc:slow:${account.id}`);
-    const perSecond = account.type === "email" ? await emailPerSecond(caps.perSecond) : caps.perSecond;
+    const perSecond =
+      account.type === "email" ? await emailPerSecond(caps.perSecond) : perSecondFor(account, true);
     const speed = perSecond * TICK_SECONDS * (slow ? 0.25 : 1);
     return Math.max(0, Math.floor(Math.min(paced, room, speed, perDay - usedToday)));
   }

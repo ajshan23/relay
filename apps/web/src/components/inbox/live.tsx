@@ -19,6 +19,8 @@ import { keys, refreshNewest } from "./queries";
 
 type Hint = { type: string; conversationId: string; messageId?: string; userId?: string };
 
+const COUNTS_EVERY_MS = 2_000;
+
 /** Rendered inside BranchProvider (see the app layout). */
 export function LiveUpdates() {
   const qc = useQueryClient();
@@ -34,14 +36,28 @@ export function LiveUpdates() {
     /** Messages a "message.updated" named, per conversation (to check they were refreshed). */
     const changedMessages = new Map<string, string[]>();
     const lists = { stale: false };
+    let countsTimer: ReturnType<typeof setTimeout> | undefined;
+    let countsAt = 0;
+
+    // The counts look at every open chat, so a busy inbox asks for them at most every 2 s: at once
+    // after a quiet moment, then once more at the end of a burst.
+    const refreshCounts = () => {
+      if (countsTimer) return;
+      const wait = Math.max(0, countsAt + COUNTS_EVERY_MS - Date.now());
+      countsTimer = setTimeout(() => {
+        countsTimer = undefined;
+        countsAt = Date.now();
+        void qc.invalidateQueries({ queryKey: ["inbox", "counts"] });
+        void qc.invalidateQueries({ queryKey: ["inbox", "today"] });
+      }, wait);
+    };
 
     const flush = () => {
       timer = undefined;
       if (lists.stale) {
         lists.stale = false;
         void qc.invalidateQueries({ queryKey: keys.lists() });
-        void qc.invalidateQueries({ queryKey: ["inbox", "counts"] });
-        void qc.invalidateQueries({ queryKey: ["inbox", "today"] });
+        refreshCounts();
       }
       for (const id of changed) {
         // The open chat: only its newest messages are fetched and merged in (one small request).
@@ -125,7 +141,8 @@ export function LiveUpdates() {
         // The browser retries on its own unless the stream was refused (closed); then retry later.
         if (source?.readyState === EventSource.CLOSED) {
           source.close();
-          retry = setTimeout(connect, 5_000);
+          // A random wait, so after a restart everyone's tabs don't come back at the same moment.
+          retry = setTimeout(connect, 1_000 + Math.random() * 5_000);
         }
       };
     };
@@ -135,6 +152,7 @@ export function LiveUpdates() {
       source?.close();
       clearTimeout(timer);
       clearTimeout(retry);
+      clearTimeout(countsTimer);
     };
   }, [qc, branchId]);
   return null;

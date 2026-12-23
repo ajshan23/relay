@@ -46,7 +46,7 @@ export { signMetaPayload, verifyMetaHandshake, verifyMetaSignature } from "./met
 export * from "./status";
 export * from "./types";
 export * from "./whatsapp/calls";
-export { whatsappCapabilities } from "./whatsapp/capabilities";
+export { whatsappCapabilities, whatsappPerSecond } from "./whatsapp/capabilities";
 export { fetchWhatsAppMedia } from "./whatsapp/media";
 export * from "./whatsapp/onboarding";
 export { parseWhatsAppWebhook } from "./whatsapp/parse";

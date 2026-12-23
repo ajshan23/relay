@@ -2,6 +2,21 @@ import type { ChannelCapabilities } from "../types";
 
 const MB = 1024 * 1024;
 
+/**
+ * Messages per second one number may send. Meta: 80, or 1,000 once it raises the number to "HIGH", and
+ * always 20 for a number that also runs the WhatsApp Business app (coexistence). Kept about 10% under,
+ * because messages from customers count towards the same limit.
+ */
+export function whatsappPerSecond(meta: Record<string, unknown> | null | undefined): number {
+  const m = (meta ?? {}) as {
+    onboarding?: { coexistence?: boolean };
+    onBizApp?: boolean | null;
+    throughput?: string | null;
+  };
+  if (m.onBizApp ?? m.onboarding?.coexistence) return 18;
+  return m.throughput === "HIGH" ? 900 : 70;
+}
+
 /** WhatsApp Cloud API rules, from research/01-whatsapp-cloud-api.md. */
 export const whatsappCapabilities: ChannelCapabilities = {
   replyWindowHours: 24,

@@ -161,11 +161,15 @@ export type ChannelAdapter = {
   broadcastError?(code: number | string | null | undefined, message?: string): BroadcastErrorAction;
   /**
    * The account's sending health: how many people the business may message per rolling 24 h
-   * (-1 for unlimited, null when the channel has no such cap) and its quality.
+   * (-1 for unlimited, null when the channel has no such cap) and its quality. WhatsApp also says what
+   * sets the number's speed: whether it runs the WhatsApp Business app, and its throughput level.
    */
-  health?(
-    account: AccountRef,
-  ): Promise<{ dailyLimit: number | null; quality: "GREEN" | "YELLOW" | "RED" | null }>;
+  health?(account: AccountRef): Promise<{
+    dailyLimit: number | null;
+    quality: "GREEN" | "YELLOW" | "RED" | null;
+    onBizApp?: boolean;
+    throughput?: string;
+  }>;
   groups?: GroupAdapter;
   templates?: TemplateAdapter;
 };
@@ -214,14 +218,18 @@ function whatsappAdapter(graphConfig: GraphConfig): ChannelAdapter {
       const res = await graph.request<{
         whatsapp_business_manager_messaging_limit?: string;
         quality_rating?: string;
+        is_on_biz_app?: boolean;
+        throughput?: { level?: string };
       }>(
         "GET",
-        `${account.externalId}?fields=whatsapp_business_manager_messaging_limit,quality_rating`,
+        `${account.externalId}?fields=whatsapp_business_manager_messaging_limit,quality_rating,is_on_biz_app,throughput`,
         account.credentials.accessToken,
       );
       return {
         dailyLimit: whatsappTier(res.whatsapp_business_manager_messaging_limit),
         quality: (["GREEN", "YELLOW", "RED"] as const).find((q) => q === res.quality_rating) ?? null,
+        onBizApp: res.is_on_biz_app,
+        throughput: res.throughput?.level,
       };
     },
     groups: {

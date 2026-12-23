@@ -41,6 +41,14 @@ export function shouldApplyStatus(current: StoredStatus, next: StoredStatus): bo
   return rank[next] > rank[current];
 }
 
+/**
+ * The statuses a message may have now for `next` to be a step forward. For the WHERE of an update, so
+ * two receipts handled at the same moment can't undo each other (reading first, then writing, can).
+ */
+export function statusesBefore(next: StoredStatus): StoredStatus[] {
+  return (Object.keys(rank) as StoredStatus[]).filter((current) => shouldApplyStatus(current, next));
+}
+
 /** End of the reply window after the customer's last message. */
 export function windowExpiresAt(lastInboundAt: Date, windowHours: number): Date {
   return new Date(lastInboundAt.getTime() + windowHours * 60 * 60 * 1000);

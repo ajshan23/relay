@@ -212,14 +212,17 @@ const stopSesQueue =
     : null;
 if (!stopSesQueue) console.log("ses queue reader off (no SES_SQS_QUEUE_URL or SES keys)");
 
-/* Outbound channel messages, with per-number throttling and safe retries. */
-const outbox = new Worker<OutboxJob>(queues.outbox, createOutboxProcessor({ db, redis: connection }), {
-  connection,
-  concurrency: 20,
-});
-outbox.on("failed", (job, err) =>
-  console.error(`send ${job?.data.messageId} failed (attempt ${job?.attemptsMade}): ${err.message}`),
-);
+/*
+ * Outbound channel messages, with per-number throttling and safe retries. Two lines: replies (people,
+ * automations, the AI agent) and broadcasts, so a big broadcast never holds up a reply.
+ */
+const sendOutbound = createOutboxProcessor({ db, redis: connection });
+const outbox = new Worker<OutboxJob>(queues.outbox, sendOutbound, { connection, concurrency: 20 });
+const outboxBulk = new Worker<OutboxJob>(queues.outboxBulk, sendOutbound, { connection, concurrency: 20 });
+for (const sender of [outbox, outboxBulk])
+  sender.on("failed", (job, err) =>
+    console.error(`send ${job?.data.messageId} failed (attempt ${job?.attemptsMade}): ${err.message}`),
+  );
 
 /* Read receipts and "typing…" for customers: small, many, best effort. */
 const signals = new Worker<SignalJob>(queues.signals, createSignalProcessor({ db }), {
@@ -368,7 +371,7 @@ if (meetingJobs)
 
 /* Broadcasts: a tick every 10 s (start, prepare, send, sync, totals) and a reconcile every minute. */
 const broadcastsQueue = new Queue(queues.broadcasts, { connection });
-const outboxQueue = new Queue<OutboxJob>(queues.outbox, { connection });
+const bulkQueue = new Queue<OutboxJob>(queues.outboxBulk, { connection });
 for (const [name, every] of [
   ["tick", 10_000],
   ["reconcile", 60_000],
@@ -383,7 +386,7 @@ for (const [name, every] of [
 const broadcastEngine = createBroadcastEngine({
   db,
   redis: connection,
-  outbox: outboxQueue,
+  outbox: bulkQueue,
   email: { webUrl: config.WEB_URL, secret: config.BETTER_AUTH_SECRET },
 });
 const broadcasts = new Worker(
@@ -521,6 +524,7 @@ const health = createServer((_req, res) => {
       emails.isRunning() &&
       webhooks.isRunning() &&
       outbox.isRunning() &&
+      outboxBulk.isRunning() &&
       media.isRunning() &&
       templates.isRunning();
     // Redis: reachable, and how full (jobs fail once maxmemory is reached with noeviction).
@@ -538,6 +542,7 @@ const health = createServer((_req, res) => {
           emails: emails.isRunning(),
           webhooks: webhooks.isRunning(),
           outbox: outbox.isRunning(),
+          outboxBulk: outboxBulk.isRunning(),
           media: media.isRunning(),
           templates: templates.isRunning(),
           contacts: contactImports.isRunning(),
@@ -567,6 +572,7 @@ async function shutdown() {
     emails.close(),
     webhooks.close(),
     outbox.close(),
+    outboxBulk.close(),
     media.close(),
     catalogMedia.close(),
     catalog.close(),
@@ -580,7 +586,7 @@ async function shutdown() {
     broadcasts.close(),
     knowledge.close(),
     broadcastsQueue.close(),
-    outboxQueue.close(),
+    bulkQueue.close(),
     previewQueue.close(),
     maintenanceQueue.close(),
     templatesQueue.close(),

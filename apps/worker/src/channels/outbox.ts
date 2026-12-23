@@ -9,13 +9,11 @@ import { fileStorage, publishInboxEvent } from "@relay/core";
 import { and, type createDb, eq, inArray, schema, sql } from "@relay/db";
 import { DelayedError, type Job, UnrecoverableError } from "bullmq";
 import type { Redis } from "ioredis";
+import { perSecondFor, takeSend } from "./rate";
 import { accountRef, channels } from "./registry";
 
 type Db = ReturnType<typeof createDb>["db"];
 export type OutboxJob = { messageId: string };
-
-/** Messages per second per number. WhatsApp's default throughput is 80; stay just under. */
-const PER_NUMBER_PER_SECOND = 70;
 
 /*
  * Sends one outbound message. The message row is the source of truth:
@@ -167,18 +165,16 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
     }
   }
 
-  /** Delays the job by a second when this number is over its per-second budget. */
+  /** Puts the job back until the next second when its number has used up this one's sends. */
   async function throttle(
     job: Job<OutboxJob>,
-    accountId: string,
+    account: typeof schema.channelAccount.$inferSelect,
+    bulk: boolean,
     token?: string,
-    perSecond = PER_NUMBER_PER_SECOND,
   ) {
-    const key = `rate:send:${accountId}:${Math.floor(Date.now() / 1000)}`;
-    const used = await redis.incr(key);
-    if (used === 1) await redis.expire(key, 2);
-    if (used > perSecond && token) {
-      await job.moveToDelayed(Date.now() + 1000, token);
+    const waitMs = await takeSend(redis, account.id, perSecondFor(account, bulk));
+    if (waitMs && token) {
+      await job.moveToDelayed(Date.now() + waitMs, token);
       throw new DelayedError();
     }
   }
@@ -445,8 +441,14 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
       }
     }
 
-    await throttle(job, account.id, token, adapterCaps?.broadcast?.perSecond ?? PER_NUMBER_PER_SECOND);
-    await db.update(schema.message).set({ status: "sending" }).where(eq(schema.message.id, message.id));
+    await throttle(job, account, !!message.broadcastId, token);
+    // Claimed by the update itself: if two jobs for one message ever run together, only one sends it.
+    const [claimed] = await db
+      .update(schema.message)
+      .set({ status: "sending" })
+      .where(and(eq(schema.message.id, message.id), eq(schema.message.status, "queued")))
+      .returning({ id: schema.message.id });
+    if (!claimed) return;
 
     const content = message.content as {
       type: string;
