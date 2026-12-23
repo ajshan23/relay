@@ -120,6 +120,7 @@ export const channelAccount = pgTable(
 /**
  * Every webhook payload exactly as it arrived, before any processing. Lets us replay events after a
  * bug fix instead of losing messages. Duplicate deliveries share a dedupe key and are stored once.
+ * Kept for 30 days once worked through (the worker's maintenance/webhook-copies.ts).
  */
 export const webhookEvent = pgTable(
   "webhook_event",

@@ -1,4 +1,4 @@
-import { ulid } from "ulid";
+import { encodeTime, ulid } from "ulid";
 
 /** Entity prefixes. Every row ID is `<prefix>_<ulid>`: readable in logs and sortable by creation time. */
 export const idPrefixes = {
@@ -73,4 +73,12 @@ export type IdKind = keyof typeof idPrefixes;
 
 export function newId(kind: IdKind): string {
   return `${idPrefixes[kind]}_${ulid().toLowerCase()}`;
+}
+
+/**
+ * The first id a row created at `at` could have: rows with a smaller id are older. Lets a query about old
+ * rows use the primary key instead of reading the whole table.
+ */
+export function idAt(kind: IdKind, at: Date): string {
+  return `${idPrefixes[kind]}_${encodeTime(at.getTime(), 10).toLowerCase()}`;
 }

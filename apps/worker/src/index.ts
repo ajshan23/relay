@@ -48,6 +48,7 @@ import { onePerOrg } from "./lib/per-org";
 import { createChatStateCheck } from "./maintenance/chat-state";
 import { createRequeue, redisMemory } from "./maintenance/requeue";
 import { createSystemHealth } from "./maintenance/system-health";
+import { createWebhookCopySweep } from "./maintenance/webhook-copies";
 
 const config = env();
 const connection = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
@@ -286,6 +287,15 @@ void maintenanceQueue
     { name: "sweep-files", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
   .catch((err) => console.error("maintenance scheduler", err));
+// Raw webhook copies older than 30 days are deleted every night (maintenance/webhook-copies.ts).
+void maintenanceQueue
+  .upsertJobScheduler(
+    "sweep-webhook-copies",
+    // In India's night, whatever clock the server keeps.
+    { pattern: "50 3 * * *", tz: "Asia/Kolkata" },
+    { name: "sweep-webhook-copies", opts: { removeOnComplete: 10, removeOnFail: 50 } },
+  )
+  .catch((err) => console.error("maintenance scheduler", err));
 // Template reviews: Meta tells us by webhook, but a missed one (a changed tunnel, an outage) must not
 // leave a template "in review" forever, so pending ones are re-checked every 10 minutes.
 void maintenanceQueue
@@ -351,6 +361,7 @@ const requeueStuck = createRequeue({
   outboxJobOptions,
 });
 const sweepFiles = createFileSweep({ db: background, storage: fileStorage() });
+const sweepWebhookCopies = createWebhookCopySweep({ db: background });
 const checkChatState = createChatStateCheck({ db: background });
 const settleCalls = createCallSweep({ db: background, redis: connection });
 const maintenance = new Worker(
@@ -360,6 +371,7 @@ const maintenance = new Worker(
     if (job.name === "settle-credits") return settleCreditOverage(background);
     if (job.name === "check-template-reviews") return checkTemplateReviews();
     if (job.name === "sweep-files") return sweepFiles();
+    if (job.name === "sweep-webhook-copies") return sweepWebhookCopies();
     if (job.name === "requeue-stuck") return requeueStuck();
     if (job.name === "settle-calls") return settleCalls();
     if (job.name === "check-chat-state") return checkChatState();
