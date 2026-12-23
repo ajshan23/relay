@@ -18,6 +18,7 @@
     "media:migrate": "tsx --env-file=../../.env src/scripts/migrate-media.ts",
     "previews:backfill": "tsx --env-file=../../.env src/scripts/backfill-previews.ts",
     "storage:check": "tsx --env-file=../../.env src/scripts/check-storage.ts",
+    "try-learn": "tsx scripts/try-learn.ts",
     "test": "tsx --test --test-concurrency=1 test/*.test.ts"
   },
   "dependencies": {

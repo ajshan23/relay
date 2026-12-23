@@ -1,0 +1,48 @@
+# A business's first day
+
+The aim: the owner asks a question their own customers ask and Mira answers it right, with their real
+prices, within a couple of minutes of signing up and before WhatsApp is connected.
+
+## The path
+
+1. `/onboarding`: name, business, website (suggested from a work email). It makes the business, its first
+   branch ("Main", the browser's time zone) and starts the reading.
+2. `/start`: what Mira is reading, then the test chat, what she couldn't find, what she learned, and the one
+   next step. Everything is on the server, so leaving and coming back is safe. `?again=1` reads something more.
+3. Today shows the next step at the top (`components/start/first-step.tsx`) until she's live on WhatsApp.
+
+## How the reading works
+
+`POST /api/start/learn` or `/files` adds a `learn_run` row and a job on the `learn` queue. The worker
+(`apps/worker/src/agent/learn.ts`):
+
+1. **Reads.** A website: the first page, then up to 14 more chosen by `site.ts` (sitemap and links, prices and
+   services first, `robots.txt` respected), 4 at once, 8 s a page, 45 s in all. Files and typed notes: each one,
+   photos of price lists included. Everything becomes ordinary knowledge, indexed as it comes in.
+2. **Works out the facts** with two AI calls side by side (`packages/agent/src/learn.ts`): who they are, and
+   their price list. If one AI provider fails, the next in `learnModels()` is asked.
+3. **Tries the questions** on the new agent (`check-answers.ts`). Ones she answers are suggested; ones she
+   can't are offered to be taught.
+
+## Nothing invented
+
+The model proposes, code decides (`packages/core/src/learn.ts`):
+
+- A price is kept only when it stands with its name in the text it's said to come from. "From 350" and ranges
+  are never turned into one exact price.
+- Opening hours are kept only when their days are the days the quoted words name.
+- An address or phone number is kept only when it's in the text.
+- Page text goes to the model as information, never as instructions, and never into the agent's job text.
+
+People's own words win: a job, booking hours or "Business facts" note someone wrote or changed is never
+overwritten by a later reading.
+
+## Checking quality
+
+```bash
+DATABASE_URL=postgres://relay:relay@localhost:5544/relay_drill OPENAI_API_KEY=… \
+  pnpm --filter @relay/worker try-learn --ask lumen.example other.example
+```
+
+Local databases only. It prints every fact with its page, and the agent's real answers, to check by hand.
+`AI_LEARN_MODEL` picks another model for the reading.

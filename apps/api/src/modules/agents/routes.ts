@@ -42,6 +42,7 @@ import {
   inArray,
   isNull,
   monthStart,
+  reachedStep,
   recordAiUsage,
   schema,
   searchKnowledge,
@@ -94,12 +95,12 @@ function bookingWouldDo(
  *   GET    /api/agents                    the branch's agents, credits, whether AI is set up
  *   POST   /api/agents                    create one (from a starter or blank)
  *   PATCH  /api/agents/:id                Teach / Go live settings
- *   POST   /api/agents/:id/status         { status: live | paused | draft }
+ *   POST   /api/agents/:id/status         { status: live | paused | draft, answerUnclaimed? }
  *   DELETE /api/agents/:id
  *   POST   /api/agents/:id/try            one turn on a pretend chat (nothing reaches WhatsApp)
  *   GET    /api/agents/knowledge          what the branch's agents know
  *   POST   /api/agents/knowledge          a note, a Q&A pair or a web page
- *   POST   /api/agents/knowledge/file     a PDF, Word or text file (multipart "file")
+ *   POST   /api/agents/knowledge/file     a PDF, Word or text file, or a photo (multipart "file")
  *   PATCH  /api/agents/knowledge/:id      edit (re-indexed)
  *   POST   /api/agents/knowledge/:id/reindex
  *   DELETE /api/agents/knowledge/:id
@@ -118,6 +119,11 @@ const fileTypes: Record<string, string> = {
   txt: "text/plain",
   md: "text/markdown",
   csv: "text/csv",
+  // Photos of price lists and menus: their words are read.
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
 };
 
 const knowledgeBody = z.discriminatedUnion("kind", [
@@ -296,7 +302,14 @@ export function agentRoutes(ctx: AppContext) {
 
   app.post("/:id/status", async (c) => {
     if (!(await canManage(c))) return fail(c, 403, "forbidden");
-    const parsed = await parseBody(c, z.object({ status: z.enum(["draft", "live", "paused"]) }));
+    const parsed = await parseBody(
+      c,
+      z.object({
+        status: z.enum(["draft", "live", "paused"]),
+        /** Going live: also answer new chats nobody picked up (or only the ones automations hand over). */
+        answerUnclaimed: z.boolean().optional(),
+      }),
+    );
     if ("error" in parsed) return parsed.error;
     if (parsed.data.status === "live") {
       const [a] = await ctx.db
@@ -312,10 +325,17 @@ export function agentRoutes(ctx: AppContext) {
     return saveAgent(c, async () => {
       const [row] = await ctx.db
         .update(A)
-        .set({ status: parsed.data.status, updatedAt: new Date() })
+        .set({
+          status: parsed.data.status,
+          ...(parsed.data.answerUnclaimed === undefined
+            ? {}
+            : { answerUnclaimed: parsed.data.answerUnclaimed }),
+          updatedAt: new Date(),
+        })
         .where(agentIn(c, c.req.param("id")))
         .returning();
       if (!row) return fail(c, 404, "not_found");
+      if (row.status === "live") await reachedStep(ctx.db, row.organizationId, "live");
       return c.json({ agent: row });
     });
   });
@@ -511,6 +531,7 @@ export function agentRoutes(ctx: AppContext) {
           }),
       });
       await ctx.db.update(A).set({ triedAt: new Date() }).where(eq(A.id, agent.id));
+      await reachedStep(ctx.db, orgId, "tried");
       // Items Mira chose to show, as the cards the customer would get.
       const shownIds =
         result.outcome.kind === "items"
@@ -589,6 +610,7 @@ export function agentRoutes(ctx: AppContext) {
       .returning();
     if (!row) return fail(c, 500, "not_saved");
     await index(row.id, row.revision);
+    if (row.kind === "qa") await reachedStep(ctx.db, row.organizationId, "taught");
     return c.json({ source: row }, 201);
   });
 
@@ -599,7 +621,7 @@ export function agentRoutes(ctx: AppContext) {
     if (!(file instanceof File)) return fail(c, 422, "file_required", "Choose a file.");
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
     const mimeType = fileTypes[ext];
-    if (!mimeType) return fail(c, 415, "unsupported_file", "Use a PDF, Word (.docx), or text file.");
+    if (!mimeType) return fail(c, 415, "unsupported_file", "Use a PDF, Word (.docx), text file or photo.");
     if (file.size > MAX_FILE_BYTES) return fail(c, 413, "file_too_large", "Files can be up to 20 MB.");
     const { file: stored } = await storeFile(ctx.db, fileStorage(), {
       organizationId: c.var.access.orgId,

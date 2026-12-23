@@ -15,6 +15,7 @@ import { useBranch } from "@/components/shell/branch-context";
 import { useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
 import { errorText } from "./agents-page";
+import { useGoLive } from "./go-live-dialog";
 import { type Agent, type AgentsOverview, useAgentActions } from "./queries";
 
 /** Go live: the on/off switch, which chats the agent takes, its hours, and this month's credits. */
@@ -22,7 +23,8 @@ import { type Agent, type AgentsOverview, useAgentActions } from "./queries";
 const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function GoLiveView({ agent, overview }: { agent: Agent; overview: AgentsOverview }) {
-  const { update, setStatus, remove } = useAgentActions();
+  const { update, remove } = useAgentActions();
+  const goLive = useGoLive(agent, overview);
   const [confirm, confirmDialog] = useConfirm();
   const branchId = useBranch().branch.id;
   // Only one live agent per branch answers chats nobody picked up.
@@ -86,22 +88,35 @@ export function GoLiveView({ agent, overview }: { agent: Agent; overview: Agents
         {canManage ? (
           <Button
             variant={live ? "outline" : "default"}
-            disabled={setStatus.isPending || (!live && !ready)}
-            onClick={() =>
-              setStatus.mutate(
-                { id: agent.id, status: live ? "paused" : "live" },
-                {
-                  onSuccess: () => notify.success(live ? `${agent.name} is paused` : `${agent.name} is live`),
-                  onError: (err) =>
-                    notify.error(live ? "Not paused" : "Not live", { description: errorText(err) }),
-                },
-              )
-            }
+            disabled={goLive.busy || (!live && !ready)}
+            onClick={() => (live ? goLive.pause() : goLive.ask())}
           >
             {live ? "Pause" : "Go live"}
           </Button>
         ) : null}
       </Panel>
+
+      {live && !agent.answerUnclaimed ? (
+        <Panel className="flex flex-wrap items-center gap-3 border-warning bg-warning-soft">
+          <Icon name="warning" className="text-warning" />
+          <p className="min-w-0 flex-1 text-[13px]">
+            <span className="font-medium">{agent.name} doesn't answer new chats.</span> She only takes chats
+            an automation hands to her. If you have no such automation, she answers no one.
+          </p>
+          {canManage && !unclaimedBy ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={update.isPending}
+              onClick={() =>
+                save({ id: agent.id, answerUnclaimed: true }, `${agent.name} answers new chats now`)
+              }
+            >
+              Answer new chats
+            </Button>
+          ) : null}
+        </Panel>
+      ) : null}
 
       <Section title="Before going live">
         <Panel padding="none">
@@ -272,6 +287,7 @@ export function GoLiveView({ agent, overview }: { agent: Agent; overview: Agents
         </Section>
       ) : null}
       {confirmDialog}
+      {goLive.dialog}
     </div>
   );
 }

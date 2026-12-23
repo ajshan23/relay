@@ -6,6 +6,7 @@ import { PageHeader } from "@relay/ui/components/page-header";
 import { Button } from "@relay/ui/ui/button";
 import { Skeleton } from "@relay/ui/ui/skeleton";
 import { useSearchParams } from "next/navigation";
+import { FirstStep } from "@/components/start/first-step";
 import { ApiError } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { ChatList } from "./chat-lists";
@@ -57,6 +58,7 @@ export function TodayPage() {
         title={view === "everything" ? greeting(me.user.name) : (meta?.title ?? "Today")}
         description={meta?.description}
       />
+      {view === "everything" ? <FirstStep /> : null}
       {view === "yesterday" ? <DigestView period="yesterday" /> : null}
       {view === "this-week" ? <DigestView period="week" /> : null}
       {live ? (

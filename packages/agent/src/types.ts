@@ -108,6 +108,8 @@ export type ModelRequest = {
   system: string;
   messages: unknown[];
   tools: AgentTool<unknown>[];
+  /** Longest answer allowed, for work with more to write than a chat reply. */
+  maxTokens?: number;
 };
 
 /** Calls a model. The real one wraps the AI SDK; tests pass a scripted fake. */

@@ -1,47 +1,47 @@
 "use client";
 
+import { websiteAddress, websiteFromEmail } from "@relay/core/learn";
 import { FieldGroup } from "@relay/ui/components/field";
 import { Form, FormError, FormField, useZodForm } from "@relay/ui/components/form";
-import { SelectField } from "@relay/ui/components/select-field";
 import { TextInput } from "@relay/ui/components/text-input";
 import { Button } from "@relay/ui/ui/button";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
+import { inBranch } from "@/components/contacts/queries";
 import { ApiError, api, type Me } from "@/lib/api";
 import { authClient } from "@/lib/auth-client";
-import { AuthFooter, AuthFrame, AuthHeading, AuthLoading, authButton, authControl } from "./auth-frame";
+import { AuthFrame, AuthHeading, AuthLoading, authButton, authControl } from "./auth-frame";
 import { authErrorMessage } from "./auth-helpers";
 
-type Stage =
-  | { step: "loading" }
-  | { step: "business"; person: Person }
-  | { step: "branch"; businessName: string };
-
-/** Who is signing up: their current name, and whether it is only the placeholder taken from the email. */
-type Person = { name: string; placeholder: boolean };
-
-const noPerson: Person = { name: "", placeholder: true };
+/** Who is signing up, and what is already there from an earlier try. */
+type Setup = {
+  /** Their name; empty while it's only the placeholder taken from the email. */
+  name: string;
+  email: string;
+  business: { id: string; name: string } | null;
+};
 
 /**
- * First run after sign-up: name the business, then add its first branch, with a live preview
- * of the workspace beside the form. Skips what is already done; people with both go to Today.
+ * First run after sign-up, on one screen: your name, the business and its website. It makes the
+ * business and its first branch, sets Mira reading the website, and opens /start where she can be
+ * tried. People who already have a business and a branch go to Today.
  */
 export function Onboarding() {
   const router = useRouter();
-  const [stage, setStage] = useState<Stage>({ step: "loading" });
+  const [setup, setSetup] = useState<Setup | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    loadStart()
+    loadSetup()
       .then((next) => {
         if (cancelled) return;
         if (next === "sign-in") router.replace("/sign-in?next=%2Fonboarding");
         else if (next === "done") router.replace("/today");
-        else setStage(next);
+        else setSetup(next);
       })
       .catch(() => {
-        if (!cancelled) setStage({ step: "business", person: noPerson });
+        if (!cancelled) setSetup({ name: "", email: "", business: null });
       });
     return () => {
       cancelled = true;
@@ -50,52 +50,23 @@ export function Onboarding() {
 
   return (
     <AuthFrame panel="onboarding">
-      {stage.step === "loading" ? (
-        <AuthLoading />
+      {setup ? (
+        <SetupForm
+          setup={setup}
+          onDone={() => {
+            router.replace("/start");
+            router.refresh();
+          }}
+        />
       ) : (
-        <>
-          {stage.step === "business" ? (
-            <BusinessStep
-              person={stage.person}
-              onDone={(businessName) => setStage({ step: "branch", businessName })}
-            />
-          ) : (
-            <BranchStep
-              businessName={stage.businessName}
-              onDone={() => {
-                router.replace("/today");
-                router.refresh();
-              }}
-            />
-          )}
-          <AuthFooter>
-            <Progress step={stage.step === "business" ? 1 : 2} />
-          </AuthFooter>
-        </>
+        <AuthLoading />
       )}
     </AuthFrame>
   );
 }
 
-/** "Step 1 of 2" with two short bars: the setup really is a sequence. */
-function Progress({ step }: { step: 1 | 2 }) {
-  return (
-    <div className="flex items-center justify-center gap-3">
-      <span className="text-[13px]">Step {step} of 2</span>
-      <span className="flex w-16 gap-1" aria-hidden>
-        {[1, 2].map((n) => (
-          <span
-            key={n}
-            className={n <= step ? "h-1 flex-1 rounded-full bg-primary" : "h-1 flex-1 rounded-full bg-border"}
-          />
-        ))}
-      </span>
-    </div>
-  );
-}
-
 /** Works out where to start from `/api/me`. */
-async function loadStart(): Promise<"sign-in" | "done" | Stage> {
+async function loadSetup(): Promise<"sign-in" | "done" | Setup> {
   let me: Me | null = null;
   try {
     me = await api<Me>("/me");
@@ -105,22 +76,18 @@ async function loadStart(): Promise<"sign-in" | "done" | Stage> {
     const { data } = await authClient.getSession();
     if (!data) return "sign-in";
   }
-
-  if (me?.organization) {
-    if (me.branches.length > 0) return "done";
-    return { step: "branch", businessName: me.organization.name };
-  }
+  if (me?.organization && me.branches.length > 0) return "done";
+  const email = me?.user.email ?? "";
+  const name = me?.user.name ?? "";
+  const setup = { name: name === email.split("@")[0] ? "" : name, email };
+  if (me?.organization) return { ...setup, business: me.organization };
 
   // A business may exist without being the active one on this session (for example after signing in again).
   const { data: orgs } = await authClient.organization.list();
   const first = orgs?.[0];
-  if (first) {
-    await authClient.organization.setActive({ organizationId: first.id });
-    return { step: "branch", businessName: first.name };
-  }
-  const name = me?.user.name ?? "";
-  const placeholder = !name || name === me?.user.email.split("@")[0];
-  return { step: "business", person: { name: placeholder ? "" : name, placeholder } };
+  if (!first) return { ...setup, business: null };
+  await authClient.organization.setActive({ organizationId: first.id });
+  return { ...setup, business: { id: first.id, name: first.name } };
 }
 
 /** "Rosa's Bakery" gives "rosas-bakery". */
@@ -139,38 +106,81 @@ function slugify(name: string): string {
 
 const slugTaken = new Set(["ORGANIZATION_ALREADY_EXISTS", "ORGANIZATION_SLUG_ALREADY_TAKEN"]);
 
-const businessSchema = z.object({
+const schema = z.object({
   person: z.string().trim().min(1, "Enter your name.").max(80, "Keep it under 80 characters."),
   name: z.string().trim().min(1, "Enter your business name.").max(80, "Keep it under 80 characters."),
+  website: z
+    .string()
+    .trim()
+    .refine((v) => !v || websiteAddress(v) !== null, "Enter it like lumendental.com, or leave it empty."),
 });
 
-/** Step 1: the person's name (sign-up only asks for email and password) and the business name. */
-function BusinessStep({ person, onDone }: { person: Person; onDone: (name: string) => void }) {
-  const form = useZodForm(businessSchema, { defaultValues: { person: person.name, name: "" } });
+/** Makes the business, trying another address for it when that one is taken. */
+async function createBusiness(name: string): Promise<void> {
+  const base = slugify(name);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const slug = attempt === 0 ? base : `${base}-${Math.random().toString(36).slice(2, 6)}`;
+    const { data, error } = await authClient.organization.create({ name, slug });
+    if (data) {
+      // New businesses become active automatically; make sure of it before adding a branch.
+      await authClient.organization.setActive({ organizationId: data.id });
+      return;
+    }
+    if (!error?.code || !slugTaken.has(error.code)) throw new Error(authErrorMessage(error));
+  }
+  throw new Error("Couldn't save that name. Try a slightly different one.");
+}
+
+function SetupForm({ setup, onDone }: { setup: Setup; onDone: () => void }) {
+  // What's made stays made: after an error, Continue carries on from there instead of making it twice.
+  const [hasBusiness, setHasBusiness] = useState(!!setup.business);
+  const form = useZodForm(schema, {
+    defaultValues: {
+      person: setup.name,
+      name: setup.business?.name ?? "",
+      website: websiteFromEmail(setup.email),
+    },
+  });
 
   return (
     <>
-      <AuthHeading title="Set up your business" description="Two quick details. You can change both later." />
+      <AuthHeading
+        title="Tell us about your business"
+        description="Mira, your AI agent, reads your website and is ready to try in about a minute."
+      />
       <Form
         form={form}
-        onSubmit={async ({ person: personName, name }) => {
-          if (personName !== person.name) {
-            const { error: nameError } = await authClient.updateUser({ name: personName });
-            if (nameError) throw new Error(authErrorMessage(nameError));
+        onSubmit={async ({ person, name, website }) => {
+          if (person !== setup.name) {
+            const { error } = await authClient.updateUser({ name: person });
+            if (error) throw new Error(authErrorMessage(error));
           }
-          const base = slugify(name);
-          for (let attempt = 0; attempt < 4; attempt++) {
-            const slug = attempt === 0 ? base : `${base}-${Math.random().toString(36).slice(2, 6)}`;
-            const { data, error } = await authClient.organization.create({ name, slug });
-            if (data) {
-              // New businesses become active automatically; make sure of it before adding a branch.
-              await authClient.organization.setActive({ organizationId: data.id });
-              onDone(data.name);
-              return;
-            }
-            if (!error?.code || !slugTaken.has(error.code)) throw new Error(authErrorMessage(error));
+          if (!hasBusiness) {
+            await createBusiness(name);
+            setHasBusiness(true);
           }
-          throw new Error("Couldn't save that name. Try a slightly different one.");
+          let branchId: string;
+          try {
+            const { branch } = await api<{ branch: { id: string } }>("/branches", {
+              method: "POST",
+              json: {
+                name: "Main",
+                timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+              },
+            });
+            branchId = branch.id;
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 403)
+              throw new Error("Only the owner or an admin can set this up. Ask them to add a branch.");
+            throw new Error("Couldn't set up your business. Try again.");
+          }
+          // If this can't start, the next screen offers it again and says why.
+          if (website)
+            await api(inBranch("/start/learn", branchId), {
+              method: "POST",
+              json: { kind: "website", url: website },
+            }).catch(() => {});
+          onDone();
         }}
       >
         <FieldGroup>
@@ -180,7 +190,7 @@ function BusinessStep({ person, onDone }: { person: Person; onDone: (name: strin
                 {...field}
                 {...control}
                 className={authControl}
-                autoFocus={!person.name}
+                autoFocus={!setup.name}
                 autoComplete="name"
                 placeholder="Sara Malik"
               />
@@ -192,86 +202,35 @@ function BusinessStep({ person, onDone }: { person: Person; onDone: (name: strin
                 {...field}
                 {...control}
                 className={authControl}
-                autoFocus={!!person.name}
+                autoFocus={!!setup.name}
                 autoComplete="organization"
                 placeholder="Lumen Dental"
+                disabled={hasBusiness}
               />
-            )}
-          </FormField>
-          <FormError />
-          <Button type="submit" className={`mt-1 ${authButton}`}>
-            {form.formState.isSubmitting ? "Saving" : "Continue"}
-          </Button>
-        </FieldGroup>
-      </Form>
-    </>
-  );
-}
-
-const branchSchema = z.object({
-  name: z.string().trim().min(1, "Enter a name for this branch.").max(80, "Keep it under 80 characters."),
-  timezone: z.string().min(1, "Choose a time zone."),
-});
-
-function timeZoneOptions(current: string) {
-  const zones = Intl.supportedValuesOf("timeZone");
-  const all = zones.includes(current) ? zones : [current, ...zones];
-  return all.map((zone) => ({ value: zone, label: zone.replaceAll("_", " ").replaceAll("/", " / ") }));
-}
-
-function BranchStep({ businessName, onDone }: { businessName: string; onDone: () => void }) {
-  // Only rendered after mount, so reading the browser's time zone here can't cause a hydration mismatch.
-  const defaultZone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", []);
-  const options = useMemo(() => timeZoneOptions(defaultZone), [defaultZone]);
-  const form = useZodForm(branchSchema, { defaultValues: { name: "", timezone: defaultZone } });
-
-  return (
-    <>
-      <AuthHeading
-        title="Add your first branch"
-        description={`A clinic, shop or outlet of ${businessName}. With one location, use the area name.`}
-      />
-      <Form
-        form={form}
-        onSubmit={async ({ name, timezone }) => {
-          try {
-            await api("/branches", { method: "POST", json: { name, timezone } });
-          } catch (err) {
-            if (err instanceof ApiError && err.status === 403) {
-              throw new Error("Only the owner or an admin can add branches. Ask them to add one.");
-            }
-            throw new Error("Couldn't add the branch. Try again.");
-          }
-          onDone();
-        }}
-      >
-        <FieldGroup>
-          <FormField control={form.control} name="name" label="Branch name">
-            {({ field, control }) => (
-              <TextInput {...field} {...control} className={authControl} autoFocus placeholder="Marina" />
             )}
           </FormField>
           <FormField
             control={form.control}
-            name="timezone"
-            label="Time zone"
-            hint="Sets opening hours and the day your reports start."
+            name="website"
+            label="Website"
+            hint="No website? Leave it empty. You can use a price list instead."
           >
             {({ field, control }) => (
-              <SelectField
+              <TextInput
+                {...field}
                 {...control}
-                ref={field.ref}
-                value={field.value}
-                onValueChange={field.onChange}
-                onBlur={field.onBlur}
-                options={options}
                 className={authControl}
+                inputMode="url"
+                autoCapitalize="none"
+                autoComplete="url"
+                spellCheck={false}
+                placeholder="lumendental.com"
               />
             )}
           </FormField>
           <FormError />
           <Button type="submit" className={`mt-1 ${authButton}`}>
-            {form.formState.isSubmitting ? "Opening your workspace" : "Open my workspace"}
+            {form.formState.isSubmitting ? "Setting up" : "Continue"}
           </Button>
         </FieldGroup>
       </Form>

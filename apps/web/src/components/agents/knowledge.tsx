@@ -10,6 +10,7 @@ import { TextArea, TextInput } from "@relay/ui/components/text-input";
 import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
 import { Skeleton } from "@relay/ui/ui/skeleton";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { errorText } from "./agents-page";
 import { type KnowledgeKind, type KnowledgeSource, useKnowledge, useKnowledgeActions } from "./queries";
@@ -41,6 +42,20 @@ export function KnowledgeView({ kind, canManage }: { kind: "website" | "file" | 
   if (kind === "website")
     return (
       <div className="flex flex-col gap-6">
+        {canManage ? (
+          <Panel className="flex flex-wrap items-center gap-3">
+            <Icon name="sparkles" className="text-primary" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">Read my whole website</p>
+              <p className="text-[13px] text-muted-foreground">
+                Finds your prices, services, contact and questions pages by itself, up to 15 of them.
+              </p>
+            </div>
+            <Button asChild variant="outline">
+              <Link href="/start?again=1">Read my website</Link>
+            </Button>
+          </Panel>
+        ) : null}
         {canManage ? <AddWebsite /> : null}
         <SourceList
           sources={of("website")}
@@ -96,7 +111,7 @@ function AddWebsite() {
         }}
       >
         <Field
-          label="Web page address"
+          label="Or add one page"
           hint="One page at a time, e.g. your prices or FAQ page."
           className="min-w-0 flex-1"
         >
@@ -147,13 +162,15 @@ function AddFile() {
       <span className="text-sm font-medium">
         {upload.isPending ? "Uploading…" : "Drop files here or choose files"}
       </span>
-      <span className="text-[13px] text-muted-foreground">PDF, Word (.docx) or text, up to 20 MB each.</span>
+      <span className="text-[13px] text-muted-foreground">
+        PDF, Word (.docx), text or photos of a price list, up to 20 MB each.
+      </span>
       <input
         ref={input}
         type="file"
         multiple
         hidden
-        accept=".pdf,.docx,.txt,.md,.csv"
+        accept=".pdf,.docx,.txt,.md,.csv,.jpg,.jpeg,.png,.webp"
         onChange={(e) => {
           send(e.target.files);
           e.target.value = "";

@@ -87,7 +87,7 @@ export function createClaudeCaller(env: ClaudeEnv, opts: { client?: Anthropic } 
     const started = Date.now();
     const res = await client.messages.create({
       model: request.model,
-      max_tokens: 4000,
+      max_tokens: request.maxTokens ?? 4000,
       output_config: { effort: "low" },
       // Cached: the system prompt (and the tools before it) are the same on every call for an agent.
       system: [{ type: "text", text: request.system, cache_control: { type: "ephemeral" } }],

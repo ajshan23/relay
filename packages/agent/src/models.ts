@@ -23,6 +23,15 @@ export function modelFor(
   return env.AI_MODEL_FAST || defaultChatModel;
 }
 
+/**
+ * The models that read a business's website or files, in the order to try them: Claude when there's a
+ * key for it, then the fast one, so one provider being down or its key expiring doesn't stop anyone.
+ */
+export function learnModels(env: Record<string, string | undefined> = process.env): string[] {
+  const claude = env.ANTHROPIC_API_KEY || env.CLOUD_APIKEY ? modelFor("fast", env, "claude") : null;
+  return [...new Set([env.AI_LEARN_MODEL, claude, modelFor("fast", env)].filter((m): m is string => !!m))];
+}
+
 /** US dollars per million tokens. Check against the provider's pricing page when adding one. */
 type Price = { input: number; cachedInput: number; output: number };
 const prices: Record<string, Price> = {

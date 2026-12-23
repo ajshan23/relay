@@ -1,0 +1,266 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, describe, it } from "node:test";
+
+/*
+ * A business's first day through the API, on the local drill database: starting a reading, its limits,
+ * who may do it, adding what was found to the catalogue, and going live with a clear answer to "who
+ * does she answer?". The queue is a fake: nothing is read and no AI is called.
+ * Run: tsx --test test/start.test.ts (with BETTER_AUTH_SECRET and REDIS_URL set)
+ */
+const DRILL = "postgres://relay:relay@localhost:5544/relay_drill";
+process.env.DATABASE_URL = process.env.ACCESS_TEST_DATABASE_URL ?? DRILL;
+process.env.NODE_ENV = "test";
+process.env.OPENAI_API_KEY ??= "test-key-never-used";
+assert.match(process.env.DATABASE_URL, /localhost|127\.0\.0\.1/, "these tests only run on a local database");
+
+const { newId } = await import("@relay/core");
+const { learnLimits } = await import("@relay/core/learn");
+const { createDb, ensureBuiltInRoles, eq, schema } = await import("@relay/db");
+const { createApp } = await import("../src/app");
+const { createContext } = await import("../src/context");
+const { auth } = await import("../src/modules/auth/auth");
+
+const ctx = createContext();
+const jobs: { name: string; data: unknown }[] = [];
+const fakeQueue = {
+  name: "fake",
+  add: async (name: string, data: unknown) => {
+    jobs.push({ name, data });
+  },
+};
+Object.assign(ctx.queues, { learn: fakeQueue, catalog: fakeQueue, knowledge: fakeQueue });
+const app = createApp(ctx);
+const { db, sql } = createDb(process.env.DATABASE_URL);
+const T = Date.now().toString(36);
+const org = `org_st${T}`;
+const other = `org_so${T}`;
+const branch = `br_st${T}`;
+const otherBranch = `br_so${T}`;
+const PASSWORD = "First-day-test-1234";
+const users: string[] = [];
+let owner = "";
+let viewer = "";
+
+async function signIn(role: "owner" | "member") {
+  const email = `${role}.${T}@firstday.test`;
+  const { user } = await auth.api.signUpEmail({ body: { email, password: PASSWORD, name: role } });
+  users.push(user.id);
+  await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, user.id));
+  await db
+    .insert(schema.member)
+    .values({ id: newId("member"), organizationId: org, userId: user.id, role, createdAt: new Date() });
+  const res = await auth.api.signInEmail({ body: { email, password: PASSWORD }, returnHeaders: true });
+  const cookie = res.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
+  await auth.api.setActiveOrganization({ body: { organizationId: org }, headers: new Headers({ cookie }) });
+  return { cookie, id: user.id };
+}
+
+type Reply = Record<string, unknown> & { error?: string; message?: string };
+async function call(
+  path: string,
+  init: { json?: unknown; body?: FormData; cookie?: string; method?: string } = {},
+) {
+  const res = await app.request(`/api${path}${path.includes("?") ? "&" : "?"}branch=${branch}`, {
+    method: init.method ?? (init.json || init.body ? "POST" : "GET"),
+    headers: {
+      cookie: init.cookie ?? owner,
+      ...(init.json ? { "content-type": "application/json" } : {}),
+    },
+    body: init.json ? JSON.stringify(init.json) : init.body,
+  });
+  return { status: res.status, body: (await res.json()) as Reply };
+}
+const website = (url: string, cookie?: string) =>
+  call("/start/learn", { json: { kind: "website", url }, cookie });
+const finish = (set: Partial<typeof schema.learnRun.$inferInsert> = { status: "ready" }) =>
+  db.update(schema.learnRun).set(set).where(eq(schema.learnRun.branchId, branch));
+
+before(async () => {
+  for (const [id, b] of [
+    [org, branch],
+    [other, otherBranch],
+  ] as const) {
+    await db.insert(schema.organization).values({ id, name: "First day", slug: id, createdAt: new Date() });
+    await db.insert(schema.organizationPlan).values({ organizationId: id, plan: "growth" });
+    await db
+      .insert(schema.branch)
+      .values({ id: b, organizationId: id, name: "Main", slug: "main", timezone: "Asia/Dubai" });
+    await ensureBuiltInRoles(db, id);
+  }
+  owner = (await signIn("owner")).cookie;
+  const v = await signIn("member");
+  viewer = v.cookie;
+  const roles = await db.select().from(schema.role).where(eq(schema.role.organizationId, org));
+  const viewerRole = roles.find((r) => r.builtIn === "viewer");
+  assert.ok(viewerRole);
+  await db.insert(schema.memberGrant).values({
+    id: newId("memberGrant"),
+    organizationId: org,
+    userId: v.id,
+    roleId: viewerRole.id,
+    allBranches: true,
+    allNumbers: true,
+  });
+});
+beforeEach(async () => {
+  jobs.length = 0;
+  await db.delete(schema.learnRun).where(eq(schema.learnRun.organizationId, org));
+  await db.delete(schema.aiAgent).where(eq(schema.aiAgent.organizationId, org));
+  await db.delete(schema.knowledgeSource).where(eq(schema.knowledgeSource.organizationId, org));
+});
+after(async () => {
+  for (const id of [org, other]) await db.delete(schema.organization).where(eq(schema.organization.id, id));
+  for (const id of users) await db.delete(schema.user).where(eq(schema.user.id, id));
+  await sql.end();
+  await ctx.redis.quit().catch(() => {});
+  // The app's own connections would keep this process alive.
+  setTimeout(() => process.exit(), 200).unref();
+});
+
+describe("starting to learn", () => {
+  it("makes the first agent and queues the reading, once", async () => {
+    const r = await website("lumendental.com");
+    assert.equal(r.status, 201);
+    assert.equal(jobs.length, 1);
+    const [run] = await db.select().from(schema.learnRun).where(eq(schema.learnRun.branchId, branch));
+    assert.deepEqual([run?.url, run?.status], ["https://lumendental.com/", "queued"]);
+    const agents = await db.select().from(schema.aiAgent).where(eq(schema.aiAgent.branchId, branch));
+    assert.deepEqual([agents.length, agents[0]?.id, agents[0]?.status], [1, run?.agentId, "draft"]);
+    // A second click while it reads.
+    assert.equal((await website("lumendental.com")).status, 409);
+    await finish();
+    assert.equal((await website("lumendental.com")).status, 201);
+    assert.equal(
+      (await db.select().from(schema.aiAgent).where(eq(schema.aiAgent.branchId, branch))).length,
+      1,
+    );
+  });
+
+  it("refuses what can't be read, in words", async () => {
+    for (const [url, code] of [
+      ["not a site", "bad_address"],
+      ["https://me:pw@lumen.com", "bad_address"],
+      ["instagram.com/lumen", "social_page"],
+    ] as const) {
+      const r = await website(url);
+      assert.deepEqual([r.status, r.body.error], [422, code]);
+      assert.ok(r.body.message);
+    }
+    assert.equal((await call("/start/learn", { json: { kind: "text", text: "hi" } })).status, 422);
+    const form = new FormData();
+    form.append("file", new File(["x"], "virus.exe"));
+    assert.equal((await call("/start/files", { body: form })).status, 415);
+    assert.equal(jobs.length, 0);
+  });
+
+  it("only for people who may teach her", async () => {
+    assert.equal((await website("lumen.com", viewer)).status, 403);
+    assert.equal((await call("/start/stop", { json: {}, cookie: viewer })).status, 403);
+    assert.equal((await call("/start/services", { json: { names: ["x"] }, cookie: viewer })).status, 403);
+    assert.equal((await call("/start", { cookie: "none=1" })).status, 401);
+    const seen = await call("/start", { cookie: viewer });
+    assert.deepEqual([seen.status, seen.body.canManage], [200, false]);
+  });
+
+  it("stays inside the business", async () => {
+    const res = await app.request(`/api/start?branch=${otherBranch}`, { headers: { cookie: owner } });
+    assert.ok([403, 404].includes(res.status));
+  });
+
+  it("has a daily limit", async () => {
+    await db.insert(schema.learnRun).values(
+      Array.from({ length: learnLimits.runsPerDay }, () => ({
+        id: newId("learnRun"),
+        organizationId: org,
+        branchId: branch,
+        kind: "website" as const,
+        status: "ready" as const,
+      })),
+    );
+    assert.equal((await website("lumen.com")).status, 429);
+  });
+
+  it("ends a reading that was lost, so another can start", async () => {
+    await website("lumen.com");
+    await finish({ updatedAt: new Date(Date.now() - 10 * 60_000) });
+    const s = await call("/start");
+    assert.equal((s.body.run as { status: string }).status, "failed");
+    assert.equal((await website("lumen.com")).status, 201);
+  });
+
+  it("keeps what she knew when a later try fails", async () => {
+    await website("lumen.com");
+    await finish({ status: "ready", facts: { summary: "A clinic" } as never });
+    await website("other.com");
+    await db
+      .update(schema.learnRun)
+      .set({ status: "failed", errorCode: "blocked" })
+      .where(eq(schema.learnRun.url, "https://other.com/"));
+    const { body } = await call("/start");
+    assert.equal((body.run as { errorCode: string }).errorCode, "blocked");
+    assert.equal((body.before as { facts: { summary: string } }).facts.summary, "A clinic");
+  });
+});
+
+describe("adding what was found to the catalogue", () => {
+  it("adds the picked ones once, and never a 'from' price as an exact one", async () => {
+    await website("lumen.com");
+    const service = { currency: "AED", durationMinutes: null, source: null };
+    await finish({
+      status: "ready",
+      facts: {
+        summary: "",
+        sells: "service",
+        job: "front_desk",
+        hours: [],
+        hoursText: null,
+        address: null,
+        phone: null,
+        questions: [],
+        missing: [],
+        tried: true,
+        services: [
+          { ...service, name: "Cleaning", price: 250, priceText: "AED 250", durationMinutes: 30 },
+          { ...service, name: "Implant", price: null, priceText: "from AED 1,905" },
+          { ...service, name: "Whitening", price: 900, priceText: null },
+        ],
+      },
+    });
+    const names = ["Cleaning", "Implant", "Not found by anyone"];
+    assert.deepEqual((await call("/start/services", { json: { names } })).body, { added: 2 });
+    assert.deepEqual((await call("/start/services", { json: { names } })).body, { added: 0 });
+    const items = await db.select().from(schema.catalogItem).where(eq(schema.catalogItem.branchId, branch));
+    const variants = await db
+      .select()
+      .from(schema.catalogVariant)
+      .where(eq(schema.catalogVariant.branchId, branch));
+    const priceOf = (title: string) => {
+      const item = items.find((i) => i.title === title);
+      const v = variants.find((x) => x.itemId === item?.id);
+      return [v?.priceMinor, v?.currency, v?.durationMinutes, v?.bookable, item?.description];
+    };
+    assert.equal(items.length, 2);
+    assert.deepEqual(priceOf("Cleaning"), [25_000, "AED", 30, false, ""]);
+    assert.deepEqual(priceOf("Implant"), [null, "AED", null, false, "Price: from AED 1,905"]);
+  });
+});
+
+describe("going live", () => {
+  it("saves who she answers together with going live", async () => {
+    await website("lumen.com");
+    const [agent] = await db.select().from(schema.aiAgent).where(eq(schema.aiAgent.branchId, branch));
+    assert.ok(agent);
+    await db.update(schema.aiAgent).set({ role: "Front desk" }).where(eq(schema.aiAgent.id, agent.id));
+    const r = await call(`/agents/${agent.id}/status`, { json: { status: "live", answerUnclaimed: true } });
+    const saved = r.body.agent as { status: string; answerUnclaimed: boolean };
+    assert.deepEqual([saved.status, saved.answerUnclaimed], ["live", true]);
+    // Pausing leaves the choice as it was; so does an older screen that doesn't send it.
+    const p = await call(`/agents/${agent.id}/status`, { json: { status: "paused" } });
+    assert.equal((p.body.agent as { answerUnclaimed: boolean }).answerUnclaimed, true);
+    const { body } = await call("/start");
+    assert.ok((body.steps as Record<string, string>).live);
+  });
+});

@@ -67,6 +67,7 @@ export const idPrefixes = {
   catalogImport: "cim",
   call: "call",
   aiCreditLedger: "cl",
+  learnRun: "lrn",
 } as const;
 
 export type IdKind = keyof typeof idPrefixes;

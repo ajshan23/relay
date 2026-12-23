@@ -7,8 +7,10 @@ import {
   createModelCaller,
   createPhotoDescriber,
   createSpeaker,
+  createTextPhotoReader,
   createTranscriber,
   defaultMonthlyCredits,
+  learnModels,
   modelFor,
   speechConfigured,
 } from "@relay/agent";
@@ -30,7 +32,9 @@ import { watchJobs } from "@relay/errors/jobs";
 import { flushErrors } from "@relay/errors/node";
 import { type Job, Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
+import { createQuestionAsker } from "./agent/check-answers";
 import { createKnowledgeProcessor, type KnowledgeJob } from "./agent/knowledge";
+import { createLearnProcessor, type LearnJob } from "./agent/learn";
 import { createPhotoReader } from "./agent/photos";
 import { createVoiceListener } from "./agent/voice";
 import { createAutomations } from "./automations/runtime";
@@ -150,18 +154,42 @@ const stopBookingReminders = createBookingReminders({
 console.log(aiConfigured(config) ? "AI agent ready" : "AI agent off (no OPENAI_API_KEY)");
 
 /* AI agent knowledge: read, cut into pieces and embed each source the business adds. */
-const knowledge = new Worker<KnowledgeJob>(
-  queues.knowledge,
-  createKnowledgeProcessor({
-    db: background,
-    storage: fileStorage(),
-    embed: aiConfigured(config) ? createEmbedder(config) : null,
-  }),
-  { connection, concurrency: 2 },
-);
+const indexKnowledge = createKnowledgeProcessor({
+  db: background,
+  storage: fileStorage(),
+  embed: aiConfigured(config) ? createEmbedder(config) : null,
+  readPhoto: aiConfigured(config) ? createTextPhotoReader(config) : null,
+});
+const knowledge = new Worker<KnowledgeJob>(queues.knowledge, (job) => indexKnowledge(job).then(() => {}), {
+  connection,
+  concurrency: 2,
+});
 watchJobs(knowledge, {
   area: "agent knowledge",
   about: (d: KnowledgeJob) => ({ ids: { sourceId: d.sourceId } }),
+});
+
+/* Getting to know a business from its website, files or notes. A few at once: people wait for these. */
+const learn = new Worker<LearnJob>(
+  queues.learn,
+  createLearnProcessor({
+    db: background,
+    callModel: aiConfigured(config) ? createModelCaller(config) : null,
+    models: learnModels(process.env),
+    index: indexKnowledge,
+    ask: aiConfigured(config)
+      ? createQuestionAsker({
+          db: background,
+          callModel: createModelCaller(config),
+          embed: createEmbedder(config),
+        })
+      : null,
+  }),
+  { connection, concurrency: 3 },
+);
+watchJobs(learn, {
+  area: "getting to know a business",
+  about: (d: LearnJob) => ({ ids: { runId: d.runId } }),
 });
 
 /* The catalogue: embed changed items (a branch at a time, batched) so Mira finds them by meaning. */
@@ -615,6 +643,7 @@ const health = createServer((_req, res) => {
           previews: previews.isRunning(),
           broadcasts: broadcasts.isRunning(),
           knowledge: knowledge.isRunning(),
+          learn: learn.isRunning(),
         },
         automations: { busy: automationWorker.busy, ...automationWorker.stats },
       }),
@@ -649,6 +678,7 @@ async function shutdown() {
     previews.close(),
     broadcasts.close(),
     knowledge.close(),
+    learn.close(),
     broadcastsQueue.close(),
     bulkQueue.close(),
     previewQueue.close(),

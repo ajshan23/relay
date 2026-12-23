@@ -39,6 +39,11 @@ export const queues = {
   /** AI agent knowledge: "index" one source (job id index_<source id>_<revision>), one business at a time. */
   knowledge: "knowledge",
   /**
+   * Getting to know a business: "learn" reads its website, files or notes and works out the facts the
+   * AI agent starts with (job id the learn run's id).
+   */
+  learn: "learn",
+  /**
    * The catalogue: "embed" a branch's changed items (job id embed_<branch>_<10 s slot>), "import" an
    * Excel/CSV file (job id the import id).
    */

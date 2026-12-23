@@ -12,7 +12,7 @@ import {
   subscribeApp,
 } from "@relay/channels";
 import { decryptSecretJson, encryptSecret } from "@relay/core";
-import { and, eq, schema, sql } from "@relay/db";
+import { and, eq, reachedStep, schema, sql } from "@relay/db";
 import { z } from "zod";
 import { metaGraph } from "../../channels";
 import type { AppContext } from "../../context";
@@ -397,6 +397,11 @@ export async function finishSetup(
     .update(ca)
     .set({ status: "active", statusReason: null, updatedAt: new Date() })
     .where(eq(ca.id, channelId));
+  await ctx.db
+    .select({ organizationId: ca.organizationId })
+    .from(ca)
+    .where(eq(ca.id, channelId))
+    .then(([ch]) => (ch ? reachedStep(ctx.db, ch.organizationId, "whatsapp_connected") : undefined));
 
   // Follow-ups: import its approved templates; coexistence asks for contacts and history.
   await enqueue(

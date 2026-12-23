@@ -20,6 +20,7 @@
     "./bookings": "./src/bookings.ts",
     "./google-calendar": "./src/google-calendar.ts",
     "./google-tasks": "./src/google-tasks.ts",
+    "./learn": "./src/learn.ts",
     "./net": "./src/net.ts",
     "./permissions": "./src/permissions.ts",
     "./plans": "./src/plans.ts",

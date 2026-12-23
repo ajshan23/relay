@@ -93,6 +93,7 @@ import {
   ne,
   openFollowUps,
   planOf,
+  reachedStep,
   recordAiUsage,
   saveBookingGuests,
   schema,
@@ -375,7 +376,10 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         await ctx.step("release chat", () => release(input.conversationId, ctx.runId));
         throw err;
       }
-      await ctx.step("release chat", () => release(input.conversationId, ctx.runId));
+      await ctx.step("release chat", async () => {
+        await release(input.conversationId, ctx.runId);
+        if (turns > 0) await reachedStep(db, input.organizationId, "first_customer");
+      });
       return { ended, turns };
     },
   );

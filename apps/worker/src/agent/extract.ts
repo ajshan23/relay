@@ -10,7 +10,11 @@ const safeFetch = publicFetch();
  */
 
 const MAX_PAGE_BYTES = 3 * 1024 * 1024;
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 15_000;
+
+/** How we introduce ourselves to websites (and the name their robots.txt can address us by). */
+export const botAgent = "RelayKnowledgeBot/1.0";
 
 export async function fileText(
   bytes: Uint8Array,
@@ -36,28 +40,67 @@ export async function fileText(
 
 export { assertPublicUrl, isPrivateAddress };
 
-/** Fetches one public page and returns its title and readable text. */
-export async function pageText(raw: string): Promise<{ title: string; text: string }> {
+/** A page couldn't be fetched, and why. `status` is what the site answered, when it did. */
+export class PageError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null = null,
+  ) {
+    super(message);
+  }
+}
+
+export type FetchedPage = { url: URL } & (
+  | { kind: "html" | "text"; body: string }
+  | { kind: "pdf"; bytes: Uint8Array }
+);
+
+/** Fetches one public address: a web page, plain text or a PDF. Redirects are followed and checked. */
+export async function fetchPage(raw: string, opts: { signal?: AbortSignal } = {}): Promise<FetchedPage> {
   let url = await assertPublicUrl(raw);
-  for (let hop = 0; hop < 4; hop++) {
+  for (let hop = 0; hop < 5; hop++) {
+    const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
     const res = await safeFetch(url, {
       redirect: "manual",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      headers: { "user-agent": "RelayKnowledgeBot/1.0", accept: "text/html,text/plain;q=0.9" },
+      signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
+      headers: { "user-agent": botAgent, accept: "text/html,application/pdf;q=0.9,text/plain;q=0.9" },
     });
     if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
+      await res.body?.cancel().catch(() => {});
       url = await assertPublicUrl(new URL(res.headers.get("location") as string, url).toString());
       continue;
     }
-    if (!res.ok) throw new Error(`The page answered ${res.status}.`);
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new PageError(`The page answered ${res.status}.`, res.status);
+    }
     const type = res.headers.get("content-type") ?? "";
-    if (!/text\/html|text\/plain|application\/xhtml/.test(type))
-      throw new Error("That address isn't a web page.");
-    const body = await readCapped(res);
-    if (type.includes("text/plain")) return { title: url.hostname, text: body };
-    return htmlToText(body, url.hostname);
+    if (/application\/pdf/.test(type))
+      return { url, kind: "pdf", bytes: await readBytes(res, MAX_PDF_BYTES) };
+    if (!/text\/html|text\/plain|application\/xhtml/.test(type)) {
+      await res.body?.cancel().catch(() => {});
+      throw new PageError("That address isn't a web page.");
+    }
+    const body = decodePage(await readBytes(res, MAX_PAGE_BYTES), type);
+    return { url, kind: type.includes("text/plain") ? "text" : "html", body };
   }
-  throw new Error("The page redirected too many times.");
+  throw new PageError("The page redirected too many times.");
+}
+
+/** Fetches one public page and returns its title and readable text. */
+export async function pageText(raw: string): Promise<{ title: string; text: string }> {
+  return textOfPage(await fetchPage(raw));
+}
+
+/** The title and readable text of a fetched page or PDF. */
+export async function textOfPage(page: FetchedPage): Promise<{ title: string; text: string }> {
+  if (page.kind === "pdf")
+    return {
+      title: decodeURIComponent(page.url.pathname.split("/").pop() ?? "").replace(/\.pdf$/i, "") || "PDF",
+      text: await fileText(page.bytes, "application/pdf", null),
+    };
+  if (page.kind === "text") return { title: page.url.hostname, text: page.body };
+  return htmlToText(page.body, page.url.hostname);
 }
 
 /**
@@ -104,50 +147,130 @@ export async function fetchPublicFile(
   throw new Error("The link redirected too many times.");
 }
 
-async function readCapped(res: Response): Promise<string> {
+/** Reads at most `max` bytes; the rest of a longer page is left. */
+async function readBytes(res: Response, max: number): Promise<Uint8Array> {
   const reader = res.body?.getReader();
-  if (!reader) return "";
+  if (!reader) return new Uint8Array();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_PAGE_BYTES) {
+    if (size > max) {
       await reader.cancel();
       break;
     }
     chunks.push(value);
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+/** The page's characters, by the encoding it says it uses (older sites aren't always UTF-8). */
+function decodePage(bytes: Uint8Array, contentType: string): string {
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 2048));
+  const name =
+    /charset=["']?([\w-]+)/i.exec(contentType)?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1];
+  try {
+    return new TextDecoder(name || "utf-8").decode(bytes);
+  } catch {
+    return new TextDecoder().decode(bytes);
+  }
 }
 
 const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
+/*
+ * Reading HTML from anyone's site: every search below moves forward through the page once, so a page
+ * built to be slow (thousands of tags that never close) takes no longer than any other of its size.
+ */
+
 /** Readable text from HTML: no scripts, styles or navigation chrome, blocks on their own lines. */
 export function htmlToText(html: string, fallbackTitle = ""): { title: string; text: string } {
-  const title = decode(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "") || fallbackTitle;
+  const title = decode(/<title[^<>]*>([^<]{0,500})/i.exec(html)?.[1]?.trim() ?? "") || fallbackTitle;
+  return { title, text: tagsToText(cut(withoutCode(html), ["nav", "footer"])) };
+}
+
+/** The words in a page's footers, where opening hours, address and phone usually are. */
+export function footerText(html: string): string {
+  const page = withoutCode(html);
+  return tagsToText(
+    blocks(page, "footer")
+      .map(([from, to]) => page.slice(from, to))
+      .join("\n"),
+  );
+}
+
+/** Where each `<tag …>…</tag>` starts and ends. One that never closes ends the search. */
+function blocks(html: string, tag: string): [number, number][] {
+  const open = tag === "!--" ? /<!--/g : new RegExp(`<${tag}\\b`, "gi");
+  const close = tag === "!--" ? /-->/g : new RegExp(`</${tag}\\s*>`, "gi");
+  const out: [number, number][] = [];
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    close.lastIndex = m.index;
+    const end = close.exec(html);
+    if (!end) break;
+    const to = end.index + end[0].length;
+    out.push([m.index, to]);
+    open.lastIndex = to;
+  }
+  return out;
+}
+
+function cut(html: string, tags: string[]): string {
+  let out = html;
+  for (const tag of tags) {
+    const found = blocks(out, tag);
+    if (!found.length) continue;
+    const kept: string[] = [];
+    let at = 0;
+    for (const [from, to] of found) {
+      kept.push(out.slice(at, from));
+      at = to;
+    }
+    kept.push(out.slice(at));
+    out = kept.join(" ");
+  }
+  return out;
+}
+
+/** The page without anything that isn't words on it. */
+export const withoutCode = (html: string) =>
+  cut(html, ["!--", "script", "style", "noscript", "svg", "template", "iframe", "head"]);
+
+function tagsToText(html: string): string {
   const body = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript|svg|template|iframe|head)\b[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<(nav|footer)\b[\s\S]*?<\/\1>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|section|article|li|tr|h[1-6]|ul|ol|table|header|main)>/gi, "\n")
-    .replace(/<li\b[^>]*>/gi, "\n- ")
-    .replace(/<[^>]+>/g, " ");
-  const text = decode(body)
+    .replace(
+      /<\/(p|div|section|article|li|tr|dt|dd|h[1-6]|ul|ol|dl|table|header|footer|address|main)>/gi,
+      "\n",
+    )
+    .replace(/<li\b[^<>]*>/gi, "\n- ")
+    .replace(/<[^<>]+>/g, " ");
+  return decode(body)
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter(Boolean)
     .join("\n");
-  return { title, text };
 }
 
-function decode(s: string): string {
+/** The contents of a page's `<script type="application/ld+json">` blocks. */
+export function structuredData(html: string): string[] {
+  return blocks(html, "script").flatMap(([from, to]) => {
+    const start = html.slice(from, from + 500);
+    const gt = start.indexOf(">");
+    if (gt < 0 || !/application\/ld\+json/i.test(start.slice(0, gt))) return [];
+    const inner = html.slice(from + gt + 1, to);
+    return [inner.slice(0, inner.lastIndexOf("</"))];
+  });
+}
+
+/** HTML's character codes as characters. */
+export function decode(s: string): string {
   return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, code: string) => {
     if (code[0] === "#") {
       const n = code[1]?.toLowerCase() === "x" ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1));
-      return Number.isFinite(n) ? String.fromCodePoint(n) : m;
+      return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
     }
     return entities[code.toLowerCase()] ?? m;
   });

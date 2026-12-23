@@ -130,8 +130,8 @@ export function useAgentActions() {
       onSuccess: refresh,
     }),
     setStatus: useMutation({
-      mutationFn: ({ id, status }: { id: string; status: AgentStatus }) =>
-        api<{ agent: Agent }>(inBranch(`/agents/${id}/status`, branch), { method: "POST", json: { status } }),
+      mutationFn: ({ id, ...json }: { id: string; status: AgentStatus; answerUnclaimed?: boolean }) =>
+        api<{ agent: Agent }>(inBranch(`/agents/${id}/status`, branch), { method: "POST", json }),
       onSuccess: refresh,
     }),
     remove: useMutation({
@@ -176,7 +176,10 @@ export function useKnowledgeActions() {
   return {
     add: useMutation({
       mutationFn: (body: NewKnowledge) =>
-        api(inBranch("/agents/knowledge", branch), { method: "POST", json: body }),
+        api<{ source: KnowledgeSource }>(inBranch("/agents/knowledge", branch), {
+          method: "POST",
+          json: body,
+        }),
       onSuccess: refresh,
     }),
     upload: useMutation({

@@ -337,6 +337,13 @@
       "when": 1798025033646,
       "tag": "0047_chat_state",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798028882579,
+      "tag": "0048_first_day",
+      "breakpoints": true
     }
   ]
 }

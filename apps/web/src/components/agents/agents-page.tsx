@@ -8,6 +8,7 @@ import { Tag } from "@relay/ui/components/tag";
 import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
 import { Skeleton } from "@relay/ui/ui/skeleton";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { BookingsView } from "@/components/bookings/bookings-view";
 import { BookingSettingsView } from "@/components/bookings/settings-view";
@@ -18,9 +19,10 @@ import { TypesView } from "@/components/catalog/types-view";
 import { ApiError } from "@/lib/api";
 import { AgentSwitcher, useSelectedAgent } from "./agent-switcher";
 import { GoLiveView } from "./go-live";
+import { useGoLive } from "./go-live-dialog";
 import { ImproveView } from "./improve";
 import { KnowledgeView } from "./knowledge";
-import { type Agent, useAgentActions, useAgents } from "./queries";
+import { type Agent, type AgentsOverview, useAgentActions, useAgents } from "./queries";
 import { TeachView } from "./teach";
 import { ToolsView } from "./tools";
 import { TryView } from "./try";
@@ -151,7 +153,7 @@ export function AgentsPage() {
                 <span className="font-medium text-foreground">{head.title}:</span> {head.description}
               </p>
             </div>
-            {q.data.canManage ? <LiveButton agent={agent} /> : null}
+            {q.data.canManage ? <LiveButton agent={agent} overview={q.data} /> : null}
           </header>
           {!q.data.aiReady ? (
             <Panel className="flex items-start gap-3 border-warning bg-warning-soft text-[13px]">
@@ -187,33 +189,22 @@ export function AgentsPage() {
 }
 
 /** Pause or go live from any view, not only on the Go live page. */
-function LiveButton({ agent }: { agent: Agent }) {
-  const { setStatus } = useAgentActions();
+function LiveButton({ agent, overview }: { agent: Agent; overview: AgentsOverview }) {
+  const { ask, pause, dialog, busy } = useGoLive(agent, overview);
   const live = agent.status === "live";
   return (
-    <Button
-      variant={live ? "outline" : "default"}
-      size="sm"
-      disabled={setStatus.isPending}
-      onClick={() =>
-        setStatus.mutate(
-          { id: agent.id, status: live ? "paused" : "live" },
-          {
-            onSuccess: () =>
-              live
-                ? notify.success(`${agent.name} is paused`, {
-                    description:
-                      "It stops answering new messages. Chats it's in now go back to your team on their next message.",
-                  })
-                : notify.success(`${agent.name} is live`),
-            onError: (err) => notify.error(live ? "Not paused" : "Not live", { description: errorText(err) }),
-          },
-        )
-      }
-    >
-      <Icon name={live ? "pause" : "play"} />
-      {live ? "Pause" : "Go live"}
-    </Button>
+    <>
+      <Button
+        variant={live ? "outline" : "default"}
+        size="sm"
+        disabled={busy}
+        onClick={() => (live ? pause() : ask())}
+      >
+        <Icon name={live ? "pause" : "play"} />
+        {live ? "Pause" : "Go live"}
+      </Button>
+      {dialog}
+    </>
   );
 }
 
@@ -240,9 +231,23 @@ function SetUpAgent({
         <h1 className="text-2xl font-semibold tracking-tight">Meet Mira, your AI agent</h1>
         <p className="text-sm text-muted-foreground">
           Mira answers your customers on WhatsApp from what you teach her, and hands the chat to your team
-          when a person is needed. Pick what she should do first; you can change everything later.
+          when a person is needed.
         </p>
       </div>
+      {canManage ? (
+        <div className="flex flex-col items-center gap-2">
+          <Button asChild size="lg">
+            <Link href="/start">
+              <Icon name="sparkles" />
+              Let Mira learn my business
+            </Link>
+          </Button>
+          <p className="text-[13px] text-muted-foreground">
+            She reads your website or price list and is ready to try in about a minute.
+          </p>
+        </div>
+      ) : null}
+      {canManage ? <p className="text-sm font-medium">Or start with a job and teach her yourself</p> : null}
       {canManage ? (
         <div className="grid w-full max-w-3xl gap-3 sm:grid-cols-3">
           {starters.map((s) => (

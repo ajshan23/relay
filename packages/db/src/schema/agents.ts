@@ -1,4 +1,5 @@
 import type { HttpToolConfig, McpToolConfig } from "@relay/core/agent-tools";
+import type { BusinessFacts, LearnItem, LearnKind, StartStep } from "@relay/core/learn";
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -8,6 +9,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -193,6 +195,8 @@ export const aiUsageKind = pgEnum("ai_usage_kind", [
   "summary",
   /** A voice call the agent answered (realtime speech in and out). */
   "realtime",
+  /** Reading a business's website or files to work out the facts the agent starts with. */
+  "learn",
 ]);
 
 /** One model call: tokens, cost and credits. Unique per step so a replayed step is never counted twice. */
@@ -260,6 +264,65 @@ export const aiCreditLedger = pgTable(
       .on(t.organizationId, t.month)
       .where(sql`${t.kind} = 'overage'`),
   ],
+);
+
+export const learnStatus = pgEnum("learn_status", ["queued", "reading", "thinking", "ready", "failed"]);
+
+/**
+ * Getting to know a business in one go: its website, files or notes are read, saved as knowledge, and
+ * turned into facts (services, prices, hours) the agent starts with. The row is what the first-day
+ * screen shows while it happens, and what it goes back to afterwards.
+ */
+export const learnRun = pgTable(
+  "learn_run",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    branchId: text("branch_id")
+      .notNull()
+      .references(() => branch.id, { onDelete: "cascade" }),
+    /** The agent to set up from what is learned (its job is only written when it has none yet). */
+    agentId: text("agent_id").references(() => aiAgent.id, { onDelete: "set null" }),
+    kind: text("kind").$type<LearnKind>().notNull(),
+    /** website: the address given. */
+    url: text("url"),
+    status: learnStatus("status").notNull().default("queued"),
+    /** What is being read, in order. */
+    items: jsonb("items").$type<LearnItem[]>().notNull().default([]),
+    facts: jsonb("facts").$type<BusinessFacts>(),
+    /** The "Business facts" note as this run wrote it, so a later run never overwrites an edited one. */
+    factsText: text("facts_text"),
+    /** Why it failed: a code the screen has words for, and those words. */
+    errorCode: text("error_code"),
+    error: text("error"),
+    createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    finishedAt: timestamp("finished_at"),
+  },
+  (t) => [
+    index("learn_run_branch_idx").on(t.branchId, t.createdAt),
+    index("learn_run_org_idx").on(t.organizationId, t.createdAt),
+    // One at a time per branch.
+    uniqueIndex("learn_run_active_uidx")
+      .on(t.branchId)
+      .where(sql`${t.status} in ('queued', 'reading', 'thinking')`),
+  ],
+);
+
+/** When a business first reached each step of its first day (once each). */
+export const startMilestone = pgTable(
+  "start_milestone",
+  {
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    step: text("step").$type<StartStep>().notNull(),
+    at: timestamp("at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.step] })],
 );
 
 /** A question the agent could not answer from what it knows; "Improve" turns these into answers. */

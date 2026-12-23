@@ -30,6 +30,7 @@ import { insightsRoutes } from "./modules/insights/routes";
 import { meRoutes } from "./modules/me/routes";
 import { quickReplyRoutes } from "./modules/quick-replies/routes";
 import { settingsRoutes } from "./modules/settings/routes";
+import { startRoutes } from "./modules/start/routes";
 import { roleRoutes, teamRoutes } from "./modules/team/routes";
 import { templateRoutes } from "./modules/templates/routes";
 import { unsubscribeRoutes } from "./modules/unsubscribe/routes";
@@ -100,6 +101,7 @@ export function createApp(ctx: AppContext) {
   app.route("/api/broadcasts", broadcastRoutes(ctx));
   app.route("/api/automations", automationRoutes(ctx));
   app.route("/api/agents", agentRoutes(ctx));
+  app.route("/api/start", startRoutes(ctx));
   // Google sends managers back here without ?branch=, so before the branch-scoped routes.
   app.route("/api/bookings/google/callback", googleCallbackRoutes(ctx));
   app.route("/api/bookings", bookingRoutes(ctx));

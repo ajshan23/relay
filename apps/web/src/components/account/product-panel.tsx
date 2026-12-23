@@ -41,7 +41,7 @@ export function ProductPanel({ variant = "product" }: { variant?: "product" | "o
             >
               <h2 className="max-w-[520px] text-[28px] leading-[34px] font-semibold tracking-[-0.03em] text-balance xl:text-[34px] xl:leading-[40px]">
                 {variant === "onboarding" && i === 0
-                  ? "Mira starts answering once WhatsApp is connected."
+                  ? "In a minute, ask Mira anything about your business."
                   : slide.title}
               </h2>
               <p className="max-w-[470px] text-[15px] leading-6 text-pretty text-white/70">{slide.body}</p>

@@ -36,6 +36,7 @@ export function createContext() {
   const previewsQueue = new Queue(queues.previews, { connection });
   const onboardingQueue = new Queue(queues.onboarding, { connection });
   const knowledgeQueue = new Queue(queues.knowledge, { connection });
+  const learnQueue = new Queue(queues.learn, { connection });
   const catalogQueue = new Queue(queues.catalog, { connection });
   const catalogMediaQueue = new Queue(queues.catalogMedia, { connection });
   const calendarQueue = new Queue(queues.calendar, { connection });
@@ -59,6 +60,7 @@ export function createContext() {
       previews: previewsQueue,
       onboarding: onboardingQueue,
       knowledge: knowledgeQueue,
+      learn: learnQueue,
       calendar: calendarQueue,
       catalog: catalogQueue,
       catalogMedia: catalogMediaQueue,
@@ -74,6 +76,7 @@ export function createContext() {
         previewsQueue.close(),
         onboardingQueue.close(),
         knowledgeQueue.close(),
+        learnQueue.close(),
         calendarQueue.close(),
       ]);
       redis.disconnect();

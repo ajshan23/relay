@@ -6,6 +6,7 @@ export * from "./connect";
 export * from "./custom";
 export * from "./human";
 export * from "./knowledge";
+export * from "./learn";
 export * from "./loop";
 export * from "./models";
 export * from "./prompt";

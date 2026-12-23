@@ -1,6 +1,14 @@
-import { chunkText, costMicros, type Embedder, estimateTokens, qaChunk } from "@relay/agent";
+import {
+  chunkText,
+  costMicros,
+  type Embedder,
+  estimateTokens,
+  qaChunk,
+  type TextPhotoReader,
+} from "@relay/agent";
 import { type FileStorage, newId } from "@relay/core";
 import { type createDb, eq, recordAiUsage, schema } from "@relay/db";
+import sharp from "sharp";
 import { fileText, pageText } from "./extract";
 
 /*
@@ -15,21 +23,37 @@ export type KnowledgeJob = { sourceId: string; revision: number };
 const MAX_CHUNKS = 400;
 const EMBED_BATCH = 64;
 
-export function createKnowledgeProcessor(deps: { db: Db; storage: FileStorage; embed: Embedder | null }) {
+type Read = { text: string; title: string };
+type Source = typeof schema.knowledgeSource.$inferSelect;
+
+/**
+ * Indexes one source and returns what it read, or null when it failed (the reason is on the source) or
+ * was edited meanwhile. `already` is the text when the caller has just read it (a whole website).
+ */
+export type KnowledgeProcessor = (job: { data: KnowledgeJob }, already?: Read) => Promise<Read | null>;
+
+export function createKnowledgeProcessor(deps: {
+  db: Db;
+  storage: FileStorage;
+  embed: Embedder | null;
+  /** Reads photos of price lists and menus; without it they can't be used. */
+  readPhoto?: TextPhotoReader | null;
+}): KnowledgeProcessor {
   const { db } = deps;
-  return async (job: { data: KnowledgeJob }) => {
+  return async (job, already) => {
     const { sourceId, revision } = job.data;
     const [source] = await db
       .select()
       .from(schema.knowledgeSource)
       .where(eq(schema.knowledgeSource.id, sourceId));
-    if (!source || source.revision !== revision) return;
+    if (!source || source.revision !== revision) return null;
     await db
       .update(schema.knowledgeSource)
       .set({ status: "indexing", error: null })
       .where(eq(schema.knowledgeSource.id, sourceId));
     try {
-      const { text, title } = await sourceText(source, deps.storage, db);
+      const read = already ?? (await sourceText(source, deps, revision));
+      const { text, title } = read;
       const pieces = source.kind === "qa" ? [text] : chunkText(text);
       if (!pieces.length) throw new Error("There's no readable text in it.");
       if (pieces.length > MAX_CHUNKS)
@@ -89,21 +113,23 @@ export function createKnowledgeProcessor(deps: { db: Db; storage: FileStorage; e
           })
           .where(eq(schema.knowledgeSource.id, sourceId));
       });
+      return read;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       await db
         .update(schema.knowledgeSource)
         .set({ status: "failed", error: message.slice(0, 300) })
         .where(eq(schema.knowledgeSource.id, sourceId));
+      return null;
     }
   };
 }
 
 async function sourceText(
-  source: typeof schema.knowledgeSource.$inferSelect,
-  storage: FileStorage,
-  db: Db,
-): Promise<{ text: string; title: string }> {
+  source: Source,
+  deps: { db: Db; storage: FileStorage; readPhoto?: TextPhotoReader | null },
+  revision: number,
+): Promise<Read> {
   switch (source.kind) {
     case "text":
       return { text: source.body ?? "", title: source.title };
@@ -115,10 +141,53 @@ async function sourceText(
     }
     case "file": {
       if (!source.fileId) throw new Error("The file is missing.");
-      const [file] = await db.select().from(schema.storedFile).where(eq(schema.storedFile.id, source.fileId));
+      const [file] = await deps.db
+        .select()
+        .from(schema.storedFile)
+        .where(eq(schema.storedFile.id, source.fileId));
       if (!file) throw new Error("The file is missing.");
-      const bytes = await storage.get(file.storageKey);
+      const bytes = await deps.storage.get(file.storageKey);
+      if (file.mimeType?.startsWith("image/"))
+        return { text: await photoText(source, deps, bytes, revision), title: source.title };
       return { text: await fileText(bytes, file.mimeType, source.fileName), title: source.title };
     }
   }
+}
+
+/** The words in a photo of a price list or menu. */
+async function photoText(
+  source: Source,
+  deps: { db: Db; readPhoto?: TextPhotoReader | null },
+  bytes: Uint8Array,
+  revision: number,
+): Promise<string> {
+  if (!deps.readPhoto) throw new Error("Photos can't be read here yet. Use a PDF, Word or text file.");
+  let jpeg: Uint8Array;
+  try {
+    jpeg = new Uint8Array(
+      await sharp(bytes)
+        .rotate()
+        .resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true })
+        .flatten({ background: "#ffffff" })
+        .jpeg({ quality: 88 })
+        .toBuffer(),
+    );
+  } catch {
+    throw new Error("That photo couldn't be opened. Try another one.");
+  }
+  const r = await deps.readPhoto(jpeg);
+  await recordAiUsage(deps.db, {
+    id: newId("aiUsage"),
+    organizationId: source.organizationId,
+    branchId: source.branchId,
+    stepKey: `photo:${source.id}:${revision}`,
+    kind: "learn",
+    model: r.model,
+    inputTokens: r.usage.inputTokens,
+    cachedTokens: r.usage.cachedTokens,
+    outputTokens: r.usage.outputTokens,
+    costMicros: r.costMicros,
+  });
+  if (!r.text) throw new Error("There are no words to read in that photo.");
+  return r.text;
 }
