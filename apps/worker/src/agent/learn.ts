@@ -357,10 +357,15 @@ export function createLearnProcessor(deps: LearnDeps) {
 
     const services = await listing;
     facts.services =
-      addFacts(before, {
-        ...facts,
-        services: services ? checkServices(services, pages, settings?.catalog?.currency ?? null) : [],
-      }).services ?? [];
+      addFacts(
+        before,
+        {
+          ...facts,
+          services: services ? checkServices(services, pages, settings?.catalog?.currency ?? null) : [],
+        },
+        // When the price list couldn't be worked out, what was known stays.
+        new Set(services ? pages.map((p) => p.url ?? p.title) : []),
+      ).services ?? [];
     note = await keepNote(run, factsNote(businessName, facts), note);
     await save(run, { facts, factsText: note });
   }

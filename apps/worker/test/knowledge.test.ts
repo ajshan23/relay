@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { searchTerms } from "@relay/agent";
+import { factsTitle } from "@relay/core/learn";
 import { createDb, eq, schema, searchKnowledge } from "@relay/db";
 import { htmlToText, isPrivateAddress, pageText } from "../src/agent/extract";
 import { createKnowledgeProcessor } from "../src/agent/knowledge";
@@ -103,6 +104,25 @@ describe("knowledge", () => {
     assert.ok(embedCalls >= 2);
     const usage = await db.select().from(schema.aiUsage).where(eq(schema.aiUsage.organizationId, org));
     assert.ok(usage.length >= 2 && usage.every((u) => u.kind === "embed" && u.credits === 0));
+  });
+
+  it("always brings the Business facts note when it is about the question, however many pages say more", async () => {
+    for (let i = 0; i < 8; i++)
+      await addSource({
+        id: `ks_p${i}${T}`,
+        title: `Page ${i}`,
+        body: `Growth plan cost: see plan ${i}. Growth plan.`,
+      });
+    await addSource({
+      id: `ks_f${T}`,
+      title: factsTitle,
+      body: "A software company in Kochi. Phone 0484 123. Growth plan: $79 a month, or $55 a month billed yearly.",
+    });
+    const hits = await search("growth plan cost");
+    assert.equal(hits[0]?.title, factsTitle);
+    // On top of the usual five, and only once.
+    assert.deepEqual([hits.length, hits.filter((h) => h.title === factsTitle).length], [6, 1]);
+    assert.ok(!(await search("basement parking")).some((h) => h.title === factsTitle));
   });
 
   it("finds Hindi and Arabic text", async () => {

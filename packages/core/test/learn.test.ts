@@ -11,6 +11,7 @@ import {
   openDaysIn,
   type ProfileInput,
   priceIsThere,
+  priceSaysMore,
   type ServicesInput,
   servicesInput,
   socialPage,
@@ -111,6 +112,106 @@ describe("prices are only kept when they are there", () => {
       "AED",
     );
     assert.deepEqual([s?.price, s?.priceText, s?.currency], [null, "From 1,905 AED", "AED"]);
+  });
+
+  it("says which plan a price is for, whatever the model picked", () => {
+    const text = [
+      "Add-on | Basic From $23 a month | Growth From $55 a month | Scale | Enterprise",
+      "Extra user | Basic: $15 | Growth: $12 | Scale: $8 | Enterprise: $8",
+      "Extra AI agent, per month | Basic: $29 | Growth: $24",
+      "Setup | Basic: $50 | Growth: $50",
+      "Massage | Minutes: 60 | Price (AED): 250",
+    ].join("\n");
+    const read = (s: Parameters<typeof service>[0]) => {
+      const [got] = checkServices(service({ currency: "USD", ...s }), page(text), null);
+      return [got?.price, got?.priceText, got?.currency];
+    };
+    assert.deepEqual(
+      read({ name: "Extra user", price: 15, priceText: "$15", quote: "Extra user | Basic: $15" }),
+      [null, "Basic $15, Growth $12, Scale and Enterprise $8", "USD"],
+    );
+    assert.deepEqual(read({ name: "Extra AI agent", price: 29, priceText: "$29" }), [
+      null,
+      "Basic $29, Growth $24",
+      "USD",
+    ]);
+    // One plan's price under another plan's name is dropped; the right one stays.
+    const quote = "Extra user | Basic: $15 | Growth: $12 | Scale: $8";
+    assert.deepEqual(read({ name: "Extra user (Growth)", price: 15, priceText: "$15", quote }), [
+      null,
+      null,
+      null,
+    ]);
+    assert.deepEqual(read({ name: "Extra user (Growth)", price: 12, priceText: "$12", quote }), [
+      12,
+      "$12",
+      "USD",
+    ]);
+    // The same in every plan, or only one column of money: one price.
+    assert.equal(read({ name: "Setup", price: 50, priceText: "$50", quote: "Setup | Basic: $50" })[0], 50);
+    assert.equal(
+      read({
+        name: "Massage",
+        price: 250,
+        priceText: "250",
+        quote: "Massage | Minutes: 60 | Price (AED): 250",
+      })[0],
+      250,
+    );
+  });
+
+  it("keeps how a plan is paid", () => {
+    const text = "Basic $23 / month $276 billed yearly. Basic is $35 a month. Gym AED 299 a month";
+    const read = (s: Parameters<typeof service>[0]) => {
+      const [got] = checkServices(service(s), page(text), "USD");
+      return [got?.price, got?.priceText];
+    };
+    for (const priceText of ["$23 a month, billed yearly", "$35 a month, or $23 a month billed yearly"])
+      assert.deepEqual(read({ name: "Basic", price: 23, priceText, quote: "Basic $23 / month" }), [
+        null,
+        priceText,
+      ]);
+    // The two the wrong way round.
+    assert.deepEqual(
+      read({
+        name: "Basic",
+        priceText: "$23 a month, or $35 a month billed yearly",
+        quote: "Basic $23 / month",
+      }),
+      [null, "$35 a month, or $23 a month billed yearly"],
+    );
+    assert.deepEqual(
+      read({ name: "Gym", price: 299, priceText: "AED 299 a month", quote: "Gym AED 299 a month" }),
+      [299, "AED 299 a month"],
+    );
+    for (const t of ["AED 250", "₹1,200/-", "250", "Short: 65.00", "30min | AED550.00", "", null])
+      assert.ok(!priceSaysMore(t), String(t));
+    for (const t of ["AED 299 a month", "₹2,499 /Month/Number", "35 per hour", "1,000 credits for $10"])
+      assert.ok(priceSaysMore(t), t);
+  });
+
+  it("finds a plan by its short name, and takes no other number for a price", () => {
+    const text = "Our plans\nGrowth\nFor small teams\nPro\n₹999/month\nCat grooming in just 60 seconds";
+    const read = (s: Parameters<typeof service>[0]) => {
+      const [got] = checkServices(service(s), page(text), "INR");
+      return [got?.name, got?.price, got?.priceText];
+    };
+    assert.deepEqual(read({ name: "Growth plan" }), ["Growth plan", null, null]);
+    assert.deepEqual(read({ name: "Pro plan", price: 999, priceText: "₹999/month" }), [
+      "Pro plan",
+      999,
+      "₹999/month",
+    ]);
+    assert.deepEqual(read({ name: "Gold plan", price: 500, priceText: "₹500/month" }), [
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    assert.deepEqual(read({ name: "Cat grooming", priceText: "in just 60 seconds" }), [
+      "Cat grooming",
+      null,
+      null,
+    ]);
   });
 
   it("never takes a phone number for a price", () => {
@@ -271,6 +372,26 @@ describe("the rest of the profile", () => {
       [["Cleaning", 250, "i1"]],
     );
     assert.equal(addFacts(null, list), list);
+
+    // The same page read again: what it no longer says goes, unless it's in the catalogue already.
+    const at = (name: string, itemId?: string) => ({
+      name,
+      price: 1,
+      priceText: null,
+      currency: null,
+      durationMinutes: null,
+      source: "https://lumen.example/prices",
+      itemId,
+    });
+    const again = addFacts(
+      { ...website, services: [at("Old offer"), at("Braces", "i2"), { ...at("Botox"), source: "menu.pdf" }] },
+      list,
+      new Set(["https://lumen.example/prices"]),
+    );
+    assert.deepEqual(
+      again.services?.map((s) => s.name),
+      ["Cleaning", "Braces", "Botox"],
+    );
   });
 
   it("writes a note that says prices as the business does", () => {

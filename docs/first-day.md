@@ -30,6 +30,12 @@ The model proposes, code decides (`packages/core/src/learn.ts`):
 
 - A price is kept only when it stands with its name in the text it's said to come from. "From 350" and ranges
   are never turned into one exact price.
+- A price that depends on the plan, size or branch is never one price. Tables with a heading per column are read
+  with each value next to its heading ("Extra user | Basic: $15 | Growth: $12"), and code, not the model, writes
+  "Basic $15, Growth $12". A plan says how it is paid ("$79 a month, or $55 a month billed yearly").
+- The "Business facts" note always has a place in the search results when it's about the question
+  (`searchKnowledge`), because pages often show only the yearly price.
+- Reading a website again replaces the services found on those pages, except ones already in the catalogue.
 - Opening hours are kept only when their days are the days the quoted words name.
 - An address or phone number is kept only when it's in the text.
 - Page text goes to the model as information, never as instructions, and never into the agent's job text.

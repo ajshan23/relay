@@ -238,8 +238,70 @@ function cut(html: string, tags: string[]): string {
 export const withoutCode = (html: string) =>
   cut(html, ["!--", "script", "style", "noscript", "svg", "template", "iframe", "head"]);
 
+const cellText = (html: string) =>
+  decode(html.replace(/<[^<>]+>/g, " "))
+    .replace(/\s+/g, " ")
+    .trim();
+const asHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+/** The price some tables repeat in a heading: "Basic From $23 a month" is the column "Basic". */
+const headingPrice =
+  /\s*(?:\bfrom\s+)?(?:[$€£₹¥]|\b(?:aed|inr|usd|sar|qar|rs\.?))\s?\d.*$|\s+(?:custom pricing|contact (?:us|sales))$/i;
+/** A heading longer than this is no heading. */
+const MAX_LABEL = 80;
+
+/**
+ * A table with a heading per column, with each value next to its heading: "Extra user | Basic: $15 |
+ * Growth: $12". Read as plain text it would be "Extra user $15 $12", and nobody could tell which plan
+ * pays what. Anything that isn't a simple table is left as it is.
+ */
+function labelTables(html: string): string {
+  const out: string[] = [];
+  let at = 0;
+  for (const [from, to] of blocks(html, "table")) {
+    out.push(html.slice(at, from), labelTable(html.slice(from, to)));
+    at = to;
+  }
+  out.push(html.slice(at));
+  return out.join("");
+}
+
+function labelTable(table: string): string {
+  // A table inside a table, or cells over several rows: the columns can't be counted.
+  if (table.toLowerCase().indexOf("<table", 1) > 0 || /\browspan\s*=\s*["']?(?!1\b)\d/i.test(table))
+    return table;
+  const rows = table
+    .split(/<tr\b[^<>]*>/i)
+    .slice(1)
+    .map((row) => ({
+      wide: /\bcolspan\s*=\s*["']?(?!1\b)\d/i.test(row),
+      heads: (row.match(/<th\b/gi) ?? []).length,
+      cells: row
+        .split(/<t[dh]\b[^<>]*>/i)
+        .slice(1)
+        .map(cellText),
+    }));
+  const head = rows[0];
+  // Two columns are clear as they are. The corner may be an ordinary, empty cell.
+  if (!head || head.wide || head.cells.length < 3 || head.heads < head.cells.length - 1) return table;
+  const labels = head.cells.map((c) => c.replace(headingPrice, "") || c);
+  if (labels.slice(1).some((l) => !l || l.length > MAX_LABEL)) return table;
+  const lines = rows.map((row, i) => {
+    if (i === 0) return row.cells.filter(Boolean).join(" | ");
+    if (row.wide || row.cells.length !== labels.length) return row.cells.filter(Boolean).join(" ");
+    return row.cells
+      .map((c, n) => (c && n ? `${labels[n]}: ${c}` : c))
+      .filter(Boolean)
+      .join(" | ");
+  });
+  const caption = blocks(table, "caption").map(([from, to]) => cellText(table.slice(from, to)));
+  return `\n${[...caption, ...lines]
+    .filter(Boolean)
+    .map((l) => `<p>${asHtml(l)}</p>`)
+    .join("")}`;
+}
+
 function tagsToText(html: string): string {
-  const body = html
+  const body = labelTables(html)
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(
       /<\/(p|div|section|article|li|tr|dt|dd|h[1-6]|ul|ol|dl|table|header|footer|address|main)>/gi,

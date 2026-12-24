@@ -1,7 +1,7 @@
 "use client";
 
 import { formatMoney, toMinor } from "@relay/core/catalog";
-import { type BusinessFacts, type FactService, hoursInShort } from "@relay/core/learn";
+import { type BusinessFacts, type FactService, hoursInShort, priceSaysMore } from "@relay/core/learn";
 import { Icon, type IconName } from "@relay/ui/components/icon";
 import { Modal, ModalActions } from "@relay/ui/components/modal";
 import { Panel, Section } from "@relay/ui/components/section";
@@ -76,8 +76,8 @@ export function Learned({ start, facts }: { start: Start; facts: BusinessFacts }
 }
 
 function priceOf(s: FactService) {
-  // One exact price reads better in our own format; anything looser keeps the business's words.
-  if (s.price !== null)
+  // One exact price reads better in our own format; "a month" and anything looser keeps the business's words.
+  if (s.price !== null && !priceSaysMore(s.priceText))
     return s.currency ? formatMoney(toMinor(s.price, s.currency), s.currency) : s.price.toLocaleString();
   return s.priceText ?? "No price";
 }

@@ -8,6 +8,7 @@ import {
   type LearnItem,
   type LearnKind,
   learnLimits,
+  priceSaysMore,
   socialPage,
   websiteAddress,
 } from "@relay/core/learn";
@@ -424,7 +425,9 @@ export function startRoutes(ctx: AppContext) {
             typeId,
             title: s.name,
             // "From AED 350" isn't one price: it's said in words, and the item stays "price on request".
-            description: s.price === null && s.priceText ? `Price: ${s.priceText}` : "",
+            // "AED 299 a month" is, but the month has to be said as well.
+            description:
+              s.priceText && (s.price === null || priceSaysMore(s.priceText)) ? `Price: ${s.priceText}` : "",
             attributes: {},
             status: "active",
             tags: [],

@@ -89,6 +89,54 @@ describe("reading a page", () => {
     assert.match(d, /Opening hours: Monday, Tuesday 09:00 to 20:00/);
   });
 
+  it("reads each plan's name and price from the page's hidden details", () => {
+    const offer = (name: string, price: string, spec?: object) => ({
+      name,
+      price,
+      priceCurrency: "USD",
+      priceSpecification: spec,
+    });
+    const html = (offers: unknown) =>
+      `<script type="application/ld+json">${JSON.stringify({ "@type": "Product", name: "Lumen app", offers })}</script>`;
+    assert.equal(
+      structuredDetails(
+        html([
+          offer("Basic plan", "35", { billingDuration: "P1M", unitText: "MONTH" }),
+          offer("Growth plan", "79", { unitCode: "ANN" }),
+          offer("Setup", "50"),
+          null,
+        ]),
+      ),
+      "Basic plan: USD 35 a month\nGrowth plan: USD 79 a year\nSetup: USD 50",
+    );
+    assert.equal(structuredDetails(html({ price: 10, priceCurrency: "AED" })), "Lumen app: AED 10");
+  });
+
+  it("keeps each price in a table next to its column", () => {
+    const table = (rows: string) => htmlToText(`<p>Prices</p><table>${rows}</table><p>End</p>`).text;
+    assert.equal(
+      table(
+        `<caption>Add-ons</caption><thead><tr><td></td><th><b>Basic</b><i>From $23 a month</i></th><th>Growth &amp; up <i>Custom pricing</i></th></tr></thead>
+         <tr><th>Extra user</th><td>$15</td><td>$12</td></tr><tr><th colspan="3">Every plan</th></tr>
+         <tr><th>Under &lt;5 users</th><td></td><td>Free</td></tr>`,
+      ),
+      "Prices\nAdd-ons\nBasic From $23 a month | Growth & up Custom pricing\nExtra user | Basic: $15 | Growth & up: $12\nEvery plan\nUnder <5 users | Growth & up: Free\nEnd",
+    );
+    // Clear as they are, or not simple enough to be sure: the words stay in the order they were.
+    for (const [rows, text] of [
+      [
+        "<tr><th>Service</th><th>Price</th></tr><tr><td>Cleaning</td><td>250</td></tr>",
+        "Service Price\nCleaning 250",
+      ],
+      ["<tr><td>A</td><td>B</td><td>C</td></tr><tr><td>1</td><td>2</td><td>3</td></tr>", "A B C\n1 2 3"],
+      [
+        '<tr><th>A</th><th>B</th><th>C</th></tr><tr><td rowspan="2">1</td><td>2</td><td>3</td></tr><tr><td>4</td><td>5</td></tr>',
+        "A B C\n1 2 3\n4 5",
+      ],
+    ] as const)
+      assert.equal(table(rows), `Prices\n${text}\nEnd`);
+  });
+
   it("stays quick on pages built to be slow", () => {
     const started = Date.now();
     for (const piece of [
@@ -100,6 +148,10 @@ describe("reading a page", () => {
       "<title>",
       "<a href=/x>",
       "&#x",
+      "<table>",
+      "<table><tr><th>a</th><th>b $",
+      "<th>a</th>",
+      "colspan = ",
     ]) {
       const bad = piece.repeat(Math.floor(3_000_000 / piece.length));
       htmlToText(bad);
@@ -107,6 +159,8 @@ describe("reading a page", () => {
       linksIn(bad, home);
       structuredDetails(bad);
     }
+    // One real table that is as big as a page can be.
+    htmlToText(`<table>${"<tr><th>a</th><th>b $1</th><th>c</th></tr>".repeat(70_000)}</table>`);
     assert.ok(Date.now() - started < 15_000, `took ${Date.now() - started} ms`);
   });
 });

@@ -163,7 +163,9 @@ export function readServices(
       maxTokens: 8_000,
       ask: [
         pagesPrompt(q.pages),
-        `The business is ${q.businessName}. Save the services or products its customers can buy, the most important ones first, at most 30. Not departments, contacts, phone numbers, page headings ("Our menu"), jobs or franchise offers. Put ones with a price first.`,
+        `The business is ${q.businessName}. Save the services or products its customers can buy, the most important ones first, at most 30. Not departments, contacts, phone numbers, page headings ("Our menu"), jobs or franchise offers. Not free tools, calculators, guides or the features of a product either. Put ones with a price first.`,
+        'A business that sells plans, packages or memberships: save every plan as its own line first ("Basic plan", "Growth plan"), then the extras people can add. priceText says how often each is paid. A price that is only for paying yearly or quarterly says so: "$23 a month, billed yearly". When a plan has a monthly and a yearly price anywhere on the pages, put both in priceText, like "$35 a month, or $23 a month billed yearly", and leave price null.',
+        'When the price of one thing depends on the plan, size or branch ("Extra user | Basic: $15 | Growth: $12"), save it once: price null, and every price in priceText, like "Basic $15, Growth $12". Never give only the first one.',
         'price is only for one exact amount. For "from 350" or a range, leave price null and put the words in priceText.',
         "If the same thing has several sizes or options with different prices, save each as its own line with the option in the name.",
         'A price table can come as names first and prices after: "Core, Advanced / Single jaw / 25,000 / 46,000 / Double jaw / 46,000 / 78,000" means "Core, single jaw" is 25,000 and "Advanced, single jaw" is 46,000. If you can\'t tell which price belongs to which, leave price null.',

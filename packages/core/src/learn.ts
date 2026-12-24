@@ -136,9 +136,11 @@ export type ProfileInput = z.infer<typeof profileInput>;
 export const servicesInput = z.object({
   services: z.array(
     z.object({
-      name: words.describe("The service or product, as the business names it."),
+      name: words.describe("The service, product or plan, as the business names it."),
       price: z.number().nullable().describe("The exact price as a number, or null."),
-      priceText: words.describe('The price as written ("from AED 350"). Empty when none.'),
+      priceText: words.describe(
+        'Only the price as written, with how often it is paid ("from AED 350", "$35 a month, or $23 a month billed yearly"). Never the name, the length or other words. Empty when there is no price.',
+      ),
       currency: words.describe("3-letter currency code. Empty when unknown."),
       durationMinutes: z.number().nullable(),
       page: z.number().describe("The number of the page or file it is on."),
@@ -196,7 +198,7 @@ export function saidIn(quote: string, text: string): boolean {
 const NEAR = 160;
 /** A number followed by one of these is a length, a count or a discount, not a price. */
 const notMoney =
-  /^\s*(%|mins?\b|minutes?\b|hours?\b|hrs?\b|days?\b|weeks?\b|months?\b|years?\b|sessions?\b|teeth\b|pcs\b|pieces?\b|ml\b|kg\b|g\b|x\b)/;
+  /^\s*(%|secs?\b|seconds?\b|mins?\b|minutes?\b|hours?\b|hrs?\b|days?\b|weeks?\b|months?\b|years?\b|sessions?\b|teeth\b|pcs\b|pieces?\b|ml\b|kg\b|g\b|x\b)/;
 
 /**
  * True when this price really belongs to this name in the text: either the quoted words are there and
@@ -219,13 +221,19 @@ export function priceIsThere(s: { name: string; price: number; quote: string }, 
   return false;
 }
 
-/** "from 350", "350+", "350-500", "starts at": not one exact price. */
+/** "from 350", "350+", "350-500", "starts at", "35 or 23 billed yearly": not one exact price. */
 const loosePrice =
-  /\b(from|starting|starts|onwards?|upwards?|between|approx|around|up to)\b|\+|\d\s*[-–—~]\s*\D{0,4}\d|\bto\b/i;
+  /\b(from|starting|starts|onwards?|upwards?|between|approx|around|up to)\b|\+|\d\s*[-–—~]\s*\D{0,4}\d|\bto\b|\d.*\bor\b.*\d|\b(billed|paid|charged)\s+(yearly|annually|quarterly|half[- ]yearly|upfront)\b/i;
 
 /** A currency, as a code, a sign or a word, in the languages our customers write in. */
 const money =
   /[$€£₹¥﷼]|\b(aed|dhs?|dirhams?|inr|rs|rupees?|sar|sr|riyals?|usd|eur|gbp|qar|kwd|bhd|omr|sgd|myr|kd|bd)\b|درهم|ريال|د\.إ|ر\.س|रु/i;
+
+/** True when the words say more than the amount: "AED 299 a month", "₹999/month", "1,000 credits for $10". */
+export const priceSaysMore = (priceText: string | null) =>
+  /\/\s*\p{L}|(?<!\p{L})(an?|per|each|every|for)\s+(\d+\s*)?\p{L}|\bfor\s+[$€£₹¥]|\b(hourly|daily|weekly|monthly|quarterly|yearly|annually)\b|شهري|سنوي/iu.test(
+    priceText ?? "",
+  );
 
 /** A phone number, or a big number with nothing near it that says it's money, is never a price. */
 function looksLikeMoney(price: number, words: string): boolean {
@@ -235,23 +243,89 @@ function looksLikeMoney(price: number, words: string): boolean {
 
 export type LearnText = { title: string; url?: string; text: string };
 
+/**
+ * "$55 a month, or $79 a month billed yearly" is the wrong way round: paying for a whole year is never
+ * the dearer way to pay for a month. Both amounts are on the page; only their order is put right.
+ */
+function yearlyIsCheaper(words: string): string {
+  const m =
+    /^(\S*\d\S*)( (?:a|per) month(?: billed monthly)?,? or )(\S*\d\S*)( (?:a|per) month,? (?:when )?(?:billed|paid) (?:yearly|annually))$/i.exec(
+      words,
+    );
+  if (!m) return words;
+  const [, monthly = "", or, yearly = "", rest] = m;
+  const [a] = numbersIn(monthly);
+  const [b] = numbersIn(yearly);
+  return a !== undefined && b !== undefined && b > a ? `${yearly}${or}${monthly}${rest}` : words;
+}
+
+type Column = { label: string; value: string };
+
+/** The rows of the page's price tables, as the page reader writes them: "Extra user | Basic: $15 | Growth: $12". */
+function priceRows(text: string): { name: string; columns: Column[] }[] {
+  return text.split("\n").flatMap((line) => {
+    const [name, ...cells] = line.split(" | ");
+    const columns = cells.flatMap((c) => {
+      const at = c.indexOf(": ");
+      return at > 0 ? [{ label: c.slice(0, at).trim(), value: c.slice(at + 2).trim() }] : [];
+    });
+    const priced = columns.filter(
+      (c) => numbersIn(c.value).size && (money.test(c.value) || money.test(c.label)),
+    );
+    // The same price in every column is simply the price.
+    return name?.trim() && new Set(priced.map((c) => c.value)).size > 1
+      ? [{ name: squash(name), columns: priced }]
+      : [];
+  });
+}
+
+/** "Basic $15, Growth $12, Scale and Enterprise $8". */
+function byColumn(columns: Column[]): string {
+  const labels = new Map<string, string[]>();
+  for (const c of columns) labels.set(c.value, [...(labels.get(c.value) ?? []), c.label]);
+  return [...labels].map(([value, of]) => `${of.join(" and ")} ${value}`).join(", ");
+}
+
+/**
+ * A price that depends on the column (the plan, the size): all of them in words when the name is the
+ * whole row, "wrong" when it names one column but has another one's price.
+ */
+function columnPrice(s: { name: string; price: number | null }, rows: ReturnType<typeof priceRows>) {
+  const name = squash(s.name);
+  for (const row of rows) {
+    const rest = row.name.startsWith(name) ? row.name.slice(name.length) : null;
+    if (rest !== null && (rest === "" || /^\s*[,(:]/.test(rest))) return byColumn(row.columns);
+  }
+  for (const row of rows) {
+    if (!name.includes(row.name)) continue;
+    const named = row.columns.filter((c) => name.replace(row.name, " ").includes(squash(c.label)));
+    const [one] = named;
+    if (named.length === 1 && one && s.price !== null && !numbersIn(one.value).has(s.price)) return "wrong";
+  }
+  return null;
+}
+
 /** The services the text really has. A price that can't be found there is dropped, never the service. */
 export function checkServices(input: ServicesInput, pages: LearnText[], currency: string | null) {
   const seen = new Set<string>();
   const out: FactService[] = [];
+  const rows = new Map(pages.map((p) => [p, priceRows(p.text)]));
   for (const raw of input.services) {
     if (out.length >= learnLimits.services) break;
-    const s = { ...raw, name: cutTo(raw.name, 120), priceText: cutTo(raw.priceText, 80) };
+    const s = { ...raw, name: cutTo(raw.name, 120), priceText: yearlyIsCheaper(cutTo(raw.priceText, 160)) };
     const page = pages[s.page - 1];
     const key = squash(s.name);
     if (!page || !key || seen.has(key)) continue;
-    const here = saidIn(s.name, page.text);
+    // "Growth plan" is on a page that says "Growth" under "Our plans".
+    const bare = s.name.replace(/\s+(plan|package|pack|membership)$/i, "");
+    const named = { ...s, name: saidIn(s.name, page.text) ? s.name : bare };
+    const here = saidIn(named.name, page.text);
     const words = s.priceText;
     const priced =
       s.price !== null &&
       s.price > 0 &&
       looksLikeMoney(s.price, words || (saidIn(s.quote, page.text) ? s.quote : "")) &&
-      priceIsThere({ ...s, price: s.price }, page.text);
+      priceIsThere({ ...named, price: s.price }, page.text);
     // A made-up name: neither it nor its price is on that page.
     if (!here && !priced) continue;
     seen.add(key);
@@ -261,14 +335,17 @@ export function checkServices(input: ServicesInput, pages: LearnText[], currency
     const [amount] = numbersIn(words);
     const said =
       amount !== undefined &&
+      isAmount(words) &&
       looksLikeMoney(amount, words) &&
       everyNumberIn(words, page.text) &&
-      (priced || priceIsThere({ ...s, price: amount }, page.text));
+      (priced || priceIsThere({ ...named, price: amount }, page.text));
+    const inTable = columnPrice(s, rows.get(page) ?? []);
+    const wrong = inTable === "wrong";
     out.push({
       name: s.name,
-      price: priced && !loose ? s.price : null,
-      priceText: said ? words : null,
-      currency: priced || said ? code : null,
+      price: priced && !loose && !inTable ? s.price : null,
+      priceText: wrong ? null : (inTable?.slice(0, 160) ?? (said ? words : null)),
+      currency: !wrong && (inTable || priced || said) ? code : null,
       durationMinutes:
         s.durationMinutes !== null &&
         Number.isInteger(s.durationMinutes) &&
@@ -281,6 +358,20 @@ export function checkServices(input: ServicesInput, pages: LearnText[], currency
     });
   }
   return out;
+}
+
+/** Not "in just 60 seconds": without a word for money, the first number has to stand by itself. */
+function isAmount(words: string): boolean {
+  if (money.test(words)) return true;
+  const first = /\d+(?:[.,']\d+)*/.exec(plainDigits(words));
+  return (
+    !!first &&
+    !notMoney.test(
+      plainDigits(words)
+        .slice(first.index + first[0].length)
+        .toLowerCase(),
+    )
+  );
 }
 
 function everyNumberIn(words: string, text: string): boolean {
@@ -404,13 +495,20 @@ export function checkProfile(p: ProfileInput, pages: LearnText[]): Omit<Business
 
 /**
  * What is known after reading something more: a price list added to a website keeps the website's hours
- * and address. What was just read wins where both say something.
+ * and address. What was just read wins where both say something; `read` are the pages and files read
+ * again, whose earlier services are replaced (an old price would stay for good otherwise).
  */
-export function addFacts(before: BusinessFacts | null, now: BusinessFacts): BusinessFacts {
+export function addFacts(
+  before: BusinessFacts | null,
+  now: BusinessFacts,
+  read: ReadonlySet<string> = new Set(),
+): BusinessFacts {
   if (!before) return now;
   const newHours = !!now.hoursText;
   const names = new Set((now.services ?? []).map((s) => squash(s.name)));
-  const older = (before.services ?? []).filter((s) => !names.has(squash(s.name)));
+  const older = (before.services ?? []).filter(
+    (s) => !names.has(squash(s.name)) && (s.itemId || !s.source || !read.has(s.source)),
+  );
   // Something already in the catalogue stays marked, so it isn't added twice.
   const inCatalogue = new Map((before.services ?? []).map((s) => [squash(s.name), s.itemId]));
   return {

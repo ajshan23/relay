@@ -1,5 +1,6 @@
 import { withinAgentHours } from "@relay/core/agents";
 import { isOpenAt } from "@relay/core/bookings";
+import { factsTitle } from "@relay/core/learn";
 import { sql } from "drizzle-orm";
 import { bookingSettingsOf } from "./bookings";
 import type { Db } from "./client";
@@ -23,13 +24,17 @@ export type KnowledgeSearchHit = {
 
 /** Ranks the team's own answers above anything the two rankings can add up to (2/61 at most). */
 const TEAM_FIRST = 50;
+/** The "Business facts" note comes after those, and still above every page. */
+const FACTS_FIRST = 33;
+/** It covers everything at once, so it scores lower: 0.23-0.45 when it has the answer, under 0.22 when not. */
+const FACTS_SIMILARITY = 0.22;
 /** An answer to the question asked scores 0.35-0.7. One about something else does no harm: it's extra. */
 const TEAM_SIMILARITY = 0.32;
 
 /**
  * Hybrid search over a branch's knowledge: full-text (always) and, when an embedding of the query is
  * given, meaning. The two rankings are fused (reciprocal rank) in SQL; the best `limit` pieces return,
- * after up to two of the team's own answers when they are about the question.
+ * after up to two of the team's own answers and the "Business facts" note when they are about the question.
  */
 export async function searchKnowledge(
   db: DbOrTx,
@@ -65,13 +70,21 @@ export async function searchKnowledge(
       order by c.embedding <=> $${params.length}::vector limit 20`);
     // The team's closest answers always get a place, on top of the limit: many pages naming the same
     // thing would otherwise push out the one answer someone took the trouble to write.
-    more = `(select count(*)::int from l${parts.length})`;
+    more = `(select count(*)::int from l${parts.length}) + (select count(*)::int from l${parts.length + 1})`;
     parts.push(`select c.id, row_number() over (order by c.embedding <=> $${params.length}::vector) - ${TEAM_FIRST} as r
       from knowledge_chunk c
       join knowledge_source s on s.id = c.source_id and s.kind = 'qa' and s.status = 'ready'
       where c.organization_id = $1 and c.branch_id = $2 and c.embedding is not null
         and 1 - (c.embedding <=> $${params.length}::vector) >= ${TEAM_SIMILARITY}
       order by c.embedding <=> $${params.length}::vector limit 2`);
+    // So does the note owners are told she answers from. It says what a page often leaves in pieces: which
+    // plan a price is for, and whether it is only for paying yearly.
+    parts.push(`select c.id, row_number() over (order by c.embedding <=> $${params.length}::vector) - ${FACTS_FIRST} as r
+      from knowledge_chunk c
+      join knowledge_source s on s.id = c.source_id and s.kind = 'text' and s.title = '${factsTitle}' and s.status = 'ready'
+      where c.organization_id = $1 and c.branch_id = $2 and c.embedding is not null
+        and 1 - (c.embedding <=> $${params.length}::vector) >= ${FACTS_SIMILARITY}
+      order by c.embedding <=> $${params.length}::vector limit 1`);
   }
   const ranked = parts.map((p, i) => `l${i} as (${p})`).join(",\n");
   const union = parts.map((_, i) => `select id, 1.0 / (60 + r) as s from l${i}`).join(" union all ");

@@ -254,6 +254,18 @@ export function choosePages(links: PageLink[], home: URL, robots: Robots, max: n
 
 /* ------------------------------------------------------------------ details sites publish for search engines */
 
+/** " a month" for an offer paid again and again, when the page's details say so. */
+function paidEvery(offer: Record<string, unknown>): string {
+  const spec = (
+    Array.isArray(offer.priceSpecification) ? offer.priceSpecification[0] : offer.priceSpecification
+  ) as Record<string, unknown> | undefined;
+  if (!spec || typeof spec !== "object") return "";
+  const every = `${spec.billingDuration ?? ""} ${spec.unitText ?? ""} ${spec.unitCode ?? ""}`.toUpperCase();
+  if (/\bP1M\b|\bMONTH\b|\bMON\b/.test(every)) return " a month";
+  if (/\bP1Y\b|\bYEAR\b|\bANN\b/.test(every)) return " a year";
+  return /\bP1W\b|\bWEEK\b|\bWEE\b/.test(every) ? " a week" : "";
+}
+
 /** Opening hours, address, phone and prices from a page's structured data, as plain lines. */
 export function structuredDetails(html: string): string {
   const lines: string[] = [];
@@ -301,12 +313,17 @@ export function structuredDetails(html: string): string {
         add("Opening hours", `${days.join(", ")} ${h.opens} to ${h.closes}`);
     }
     if (typeof o.name === "string" && o.offers && typeof o.offers === "object") {
-      for (const offer of (Array.isArray(o.offers) ? o.offers : [o.offers]).slice(0, 3)) {
-        const f = offer as Record<string, unknown>;
+      const offers = (Array.isArray(o.offers) ? o.offers : [o.offers]).filter(
+        (f): f is Record<string, unknown> => !!f && typeof f === "object",
+      );
+      // Offers with a name of their own are plans or options; the rest are one thing sold in several ways.
+      const named = offers.some((f) => typeof f.name === "string" && f.name.trim());
+      for (const f of offers.slice(0, named ? 20 : 3)) {
+        const name = typeof f.name === "string" && f.name.trim() ? f.name.trim() : o.name;
         if (f.price !== undefined && f.price !== null)
           add(
-            o.name.slice(0, 120),
-            `${typeof f.priceCurrency === "string" ? `${f.priceCurrency} ` : ""}${f.price}`,
+            name.slice(0, 120),
+            `${typeof f.priceCurrency === "string" ? `${f.priceCurrency} ` : ""}${f.price}${paidEvery(f)}`,
           );
       }
     }
