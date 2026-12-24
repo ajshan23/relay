@@ -78,7 +78,7 @@ export function createQuestionAsker(deps: {
             terms: searchTerms(query),
             embedding,
           });
-          return hits.map((h) => ({ source: h.title, text: h.content }));
+          return hits.map((h) => ({ source: h.title, text: h.content, byTeam: h.kind === "qa" }));
         },
         updateContact: async () => ({ saved: [] }) as never,
       }),

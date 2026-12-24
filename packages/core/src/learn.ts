@@ -27,6 +27,8 @@ export const startSteps = [
   "learned",
   "tried",
   "taught",
+  /** Kept an answer found in their own chats. */
+  "chats_learned",
   /** Someone opened the link to try her. */
   "shared",
   "whatsapp_connected",
@@ -153,7 +155,7 @@ const cutTo = (s: string, max: number) => s.replace(/\s+/g, " ").trim().slice(0,
 /* ------------------------------------------------------------------ checking what it says */
 
 /** Arabic-Indic, Persian and Devanagari digits as 0–9. */
-function plainDigits(s: string): string {
+export function plainDigits(s: string): string {
   return s.replace(/[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F]/g, (d) => {
     const c = d.charCodeAt(0);
     return String(c - (c >= 0x966 ? 0x966 : c >= 0x6f0 ? 0x6f0 : 0x660));

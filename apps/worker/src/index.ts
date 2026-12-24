@@ -32,6 +32,7 @@ import { watchJobs } from "@relay/errors/jobs";
 import { flushErrors } from "@relay/errors/node";
 import { type Job, Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
+import { type ChatLessonJob, createChatLessonProcessor, lessonDimensions } from "./agent/chat-lessons";
 import { createQuestionAsker } from "./agent/check-answers";
 import { createKnowledgeProcessor, type KnowledgeJob } from "./agent/knowledge";
 import { createLearnProcessor, type LearnJob } from "./agent/learn";
@@ -169,22 +170,34 @@ watchJobs(knowledge, {
   about: (d: KnowledgeJob) => ({ ids: { sourceId: d.sourceId } }),
 });
 
-/* Getting to know a business from its website, files or notes. A few at once: people wait for these. */
-const learn = new Worker<LearnJob>(
+/*
+ * Getting to know a business: from its website, files or notes ("learn"), and from its own chats
+ * ("chats"). A few at once: people wait for these.
+ */
+const askAgent = aiConfigured(config)
+  ? createQuestionAsker({
+      db: background,
+      callModel: createModelCaller(config),
+      embed: createEmbedder(config),
+    })
+  : null;
+const learnBusiness = createLearnProcessor({
+  db: background,
+  callModel: aiConfigured(config) ? createModelCaller(config) : null,
+  models: learnModels(process.env),
+  index: indexKnowledge,
+  ask: askAgent,
+});
+const learnFromChats = createChatLessonProcessor({
+  db: background,
+  callModel: aiConfigured(config) ? createModelCaller(config) : null,
+  models: learnModels(process.env),
+  embed: aiConfigured(config) ? createEmbedder(config, { dimensions: lessonDimensions }) : null,
+  ask: askAgent,
+});
+const learn = new Worker<LearnJob | ChatLessonJob>(
   queues.learn,
-  createLearnProcessor({
-    db: background,
-    callModel: aiConfigured(config) ? createModelCaller(config) : null,
-    models: learnModels(process.env),
-    index: indexKnowledge,
-    ask: aiConfigured(config)
-      ? createQuestionAsker({
-          db: background,
-          callModel: createModelCaller(config),
-          embed: createEmbedder(config),
-        })
-      : null,
-  }),
+  (job) => (job.name === "chats" ? learnFromChats(job) : learnBusiness(job)),
   { connection, concurrency: 3 },
 );
 watchJobs(learn, {

@@ -65,7 +65,8 @@ export function writeIn(pages: LearnText[]): string {
   return "Write the summary and every question in the language the pages are written in (English pages: English), whatever country the business is in.";
 }
 
-async function askFor<T>(
+/** Asks for an answer in a fixed shape, trying the next model when one can't answer. */
+export async function askFor<T>(
   callModel: ModelCaller,
   q: {
     models: string[];
@@ -74,6 +75,7 @@ async function askFor<T>(
     input: z.ZodType<T>;
     ask: string;
     maxTokens: number;
+    system?: string;
   },
   onCall: (r: ModelResponse) => Promise<void>,
 ): Promise<T> {
@@ -90,7 +92,7 @@ async function askFor<T>(
     try {
       res = await callModel({
         model: models[0] as string,
-        system,
+        system: q.system ?? system,
         messages: [{ role: "user", content: problem ? `${q.ask}\n\n${problem}` : q.ask }],
         tools: [tool],
         maxTokens: q.maxTokens,

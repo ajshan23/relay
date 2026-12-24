@@ -161,7 +161,13 @@ before(async () => {
     kind: "http",
     name: "find_order",
     title: "Find order",
-    config: { method: "GET", url: "https://erp.lumen.example/orders", inputs: [], headers: [], query: [] } as never,
+    config: {
+      method: "GET",
+      url: "https://erp.lumen.example/orders",
+      inputs: [],
+      headers: [],
+      query: [],
+    } as never,
     secret: encryptSecret({ header: "authorization", value: "x" }, ctx.config.CHANNEL_SECRET_KEY ?? ""),
   });
 });

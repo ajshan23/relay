@@ -270,7 +270,7 @@ export async function draftReply(
       const embedding = (await embed([query]).catch(() => null))?.embeddings[0] ?? null;
       const hits = await searchKnowledge(ctx.db, { orgId, branchId, terms: searchTerms(query), embedding });
       for (const h of hits) sources.add(h.title);
-      return hits.map((h) => ({ source: h.title, text: h.content }));
+      return hits.map((h) => ({ source: h.title, text: h.content, byTeam: h.kind === "qa" }));
     },
   });
 

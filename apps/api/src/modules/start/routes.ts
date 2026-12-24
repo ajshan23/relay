@@ -1,5 +1,6 @@
 import { fileStorage, newId } from "@relay/core";
 import { agentSettingsSchema } from "@relay/core/agents";
+import { lessonLimits } from "@relay/core/chat-lessons";
 import {
   type BusinessFacts,
   currencyFor,
@@ -10,6 +11,7 @@ import {
   socialPage,
   websiteAddress,
 } from "@relay/core/learn";
+import { seesEveryChat } from "@relay/core/permissions";
 import {
   and,
   CatalogInputError,
@@ -31,6 +33,7 @@ import { z } from "zod";
 import type { AppContext } from "../../context";
 import { enqueue } from "../../lib/enqueue";
 import { requireRoom } from "../../lib/plan";
+import { chatsToLearnFrom, copyingChats } from "../agents/lessons";
 import { requireSession } from "../auth/session";
 import { can, fail, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
@@ -120,6 +123,21 @@ export function startRoutes(ctx: AppContext) {
     return run ?? null;
   }
 
+  /** Whether there are enough old chats the agent could learn from, and nobody has started that yet. */
+  async function oldChatsWaiting(c: Context<BranchEnv>): Promise<boolean> {
+    if (!canIn(c, "agent.manage") || !seesEveryChat(c.var.access, c.var.branchId)) return false;
+    const { orgId } = c.var.access;
+    const LR = schema.chatLessonRun;
+    const [done] = await ctx.db
+      .select({ id: LR.id })
+      .from(LR)
+      .where(and(eq(LR.organizationId, orgId), eq(LR.branchId, c.var.branchId)))
+      .limit(1);
+    if (done || (await copyingChats(ctx.db, orgId, c.var.branchId)) !== null) return false;
+    const { worthTrying } = lessonLimits;
+    return (await chatsToLearnFrom(ctx.db, orgId, c.var.branchId, worthTrying)) >= worthTrying;
+  }
+
   /** Ends readings that were lost, so nobody watches one for ever or is kept from starting again. */
   const endLost = (c: Context<BranchEnv>) =>
     ctx.db
@@ -168,7 +186,10 @@ export function startRoutes(ctx: AppContext) {
         .limit(1),
     ]);
     const agent = agents.find((a) => a.id === run?.agentId) ?? agents[0] ?? null;
+    // Only looked up while it could be the next step.
+    const settingUp = agent && ["draft", "testing"].includes(agent.status) && whatsapp.length > 0;
     return c.json({
+      oldChats: settingUp ? await oldChatsWaiting(c) : false,
       run: run ? view(run) : null,
       /** What she knew before `run`, when that one failed. */
       before: run?.status === "failed" && learned ? view(learned) : null,

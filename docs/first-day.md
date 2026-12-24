@@ -68,6 +68,30 @@ at the moment a customer writes, for chats and calls. There is one place to chan
 
 Today shows the next step until the agent has answered her first real customer (`start_milestone`).
 
+## Learning from the team's own chats
+
+AI agent → Improve → "Learn from our chats" reads the branch's WhatsApp chats of the last 6 months (also the ones
+copied from the WhatsApp Business app) and suggests answers. The rules are in `packages/core/src/chat-lessons.ts`,
+the job in `apps/worker/src/agent/chat-lessons.ts` (queue `learn`, job `chats`), the API in
+`apps/api/src/modules/agents/lessons.ts`.
+
+1. **Someone agrees.** Only people who may change the agent *and* see every chat of the branch get any of this.
+   It needs 20 chats a person answered.
+2. **Code finds the exchanges:** a customer's question and the next thing a *person* wrote, within a day. Not
+   automations, broadcasts, templates, the agent, notes, groups, test chats, or the phone app's own greeting (the same
+   text to three customers, within seconds of their message).
+3. **Personal details come out before anything leaves our servers:** phone, account and card numbers, emails, links
+   sent to one customer, and the names of the contact and the team. The business's own number and what the team sends
+   to three customers or more (a map link) stay. A name we don't know, typed inside a sentence, can still get
+   through, so the AI is told never to repeat names and a person reads every answer.
+4. **The AI only groups and words.** Code counts the different chats (at least 3), and drops an answer with a number
+   or link that isn't in the replies it came from.
+5. **The agent is asked each question.** Same numbers: nothing to decide. Other numbers: both are shown.
+6. **Nothing is taught without Keep.** It becomes a question and answer; a skipped one isn't suggested again.
+
+An answer the team wrote or kept wins when a page or file says something else (`searchResults` in
+`packages/agent/src/knowledge.ts`), in chats, calls, drafts and Try.
+
 ## Checking quality
 
 ```bash
@@ -75,5 +99,7 @@ DATABASE_URL=postgres://relay:relay@localhost:5544/relay_drill OPENAI_API_KEY=�
   pnpm --filter @relay/worker try-learn --ask lumen.example other.example
 ```
 
-Local databases only. It prints every fact with its page, and the agent's real answers, to check by hand.
+`try-chats` (no arguments) learns from 123 made-up chats with known answers and traps, and says what's wrong.
+
+Local databases only. `try-learn` prints every fact with its page, and the agent's real answers, to check by hand.
 `AI_LEARN_MODEL` picks another model for the reading.

@@ -203,7 +203,7 @@ export async function tryTurn(ctx: AppContext, agent: Agent, asked: Asked, stran
           terms: searchTerms(query),
           embedding,
         });
-        const out = hits.map((h) => ({ source: h.title, text: h.content }));
+        const out = hits.map((h) => ({ source: h.title, text: h.content, byTeam: h.kind === "qa" }));
         found.push(...out);
         return out;
       },

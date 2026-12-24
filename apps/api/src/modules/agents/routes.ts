@@ -30,6 +30,7 @@ import { parseBody } from "../branches/routes";
 import { type BranchEnv, canIn, requireBranch, requirePermission } from "../contacts/shared";
 import { assignableUsers } from "../conversations/access";
 import { registerTaskRoutes } from "./google-tasks";
+import { lessonRoutes } from "./lessons";
 import { publicAgent, registerTestingRoutes } from "./testing";
 import { registerToolRoutes } from "./tools";
 import { registerLinkRoutes } from "./try-link";
@@ -53,6 +54,7 @@ import { tryTurn } from "./try-turn";
  *   DELETE /api/agents/knowledge/:id
  *   GET    /api/agents/gaps               questions the agent couldn't answer
  *   POST   /api/agents/gaps/:id/answer    { answer } → a Q&A source; POST /api/agents/gaps/:id/dismiss
+ *   …/api/agents/lessons                   answers found in the branch's own chats (lessons.ts)
  *   GET    /api/agents/usage              this month's credits and cost
  *   …/api/agents/:id/tools                 the agent's own tools (see tools.ts)
  *   …/api/agents/google-tasks              the branch's Google Tasks for follow-ups (google-tasks.ts)
@@ -129,6 +131,8 @@ export function agentRoutes(ctx: AppContext) {
       { sourceId, revision },
       { jobId: `index_${sourceId}_${revision}`, attempts: 3, backoff: { type: "exponential", delay: 5_000 } },
     );
+
+  app.route("/lessons", lessonRoutes(ctx, index));
 
   /** A unique answer-unclaimed violation (another live agent in this branch already does it). */
   async function saveAgent(c: Context<BranchEnv>, run: () => Promise<Response>) {

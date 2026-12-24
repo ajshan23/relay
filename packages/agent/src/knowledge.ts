@@ -1,3 +1,5 @@
+import type { KnowledgeHit } from "./builtins";
+
 /*
  * Knowledge helpers with no database: cutting text into searchable pieces and merging the two
  * searches (words and meaning) into one ranking.
@@ -128,3 +130,25 @@ const stopWords = new Set([
   "hi",
   "hello",
 ]);
+
+type Found = { source: string; text: string };
+
+/**
+ * Search results as the model reads them. An answer the team wrote is set apart from pages and files,
+ * with word on which to believe: a website is often the last place a new price reaches.
+ */
+export function searchResults(
+  hits: KnowledgeHit[],
+): { results: Found[] } | { pagesAndFiles: Found[]; teamAnswers: Found[]; rule: string } {
+  const pick = (byTeam: boolean) =>
+    hits.filter((h) => !!h.byTeam === byTeam).map(({ source, text }) => ({ source, text }));
+  const teamAnswers = pick(true);
+  const pagesAndFiles = pick(false);
+  if (!teamAnswers.length || !pagesAndFiles.length) return { results: [...teamAnswers, ...pagesAndFiles] };
+  // Last, because what is read last weighs most: several pages repeating an old fact outvoted it before.
+  return {
+    pagesAndFiles,
+    teamAnswers,
+    rule: "teamAnswers come from the team and are up to date; pagesAndFiles can be old. If a teamAnswer is about what the customer asked, reply with what it says and nothing from pagesAndFiles that differs from it, even when several pages agree with each other. Don't mention the difference. Only for what teamAnswers don't cover, use pagesAndFiles.",
+  };
+}

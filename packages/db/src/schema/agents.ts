@@ -1,4 +1,5 @@
 import type { HttpToolConfig, McpToolConfig } from "@relay/core/agent-tools";
+import type { LessonFlag, LessonStatus } from "@relay/core/chat-lessons";
 import type { BusinessFacts, LearnItem, LearnKind, StartStep } from "@relay/core/learn";
 import { sql } from "drizzle-orm";
 import {
@@ -335,6 +336,76 @@ export const learnRun = pgTable(
       .on(t.branchId)
       .where(sql`${t.status} in ('queued', 'reading', 'thinking')`),
   ],
+);
+
+/**
+ * Learning from the branch's own chats (@relay/core/chat-lessons): someone agreed to it, the worker read
+ * them and suggested answers. Kept so the screen can show how far it is and what was read.
+ */
+export const chatLessonRun = pgTable(
+  "chat_lesson_run",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    branchId: text("branch_id")
+      .notNull()
+      .references(() => branch.id, { onDelete: "cascade" }),
+    agentId: text("agent_id").references(() => aiAgent.id, { onDelete: "set null" }),
+    status: learnStatus("status").notNull().default("queued"),
+    /** Chats read, and the answered questions found in them. */
+    chats: integer("chats").notNull().default(0),
+    questions: integer("questions").notNull().default(0),
+    error: text("error"),
+    /** Who agreed to have the chats read, and (created_at) when. */
+    createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    finishedAt: timestamp("finished_at"),
+  },
+  (t) => [
+    index("chat_lesson_run_branch_idx").on(t.branchId, t.createdAt),
+    index("chat_lesson_run_org_idx").on(t.organizationId, t.createdAt),
+    uniqueIndex("chat_lesson_run_active_uidx")
+      .on(t.branchId)
+      .where(sql`${t.status} in ('queued', 'reading', 'thinking')`),
+  ],
+);
+
+/**
+ * One question customers often asked and what the team usually answered, with personal details taken
+ * out. The agent only learns it when someone keeps it (it becomes a Q&A source). Decided ones stay, so
+ * the same question isn't suggested again.
+ */
+export const chatLesson = pgTable(
+  "chat_lesson",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => chatLessonRun.id, { onDelete: "cascade" }),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    branchId: text("branch_id")
+      .notNull()
+      .references(() => branch.id, { onDelete: "cascade" }),
+    question: text("question").notNull(),
+    answer: text("answer").notNull(),
+    /** Different chats it was asked in. */
+    chats: integer("chats").notNull(),
+    flags: jsonb("flags").$type<LessonFlag[]>().notNull().default([]),
+    /** What the agent answered when it was tried, when that says something else. */
+    agentAnswer: text("agent_answer"),
+    status: text("status").$type<LessonStatus>().notNull().default("new"),
+    /** The Q&A source it became. */
+    sourceId: text("source_id").references(() => knowledgeSource.id, { onDelete: "set null" }),
+    decidedByUserId: text("decided_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("chat_lesson_branch_idx").on(t.organizationId, t.branchId, t.status)],
 );
 
 /**

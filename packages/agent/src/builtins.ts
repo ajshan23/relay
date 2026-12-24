@@ -1,12 +1,18 @@
 import { z } from "zod";
 import { type BookingDeps, bookingTools } from "./booking";
 import { type CatalogDeps, catalogTools } from "./catalog";
+import { searchResults } from "./knowledge";
 import { type TaskDeps, taskTools } from "./tasks";
 import { defineTool } from "./tools";
 import type { AgentTool, RunContext } from "./types";
 
 /** A piece of knowledge returned to the model. */
-export type KnowledgeHit = { source: string; text: string };
+export type KnowledgeHit = {
+  source: string;
+  text: string;
+  /** The team wrote or approved this answer, so it wins when a page or file says something else. */
+  byTeam?: boolean;
+};
 
 /** What the built-in tools need from the app (database work lives outside this package). */
 export type BuiltinDeps = {
@@ -43,7 +49,7 @@ export function builtinTools(deps: BuiltinDeps): AgentTool<unknown>[] {
       name: toolNames.search,
       kind: "read",
       description:
-        "Search what the business has taught you (notes, questions and answers, files, its website). Use it before answering any question about the business: services, prices, timings, location, policies. Search in English with the key words of the question (translate it if the customer wrote in another language).",
+        "Search what the business has taught you (notes, questions and answers, files, its website). Use it before answering any question about the business: services, prices, timings, location, policies. Search in English with the key words of the question (translate it if the customer wrote in another language). Leave out the business's name and city: everything here is about this business.",
       input: z.object({ query: z.string().min(2).max(300).describe("What to look for") }),
       run: async ({ query }, ctx) => {
         const hits = await deps.searchKnowledge(query, ctx);
@@ -55,7 +61,7 @@ export function builtinTools(deps: BuiltinDeps): AgentTool<unknown>[] {
             hint: "Nothing found. Don't guess: say you'll check, or hand over.",
           };
         }
-        return { found: true, results: hits };
+        return { found: true, ...searchResults(hits) };
       },
     }),
     defineTool({

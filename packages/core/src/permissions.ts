@@ -353,6 +353,10 @@ export function chatScopes(a: Access, branchId: string): ChatScope[] {
   return out;
 }
 
+/** Do they see every chat of the branch, on all its numbers? */
+export const seesEveryChat = (a: Access, branchId: string) =>
+  chatScopes(a, branchId).some((s) => s.numbers === "all" && s.see === "all");
+
 /** May they see this chat? (The same rule as the SQL filter, for live updates.) */
 export function canSeeChat(
   a: Access,

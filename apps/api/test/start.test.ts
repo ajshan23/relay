@@ -41,8 +41,8 @@ const users: string[] = [];
 let owner = "";
 let viewer = "";
 
-async function signIn(role: "owner" | "member") {
-  const email = `${role}.${T}@firstday.test`;
+async function signIn(role: "owner" | "member", who: string = role) {
+  const email = `${who}.${T}@firstday.test`;
   const { user } = await auth.api.signUpEmail({ body: { email, password: PASSWORD, name: role } });
   users.push(user.id);
   await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, user.id));
@@ -343,5 +343,207 @@ describe("testing on the real number", () => {
     await testing(id, "DELETE");
     const [stopped] = await db.select().from(schema.aiAgent).where(eq(schema.aiAgent.id, id));
     assert.deepEqual([stopped?.status, stopped?.testCode], ["draft", null]);
+  });
+});
+
+describe("learning from the team's own chats", () => {
+  const L = schema.chatLesson;
+  const R = schema.chatLessonRun;
+  const channel = `ch_cl${T}`;
+  let agentId = "";
+  let runId = "";
+  const lessons = (cookie?: string) => call("/agents/lessons", { cookie });
+  const start = (cookie?: string, json: unknown = { agentId, agreed: true }) =>
+    call("/agents/lessons", { json, cookie });
+  const decide = (id: string, json: unknown, cookie?: string) =>
+    call(`/agents/lessons/${id}`, { json, cookie });
+  async function suggest(question: string, set: Partial<typeof L.$inferInsert> = {}) {
+    const id = newId("chatLesson");
+    const at = { organizationId: org, branchId: branch };
+    await db.insert(L).values({ id, runId, ...at, question, answer: "AED 300", chats: 12, ...set });
+    return id;
+  }
+
+  /** `n` chats someone from the team answered. */
+  async function chats(n: number) {
+    const ids = Array.from({ length: n }, (_, i) => `${T}${i}`);
+    const at = { organizationId: org, branchId: branch };
+    await db.insert(schema.contact).values(ids.map((k) => ({ id: `ct_${k}`, ...at })));
+    await db.insert(schema.contactIdentity).values(
+      ids.map(
+        (k) =>
+          ({
+            id: `ci_${k}`,
+            ...at,
+            contactId: `ct_${k}`,
+            channelType: "whatsapp",
+            scope: channel,
+            externalId: k,
+          }) as never,
+      ),
+    );
+    await db.insert(schema.conversation).values(
+      ids.map(
+        (k) =>
+          ({
+            id: `cv_${k}`,
+            ...at,
+            channelAccountId: channel,
+            contactId: `ct_${k}`,
+            contactIdentityId: `ci_${k}`,
+            lastMessageAt: new Date(),
+          }) as never,
+      ),
+    );
+    await db.insert(schema.message).values(
+      ids.map((k) => ({
+        id: `ms_${k}`,
+        organizationId: org,
+        conversationId: `cv_${k}`,
+        channelAccountId: channel,
+        direction: "outbound" as const,
+        senderType: "user" as const,
+        type: "text",
+        content: { type: "text", text: "AED 300" },
+        status: "sent" as const,
+        sentAt: new Date(),
+      })),
+    );
+  }
+
+  beforeEach(async () => {
+    await db.delete(schema.contact).where(eq(schema.contact.organizationId, org));
+    await db.delete(schema.channelAccount).where(eq(schema.channelAccount.id, channel));
+    await db.delete(R).where(eq(R.organizationId, org));
+    await db.insert(schema.channelAccount).values({
+      id: channel,
+      organizationId: org,
+      branchId: branch,
+      type: "whatsapp",
+      provider: "fake",
+      displayName: "Lumen",
+      externalId: channel,
+      status: "active",
+      credentials: "none",
+    } as never);
+    agentId = newId("aiAgent");
+    await db.insert(schema.aiAgent).values({
+      id: agentId,
+      organizationId: org,
+      branchId: branch,
+      handoff: { when: "", assignToUserId: null, message: "" },
+    });
+    runId = newId("chatLessonRun");
+  });
+  const finished = () =>
+    db.insert(R).values({ id: runId, organizationId: org, branchId: branch, agentId, status: "ready" });
+
+  it("starts only with enough chats and a clear yes, once", async () => {
+    await chats(19);
+    assert.deepEqual([(await lessons()).body.chats, (await lessons()).body.enough], [19, false]);
+    assert.equal((await start()).body.error, "too_few");
+    assert.equal((await call("/start")).body.oldChats, false);
+    await db.delete(schema.contact).where(eq(schema.contact.organizationId, org));
+    await chats(20);
+    assert.equal((await call("/start")).body.oldChats, true);
+    assert.equal((await start(owner, { agentId })).status, 422);
+    assert.equal((await start(owner, { agentId: "agt_nope", agreed: true })).status, 404);
+    assert.equal(jobs.length, 0);
+    assert.equal((await start()).status, 201);
+    assert.deepEqual(
+      jobs.map((j) => j.name),
+      ["chats"],
+    );
+    assert.equal((await start()).status, 409);
+    assert.equal((await call("/start")).body.oldChats, false);
+    const [run] = await db.select().from(R).where(eq(R.branchId, branch));
+    assert.ok(run?.createdByUserId);
+    await call("/agents/lessons/stop", { json: {} });
+    assert.equal(((await lessons()).body.run as { status: string }).status, "failed");
+    // Three a day.
+    assert.equal((await start()).status, 201);
+    await call("/agents/lessons/stop", { json: {} });
+    assert.equal((await start()).status, 201);
+    await call("/agents/lessons/stop", { json: {} });
+    assert.equal((await start()).status, 429);
+  });
+
+  it("teaches the agent only what is kept, once, as someone changed it", async () => {
+    await finished();
+    const id = await suggest("How much is cleaning?");
+    await suggest("Where are you?", { status: "known", chats: 30 });
+    const seen = (await lessons()).body as { lessons: { id: string }[]; known: unknown[] };
+    assert.deepEqual([seen.lessons.map((l) => l.id), seen.known.length], [[id], 1]);
+    const keep = { action: "keep", question: "Cleaning price?", answer: "AED 320" };
+    const both = await Promise.all([decide(id, keep), decide(id, keep)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [201, 404]);
+    const sources = await db
+      .select()
+      .from(schema.knowledgeSource)
+      .where(eq(schema.knowledgeSource.organizationId, org));
+    assert.deepEqual(
+      sources.map((s) => [s.kind, s.qa]),
+      [["qa", { question: "Cleaning price?", answer: "AED 320" }]],
+    );
+    assert.deepEqual(
+      jobs.map((j) => j.name),
+      ["index"],
+    );
+    const [row] = await db.select().from(L).where(eq(L.id, id));
+    assert.deepEqual([row?.status, row?.sourceId, !!row?.decidedByUserId], ["kept", sources[0]?.id, true]);
+  });
+
+  it("skips, and takes a skip back", async () => {
+    await finished();
+    const id = await suggest("How much is cleaning?");
+    assert.equal((await decide(id, { action: "skip" })).status, 200);
+    assert.deepEqual((await lessons()).body.lessons, []);
+    assert.equal((await decide(id, { action: "undo" })).status, 200);
+    assert.equal(((await lessons()).body.lessons as unknown[]).length, 1);
+    assert.equal((await decide(id, { action: "keep", question: "Hm?", answer: " " })).status, 422);
+  });
+
+  it("is only for people who may change the agent and see every chat", async () => {
+    await chats(20);
+    await finished();
+    const id = await suggest("How much is cleaning?");
+    const m = await signIn("member", "teacher");
+    const roleId = newId("role");
+    const grant = (permissions: string[]) =>
+      db
+        .insert(schema.role)
+        .values({ id: roleId, organizationId: org, name: `Teacher ${T}`, permissions } as never)
+        .onConflictDoUpdate({ target: schema.role.id, set: { permissions } as never });
+    await grant(["agent.view", "agent.manage", "chats.view"]);
+    await db.insert(schema.memberGrant).values({
+      id: newId("memberGrant"),
+      organizationId: org,
+      userId: m.id,
+      roleId,
+      allBranches: true,
+      allNumbers: true,
+    });
+    for (const cookie of [viewer, m.cookie]) {
+      assert.deepEqual((await lessons(cookie)).body, { allowed: false });
+      assert.equal((await start(cookie)).status, 403);
+      assert.equal((await decide(id, { action: "skip" }, cookie)).status, 403);
+      assert.equal((await call("/start", { cookie })).body.oldChats, false);
+    }
+    await grant(["agent.view", "agent.manage", "chats.view_all"]);
+    assert.equal((await lessons(m.cookie)).body.allowed, true);
+    // Another business's suggestion can't be reached.
+    const far = newId("chatLessonRun");
+    await db.insert(R).values({ id: far, organizationId: other, branchId: otherBranch, status: "ready" });
+    const farId = newId("chatLesson");
+    await db.insert(L).values({
+      id: farId,
+      runId: far,
+      organizationId: other,
+      branchId: otherBranch,
+      question: "Theirs?",
+      answer: "x",
+      chats: 5,
+    });
+    assert.equal((await decide(farId, { action: "skip" })).status, 404);
   });
 });

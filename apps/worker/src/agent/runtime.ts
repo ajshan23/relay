@@ -1371,7 +1371,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
           terms: searchTerms(query),
           embedding,
         });
-        return hits.map((h) => ({ source: h.title, text: h.content }));
+        return hits.map((h) => ({ source: h.title, text: h.content, byTeam: h.kind === "qa" }));
       },
       // An empty search is not yet a gap: the agent may search again or answer from the chat. Saying it
       // can't answer (cant_answer) is what records the question.

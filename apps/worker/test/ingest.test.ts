@@ -45,7 +45,7 @@ const process_ = createWebhookProcessor({ db, mediaQueue: mediaQueue as never, r
 
 let seq = 0;
 /** Stores a webhook the way the API does, and returns its id. */
-async function webhook(value: Record<string, unknown>) {
+async function webhook(value: Record<string, unknown>, field = "messages") {
   const id = newId("webhookEvent");
   await db.insert(schema.webhookEvent).values({
     id,
@@ -59,7 +59,7 @@ async function webhook(value: Record<string, unknown>) {
           id: "waba",
           changes: [
             {
-              field: "messages",
+              field,
               value: {
                 messaging_product: "whatsapp",
                 metadata: { phone_number_id: phoneId, display_phone_number: "1" },
@@ -166,6 +166,46 @@ after(async () => {
 });
 
 describe("receiving", () => {
+  it("brings old phone-app chats in closed, without counting them as closed today", async () => {
+    const phone = `91666${String(++seq).padStart(7, "0")}`;
+    const old = (id: string, body: string, ago: number) => ({
+      from: phone,
+      id: `wamid.${id}_${T}`,
+      timestamp: seconds(ago),
+      type: "text",
+      text: { body },
+      history_context: { status: "read" },
+    });
+    await run(
+      await webhook(
+        {
+          history: [
+            {
+              metadata: { phase: 0, chunk_order: 1, progress: 50 },
+              threads: [{ id: phone, messages: [old("h1", "how much is cleaning?", 90_000)] }],
+            },
+          ],
+        },
+        "history",
+      ),
+    );
+    const chat = async () => {
+      const [row] = await db
+        .select({ status: schema.conversation.status, closedAt: schema.conversation.closedAt })
+        .from(schema.conversation)
+        .innerJoin(
+          schema.contactIdentity,
+          eq(schema.contactIdentity.id, schema.conversation.contactIdentityId),
+        )
+        .where(eq(schema.contactIdentity.externalId, phone));
+      return row;
+    };
+    assert.deepEqual(await chat(), { status: "closed", closedAt: null });
+    // Writing in now opens it like any other.
+    await run(await webhook(text(phone, `wamid.h2_${T}`)));
+    assert.equal((await chat())?.status, "open");
+  });
+
   it("keeps every live update when webhooks overlap", async () => {
     // A customer's message takes many steps; a receipt for an unknown message takes one.
     let heard = 0;

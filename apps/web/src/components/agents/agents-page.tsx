@@ -48,7 +48,7 @@ const titles: Record<string, { title: string; description: string }> = {
   "go-live": { title: "Go live", description: "Decide which chats your agent answers, and when." },
   improve: {
     title: "Improve",
-    description: "Questions your agent couldn't answer. Answer them once and it knows next time.",
+    description: "Teach your agent from real chats: what your team usually answers, and what it couldn't.",
   },
   website: { title: "Website", description: "Pages from your website your agent can read and answer from." },
   files: { title: "Files", description: "Price lists, brochures and policies your agent can answer from." },
@@ -181,7 +181,7 @@ export function AgentsPage() {
           ) : null}
           {view === "go-live" ? <GoLiveView key={agent.id} agent={agent} overview={q.data} /> : null}
           {view === "improve" ? (
-            <ImproveView key={agent.id} agent={agent} canManage={q.data.canManage} />
+            <ImproveView key={agent.id} agent={agent} canManage={q.data.canManage} aiReady={q.data.aiReady} />
           ) : null}
           {view === "website" ? <KnowledgeView kind="website" canManage={q.data.canManage} /> : null}
           {view === "files" ? <KnowledgeView kind="file" canManage={q.data.canManage} /> : null}

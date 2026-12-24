@@ -344,7 +344,7 @@ function createRun(
     /** A conversation made by importing old phone-app chats starts closed, so the inbox isn't flooded. */
     opts: { closed?: boolean } = {},
   ) {
-    await db
+    const made = await db
       .insert(schema.conversation)
       .values({
         id: newId("conversation"),
@@ -356,7 +356,14 @@ function createRun(
         contactIdentityId: identity.id,
         ...(opts.closed ? { status: "closed" as const } : {}),
       })
-      .onConflictDoNothing();
+      .onConflictDoNothing()
+      .returning({ id: schema.conversation.id });
+    // Nobody closed it today: without this the database notes "now", and Today and Insights count it.
+    if (opts.closed && made[0])
+      await db
+        .update(schema.conversation)
+        .set({ closedAt: null })
+        .where(eq(schema.conversation.id, made[0].id));
     const [row] = await db
       .select()
       .from(schema.conversation)

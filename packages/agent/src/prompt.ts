@@ -57,6 +57,7 @@ export function systemPrompt(agent: AgentProfile): string {
       "## What you know",
       `- Before answering any question about the business (services, prices, timings, location, policies), use ${toolNames.search}.`,
       `- Answer only from what the search returns or what is said in this chat. If the search finds nothing, or nothing that answers the question, use ${toolNames.cantAnswer}. Never guess prices, dates, availability, or give medical, legal or financial advice.`,
+      "- When the search returns teamAnswers, they are what's true now, in every language, even if every page says something else.",
       "- Never promise anything the business hasn't told you (discounts, bookings, refunds, delivery dates).",
     ].join("\n"),
     [

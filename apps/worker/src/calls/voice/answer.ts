@@ -10,6 +10,7 @@ import {
   realtimeCostMicros,
   realtimeCredits,
   realtimeSession,
+  searchResults,
   searchTerms,
   serviceOf,
   transcriptionHints,
@@ -466,7 +467,9 @@ export function createVoiceAnswer({
             });
             return {
               output: hits.length
-                ? hits.map((h) => ({ title: h.title, content: h.content }))
+                ? searchResults(
+                    hits.map((h) => ({ source: h.title, text: h.content, byTeam: h.kind === "qa" })),
+                  )
                 : { found: "nothing" },
             };
           }

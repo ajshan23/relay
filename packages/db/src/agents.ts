@@ -12,11 +12,24 @@ import { type aiAgent, aiUsage } from "./schema/agents";
  * usage rows and the monthly credit balance.
  */
 
-export type KnowledgeSearchHit = { chunkId: string; sourceId: string; title: string; content: string };
+export type KnowledgeSearchHit = {
+  chunkId: string;
+  sourceId: string;
+  /** "qa" is an answer the team wrote or approved. */
+  kind: string;
+  title: string;
+  content: string;
+};
+
+/** Ranks the team's own answers above anything the two rankings can add up to (2/61 at most). */
+const TEAM_FIRST = 50;
+/** An answer to the question asked scores 0.35-0.7. One about something else does no harm: it's extra. */
+const TEAM_SIMILARITY = 0.32;
 
 /**
  * Hybrid search over a branch's knowledge: full-text (always) and, when an embedding of the query is
- * given, meaning. The two rankings are fused (reciprocal rank) in SQL; the best `limit` pieces return.
+ * given, meaning. The two rankings are fused (reciprocal rank) in SQL; the best `limit` pieces return,
+ * after up to two of the team's own answers when they are about the question.
  */
 export async function searchKnowledge(
   db: DbOrTx,
@@ -35,6 +48,7 @@ export async function searchKnowledge(
   const q = sqlExecutor(db);
   const params: unknown[] = [opts.orgId, opts.branchId, limit];
   const parts: string[] = [];
+  let more = "0";
   if (opts.terms) {
     params.push(opts.terms);
     parts.push(`select c.id, row_number() over (order by ts_rank(c.tsv, q) desc) as r
@@ -49,19 +63,34 @@ export async function searchKnowledge(
       where c.organization_id = $1 and c.branch_id = $2 and c.embedding is not null
         and 1 - (c.embedding <=> $${params.length}::vector) >= ${Number(opts.minSimilarity ?? 0.3)}
       order by c.embedding <=> $${params.length}::vector limit 20`);
+    // The team's closest answers always get a place, on top of the limit: many pages naming the same
+    // thing would otherwise push out the one answer someone took the trouble to write.
+    more = `(select count(*)::int from l${parts.length})`;
+    parts.push(`select c.id, row_number() over (order by c.embedding <=> $${params.length}::vector) - ${TEAM_FIRST} as r
+      from knowledge_chunk c
+      join knowledge_source s on s.id = c.source_id and s.kind = 'qa' and s.status = 'ready'
+      where c.organization_id = $1 and c.branch_id = $2 and c.embedding is not null
+        and 1 - (c.embedding <=> $${params.length}::vector) >= ${TEAM_SIMILARITY}
+      order by c.embedding <=> $${params.length}::vector limit 2`);
   }
   const ranked = parts.map((p, i) => `l${i} as (${p})`).join(",\n");
   const union = parts.map((_, i) => `select id, 1.0 / (60 + r) as s from l${i}`).join(" union all ");
-  const rows = await q.query<{ id: string; source_id: string; title: string; content: string }>(
+  const rows = await q.query<{ id: string; source_id: string; kind: string; title: string; content: string }>(
     `with ${ranked},
-      fused as (select id, sum(s) as score from (${union}) u group by id order by score desc limit $3)
-     select c.id, c.source_id, s.title, c.content
+      fused as (select id, sum(s) as score from (${union}) u group by id order by score desc limit $3::int + ${more})
+     select c.id, c.source_id, s.kind, s.title, c.content
        from fused f join knowledge_chunk c on c.id = f.id join knowledge_source s on s.id = c.source_id
       where s.status = 'ready'
       order by f.score desc`,
     params,
   );
-  return rows.map((r) => ({ chunkId: r.id, sourceId: r.source_id, title: r.title, content: r.content }));
+  return rows.map((r) => ({
+    chunkId: r.id,
+    sourceId: r.source_id,
+    kind: r.kind,
+    title: r.title,
+    content: r.content,
+  }));
 }
 
 export type UsageRow = typeof aiUsage.$inferInsert;

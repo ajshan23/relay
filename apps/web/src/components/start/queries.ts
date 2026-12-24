@@ -31,6 +31,8 @@ export type Start = {
   factsEdited: string | null;
   steps: Partial<Record<StartStep, string>>;
   whatsapp: boolean;
+  /** There are old chats she could learn from, and nobody has started that yet. */
+  oldChats: boolean;
   canManage: boolean;
   canCatalogue: boolean;
 };

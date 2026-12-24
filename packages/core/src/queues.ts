@@ -40,7 +40,8 @@ export const queues = {
   knowledge: "knowledge",
   /**
    * Getting to know a business: "learn" reads its website, files or notes and works out the facts the
-   * AI agent starts with (job id the learn run's id).
+   * AI agent starts with (job id the learn run's id). "chats" finds what customers ask most in the
+   * branch's own chats and what the team answers (job id the chat lesson run's id).
    */
   learn: "learn",
   /**

@@ -20,11 +20,15 @@ export function FirstStep() {
   const { data } = useStart(can("agent.manage", branch.id));
   const [closed, close] = useClosed(branch.id);
   if (!data?.canManage) return null;
-  const step = nextStep(data);
-  if (!step || closed === undefined || closed === step.id) return null;
+  if (closed === undefined) return null;
+  const step = nextStep(data, closed);
+  if (!step || closed.includes(step.id)) return null;
   const name = data.agent?.name ?? "Mira";
   return (
-    <Panel padding="lg" className="flex flex-wrap items-center gap-4 border-primary/40 bg-accent">
+    <Panel
+      padding="lg"
+      className="relative flex flex-wrap items-center gap-4 border-primary/40 bg-accent pr-14"
+    >
       <AgentAvatar name={name} size="lg" decorative />
       <div className="min-w-0 flex-1 basis-56">
         <p className="font-medium">{step.title}</p>
@@ -40,7 +44,7 @@ export function FirstStep() {
         icon="close"
         label="Hide this"
         variant="ghost"
-        className="-mr-2 self-start"
+        className="absolute top-2 right-2"
         onClick={() => close(step.id)}
       />
     </Panel>
@@ -52,7 +56,7 @@ type Step = { id: string; title: string; note: string; label: string; href: stri
 /** How long the good news about her first customer stays up. */
 const NEWS_MS = 3 * 86_400_000;
 
-function nextStep({ agent, run, whatsapp, steps }: Start): Step | null {
+function nextStep({ agent, run, whatsapp, steps, oldChats }: Start, closed: string[]): Step | null {
   const name = agent?.name ?? "Mira";
   const live = agent?.status === "live";
   // Paused is a choice somebody made.
@@ -83,6 +87,15 @@ function nextStep({ agent, run, whatsapp, steps }: Start): Step | null {
         : "Connect your number. She answers no one until you say so.",
       label: "Connect WhatsApp",
       href: "/settings/channels",
+    };
+  // Worth doing, but nothing waits for it: closing it brings the next step.
+  if (oldChats && !closed.includes("chats"))
+    return {
+      id: "chats",
+      title: `${name} can learn from your old chats`,
+      note: "She finds what customers ask most and what your team answers. You choose what she keeps.",
+      label: "See how it works",
+      href: "/agents?view=improve",
     };
   if (agent?.status === "testing")
     return {
@@ -122,21 +135,24 @@ function nextStep({ agent, run, whatsapp, steps }: Start): Step | null {
     : null;
 }
 
-/** The step someone closed in this browser, per branch (undefined until it has been looked up). */
+/** The steps someone closed in this browser, per branch (undefined until they have been looked up). */
 function useClosed(branchId: string) {
   const key = `relay.first-step.${branchId}`;
-  const [closed, setClosed] = useState<string | null | undefined>(undefined);
+  const [closed, setClosed] = useState<string[] | undefined>(undefined);
   useEffect(() => {
     try {
-      setClosed(localStorage.getItem(key));
+      setClosed((localStorage.getItem(key) ?? "").split(",").filter(Boolean));
     } catch {
-      setClosed(null);
+      setClosed([]);
     }
   }, [key]);
   const close = (id: string) => {
-    setClosed(id);
+    // The optional one stays closed; of the others only the latest counts, as before.
+    const now = [...new Set([...(closed?.includes("chats") ? ["chats"] : []), id])];
+    if (id === "chats") now.push(...(closed ?? []).filter((c) => c !== "chats"));
+    setClosed(now);
     try {
-      localStorage.setItem(key, id);
+      localStorage.setItem(key, now.join(","));
     } catch {
       // Blocked storage: it stays closed for this visit.
     }

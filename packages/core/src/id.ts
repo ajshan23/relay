@@ -69,6 +69,8 @@ export const idPrefixes = {
   aiCreditLedger: "cl",
   learnRun: "lrn",
   tryLink: "tl",
+  chatLessonRun: "clr",
+  chatLesson: "cls",
 } as const;
 
 export type IdKind = keyof typeof idPrefixes;

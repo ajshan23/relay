@@ -3,6 +3,7 @@
 import type { AgentToolSave, HttpToolConfig, McpServerTool, McpToolConfig } from "@relay/core/agent-tools";
 import type { AgentSettings } from "@relay/core/agents";
 import type { BookingRange } from "@relay/core/bookings";
+import type { LessonFlag } from "@relay/core/chat-lessons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { mediaUrl } from "@/components/catalog/media-url";
 import { inBranch } from "@/components/contacts/queries";
@@ -107,6 +108,7 @@ export const agentKeys = {
   overview: (branch: string) => ["agents", branch] as const,
   knowledge: (branch: string) => ["agents", branch, "knowledge"] as const,
   gaps: (branch: string) => ["agents", branch, "gaps"] as const,
+  lessons: (branch: string) => ["agents", branch, "lessons"] as const,
   usage: (branch: string) => ["agents", branch, "usage"] as const,
   tools: (branch: string, agentId: string) => ["agents", branch, "tools", agentId] as const,
 };
@@ -346,6 +348,84 @@ export function useGapActions() {
     }),
     dismiss: useMutation({
       mutationFn: (id: string) => api(inBranch(`/agents/gaps/${id}/dismiss`, branch), { method: "POST" }),
+      onSuccess: refresh,
+    }),
+  };
+}
+
+/** An answer the team often gives, found in the branch's own chats. */
+export type Lesson = {
+  id: string;
+  question: string;
+  answer: string;
+  chats: number;
+  flags: LessonFlag[];
+  /** What the agent says today, when that's something else. */
+  agentAnswer: string | null;
+};
+
+export type Lessons =
+  | { allowed: false }
+  | {
+      allowed: true;
+      /** Chats there are to learn from. */
+      chats: number;
+      enough: boolean;
+      /** How far the old chats have been copied from the phone (0-100), while that's going on. */
+      importing: number | null;
+      run: {
+        id: string;
+        status: "queued" | "reading" | "thinking" | "ready" | "failed";
+        chats: number;
+        questions: number;
+        error: string | null;
+        finishedAt: string | null;
+      } | null;
+      lessons: Lesson[];
+      known: { id: string; question: string; chats: number }[];
+    };
+
+export const readingChats = (data: Lessons | undefined) =>
+  !!data?.allowed && !!data.run && ["queued", "reading", "thinking"].includes(data.run.status);
+
+export function useLessons() {
+  const branch = useBranchId();
+  return useQuery({
+    queryKey: agentKeys.lessons(branch),
+    queryFn: () => api<Lessons>(inBranch("/agents/lessons", branch)),
+    enabled: !!branch,
+    refetchInterval: (q) =>
+      readingChats(q.state.data)
+        ? 1_500
+        : q.state.data?.allowed && q.state.data.importing !== null
+          ? 30_000
+          : false,
+  });
+}
+
+export function useLessonActions() {
+  const branch = useBranchId();
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: ["agents", branch] });
+  const send = (path: string, json?: unknown) =>
+    api(inBranch(`/agents/lessons${path}`, branch), { method: "POST", json });
+  return {
+    start: useMutation({
+      mutationFn: (agentId: string) => send("", { agentId, agreed: true }),
+      onSuccess: () => {
+        void qc.invalidateQueries({ queryKey: ["start", branch] });
+        return refresh();
+      },
+    }),
+    stop: useMutation({ mutationFn: () => send("/stop"), onSuccess: refresh }),
+    decide: useMutation({
+      mutationFn: ({
+        id,
+        ...decision
+      }: { id: string } & (
+        | { action: "keep"; question: string; answer: string }
+        | { action: "skip" | "undo" }
+      )) => send(`/${id}`, decision),
       onSuccess: refresh,
     }),
   };
