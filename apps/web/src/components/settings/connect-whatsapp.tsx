@@ -5,10 +5,12 @@ import { Modal, ModalActions } from "@relay/ui/components/modal";
 import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { keys } from "@/components/inbox/queries";
 import type { ChannelSummary } from "@/components/inbox/types";
 import { useBranch } from "@/components/shell/branch-context";
+import { useStart } from "@/components/start/queries";
 import { ApiError, api } from "@/lib/api";
 import { runSignup, type SignupSession, SignupStopped } from "./embedded-signup";
 
@@ -86,6 +88,12 @@ export function useConnectWhatsApp() {
   const qc = useQueryClient();
   const [phase, setPhase] = useState<Phase>({ step: "idle" });
   const reconnectRef = useRef<string | null>(null);
+  // A new number and an agent customers don't get yet: trying her on it is the next thing to do.
+  const { data: firstDay } = useStart(phase.step === "done" && !phase.reconnected);
+  const testNext =
+    firstDay?.canManage && (firstDay.agent?.status === "draft" || firstDay.agent?.status === "testing")
+      ? firstDay.agent.name
+      : null;
 
   // Leaving mid-way would lose the connection Meta just made.
   useEffect(() => {
@@ -202,7 +210,14 @@ export function useConnectWhatsApp() {
       footer={
         phase.step === "done" ? (
           <ModalActions>
-            <Button onClick={() => setPhase({ step: "idle" })}>Done</Button>
+            <Button variant={testNext ? "outline" : "default"} onClick={() => setPhase({ step: "idle" })}>
+              Done
+            </Button>
+            {testNext ? (
+              <Button asChild>
+                <Link href="/agents?view=go-live&test=1">Test {testNext} on it</Link>
+              </Button>
+            ) : null}
           </ModalActions>
         ) : phase.step === "error" ? (
           <ModalActions>

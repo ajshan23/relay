@@ -81,10 +81,14 @@ const titles: Record<string, { title: string; description: string }> = {
 /** Catalogue views work without an AI agent: the team uses the catalogue too. */
 const catalogViews = new Set(["items", "types-and-fields", "import", "bookings", "booking-settings"]);
 
-export const statusWords: Record<Agent["status"], { label: string; tone: "good" | "plain" | "warning" }> = {
+export const statusWords: Record<
+  Agent["status"],
+  { label: string; tone: "good" | "plain" | "warning" | "primary" }
+> = {
   live: { label: "Live", tone: "good" },
   draft: { label: "Not live yet", tone: "plain" },
   paused: { label: "Paused", tone: "warning" },
+  testing: { label: "Testing", tone: "primary" },
 };
 
 export { errorText };

@@ -43,6 +43,7 @@ import {
   previewText,
   publishInboxEvent,
 } from "@relay/core";
+import { testCodeIn, testGreeting } from "@relay/core/agent-test";
 import { agentToolLimits, type McpToolConfig, type ToolSecret } from "@relay/core/agent-tools";
 import {
   type AgentRunInput,
@@ -50,7 +51,6 @@ import {
   agentHandoffSchema,
   agentLimits,
   agentWorkflow,
-  withinAgentHours,
 } from "@relay/core/agents";
 import {
   automationEvents,
@@ -71,6 +71,7 @@ import { taskDueDate, taskDueLabel } from "@relay/core/google-tasks";
 import {
   addFollowUpTask,
   agentFreeTimes,
+  agentOnDuty,
   aiCredits,
   and,
   bookableServices,
@@ -92,6 +93,7 @@ import {
   moveBooking,
   ne,
   openFollowUps,
+  or,
   planOf,
   reachedStep,
   recordAiUsage,
@@ -141,6 +143,10 @@ const couldNotAnswer = new Set([
   "Took too long to answer",
 ]);
 const isLive = (r: RunRow | null | undefined) => !!r && !finished.has(r.status);
+
+/** Live answers anyone; testing goes on answering the testers' chats, and no others. */
+const answers = (status: string, input: AgentRunInput) =>
+  status === "live" || (status === "testing" && !!input.test);
 
 /** How a run ended (its output), read before answering an unclaimed chat again. */
 type Ended = "handoff" | "close" | "idle" | "max_turns" | "send_failed" | "not_live" | "stopped" | "paused";
@@ -232,6 +238,8 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     greeting?: string;
     /** The run handing the chat over (it may hold the chat). */
     fromRunId?: string;
+    /** A tester's chat. */
+    test?: boolean;
   }): Promise<string | null> {
     const c = o.conversation;
     const input: AgentRunInput = {
@@ -245,12 +253,14 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       trigger: o.trigger,
       ...(o.automationId ? { automationId: o.automationId } : {}),
       ...(o.greeting ? { greeting: o.greeting } : {}),
+      ...(o.test ? { test: true as const } : {}),
     };
     const labels: AgentRunLabels = {
       agentId: o.agentId,
       contactId: o.contactId,
       conversationId: c.id,
       ai: true,
+      ...(o.test ? { test: true as const } : {}),
       stopOnAgentReply: true,
       stopOnOptOut: true,
     };
@@ -283,18 +293,28 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
 
   /**
    * Why an agent shouldn't take this chat now, or null when it can: it isn't live, it's outside its
-   * hours, or in the last day it handed this chat to the team or the team stepped in. The same rules
-   * whether the chat came unclaimed or an automation's "Hand to AI agent" step passed it on.
+   * hours (or the business is open, when it only covers for a closed one), or in the last day it handed
+   * this chat to the team or the team stepped in. The same rules whether the chat came unclaimed or an
+   * automation's "Hand to AI agent" step passed it on.
+   *
+   * While it's being tested it takes its testers' chats and nobody else's, at any hour and right after a
+   * hand-over too: trying that twice in a row is what testing is.
    */
   async function whyNotTake(
-    agent: Pick<typeof schema.aiAgent.$inferSelect, "status" | "hours">,
+    agent: typeof schema.aiAgent.$inferSelect,
     conversationId: string,
-  ): Promise<"not_live" | "outside_hours" | "recently_handed_over" | "team_took_over" | null> {
+    contactId: string | null,
+  ): Promise<
+    "not_live" | "outside_hours" | "business_open" | "recently_handed_over" | "team_took_over" | null
+  > {
+    if (agent.status === "testing") return (await isTester(agent.id, contactId)) ? null : "not_live";
     if (agent.status !== "live") return "not_live";
-    if (!withinAgentHours(agent.hours)) return "outside_hours";
+    if (!(await agentOnDuty(db, agent))) return agent.afterHours ? "business_open" : "outside_hours";
     const [last] = await kairos.listRuns({
       workflow: agentWorkflow.name,
       labels: { conversationId },
+      // What someone tried before going live mustn't keep her silent for them afterwards.
+      withoutLabels: ["test"],
       limit: 1,
     });
     const recent = last?.finished_at && Date.now() - new Date(last.finished_at).getTime() < 24 * 3_600_000;
@@ -304,38 +324,60 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     return null;
   }
 
+  async function isTester(agentId: string, contactId: string | null): Promise<boolean> {
+    if (!contactId) return false;
+    const t = schema.agentTester;
+    const [row] = await db
+      .select({ contactId: t.contactId })
+      .from(t)
+      .where(and(eq(t.agentId, agentId), eq(t.contactId, contactId)))
+      .limit(1);
+    return !!row;
+  }
+
   /** An automation's "Hand to AI agent" step: the agent row (any branch status) and why not, if so. */
-  async function canTake(agentId: string, conversationId: string) {
+  async function canTake(agentId: string, conversationId: string, contactId: string | null) {
     const [agent] = await db.select().from(schema.aiAgent).where(eq(schema.aiAgent.id, agentId)).limit(1);
     if (!agent) return { agent: null, blocked: "no_agent" as const };
-    return { agent, blocked: await whyNotTake(agent, conversationId) };
+    return { agent, blocked: await whyNotTake(agent, conversationId, contactId) };
   }
 
   /**
    * The router found no automation for a customer message: the branch's agent answers it when it is
    * live, answers unclaimed chats, it's within its hours, nobody is assigned, and the agent didn't just
-   * hand this chat over (or get stopped by the team) in the last day.
+   * hand this chat over (or get stopped by the team) in the last day. An agent being tested comes first
+   * for its testers, whoever the chat was given to.
    */
   async function maybeStartUnclaimed(conv: Conversation, ev: InboundEventPayload) {
     if (!d.callModel) return { action: "none", reason: "ai_not_configured" };
     if (conv.kind !== "direct" || !conv.branchId || !conv.contactId)
       return { action: "none", reason: "not_direct" };
-    if (conv.assignedUserId) return { action: "none", reason: "chat_assigned" };
     if (ev.optOut) return { action: "none", reason: "opt_out" };
-    const [agent] = await db
+    const A = schema.aiAgent;
+    const agents = await db
       .select()
-      .from(schema.aiAgent)
+      .from(A)
       .where(
         and(
-          eq(schema.aiAgent.branchId, conv.branchId),
-          eq(schema.aiAgent.status, "live"),
-          eq(schema.aiAgent.answerUnclaimed, true),
+          eq(A.branchId, conv.branchId),
+          or(and(eq(A.status, "live"), eq(A.answerUnclaimed, true)), eq(A.status, "testing")),
         ),
       )
-      .limit(1);
-    if (!agent) return { action: "none", reason: "no_agent" };
-    const blocked = await whyNotTake(agent, conv.id);
-    if (blocked) return { action: "none", reason: blocked };
+      .orderBy(A.createdAt);
+    let agent: (typeof agents)[number] | undefined;
+    for (const a of agents)
+      if (a.status === "testing" && (await isTester(a.id, conv.contactId))) {
+        agent = a;
+        break;
+      }
+    const test = !!agent;
+    if (!agent) {
+      if (conv.assignedUserId) return { action: "none", reason: "chat_assigned" };
+      agent = agents.find((a) => a.status === "live");
+      if (!agent) return { action: "none", reason: "no_agent" };
+      const blocked = await whyNotTake(agent, conv.id, conv.contactId);
+      if (blocked) return { action: "none", reason: blocked };
+    }
     const runId = await startRun({
       agentId: agent.id,
       conversation: conv,
@@ -343,10 +385,57 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       source: "unclaimed",
       trigger: { messageId: ev.messageId, text: ev.text },
       idempotencyKey: `ai:${ev.messageId}`,
+      test,
     });
     return runId
       ? { action: "ai_started", agentId: agent.id, runId }
       : { action: "ignored", reason: "chat_in_automation" };
+  }
+
+  /**
+   * A message with a test code makes its sender a tester of that agent and starts a fresh chat with it,
+   * whatever was going on there before. Null when it isn't one (or it ran out): an ordinary message then.
+   */
+  async function becomeTester(conv: Conversation, ev: InboundEventPayload) {
+    const code = testCodeIn(ev.text);
+    if (!code || !d.callModel || conv.kind !== "direct" || !conv.branchId || !conv.contactId) return null;
+    const A = schema.aiAgent;
+    const [agent] = await db
+      .select()
+      .from(A)
+      .where(
+        and(
+          eq(A.organizationId, conv.organizationId),
+          eq(A.branchId, conv.branchId),
+          eq(A.status, "testing"),
+          eq(A.testCode, code),
+          gt(A.testCodeExpiresAt, new Date()),
+        ),
+      )
+      .limit(1);
+    if (!agent) return null;
+    await db
+      .insert(schema.agentTester)
+      .values({ agentId: agent.id, contactId: conv.contactId, conversationId: conv.id })
+      .onConflictDoUpdate({
+        target: [schema.agentTester.agentId, schema.agentTester.contactId],
+        set: { conversationId: conv.id },
+      });
+    if (conv.automationRunId) {
+      await kairos.cancel(conv.automationRunId);
+      await release(conv.id, conv.automationRunId);
+    }
+    const runId = await startRun({
+      agentId: agent.id,
+      conversation: { ...conv, automationRunId: null },
+      contactId: conv.contactId,
+      source: "unclaimed",
+      trigger: null,
+      greeting: testGreeting(agent.name),
+      idempotencyKey: `ai:${ev.messageId}`,
+      test: true,
+    });
+    return { action: "tester_added", agentId: agent.id, runId };
   }
 
   // ------------------------------------------------------------------ the run
@@ -364,7 +453,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
             ? { ...a, triggerAnswered: await lastWordIsOurs(input.conversationId) }
             : a;
         });
-        if (agent?.status !== "live") {
+        if (!agent || !answers(agent.status, input)) {
           ended = "not_live";
         } else {
           ended = await converse(ctx, input, agent, (n) => {
@@ -376,10 +465,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         await ctx.step("release chat", () => release(input.conversationId, ctx.runId));
         throw err;
       }
-      await ctx.step("release chat", async () => {
-        await release(input.conversationId, ctx.runId);
-        if (turns > 0) await reachedStep(db, input.organizationId, "first_customer");
-      });
+      await ctx.step("release chat", () => release(input.conversationId, ctx.runId));
       return { ended, turns };
     },
   );
@@ -610,7 +696,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       // them like typed messages; folded into this step so chats already running replay unchanged.
       const now = await ctx.step(`t${turn}:live`, async (): Promise<LoadedAgent | false> => {
         const fresh = await loadAgent(agent.id, input.organizationId);
-        if (fresh?.status !== "live") return false;
+        if (!fresh || !answers(fresh.status, input)) return false;
         if (d.hearVoiceNotes && fresh.voiceNotes !== "off") {
           try {
             await d.hearVoiceNotes({
@@ -697,7 +783,12 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
             read.at &&
             (await customerWroteSince(input.conversationId, read.at))
               ? { ok: true, superseded: true }
-              : send(),
+              : send().then(async (sent) => {
+                  // Her first answer to a real customer: good news worth showing the business at once.
+                  if (sent.ok && turn === 1 && !input.test)
+                    await reachedStep(db, input.organizationId, "first_customer").catch(() => {});
+                  return sent;
+                }),
         );
       switch (outcome.kind) {
         case "silent":
@@ -1879,7 +1970,10 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       .update(schema.conversation)
       .set({
         status: "open",
-        ...(agent.handoff.assignToUserId ? { assignedUserId: agent.handoff.assignToUserId } : {}),
+        // A test isn't anyone's work: it shows under "Needs you" but isn't given to a person.
+        ...(agent.handoff.assignToUserId && !input.test
+          ? { assignedUserId: agent.handoff.assignToUserId }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(schema.conversation.id, input.conversationId))
@@ -1936,7 +2030,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     };
   }
 
-  return { run, startRun, canTake, maybeStartUnclaimed, release, callHelpers };
+  return { run, startRun, canTake, maybeStartUnclaimed, becomeTester, release, callHelpers };
 }
 
 export type CallHelpers = NonNullable<

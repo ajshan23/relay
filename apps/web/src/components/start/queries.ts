@@ -2,6 +2,7 @@
 
 import type { BusinessFacts, LearnErrorCode, LearnItem, LearnKind, StartStep } from "@relay/core/learn";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AgentStatus } from "@/components/agents/queries";
 import { inBranch } from "@/components/contacts/queries";
 import { useBranch } from "@/components/shell/branch-context";
 import { api } from "@/lib/api";
@@ -24,7 +25,7 @@ export type Start = {
   run: LearnRun | null;
   /** What she knew before `run`, when that one failed. */
   before: LearnRun | null;
-  agent: { id: string; name: string; status: "draft" | "live" | "paused"; answerUnclaimed: boolean } | null;
+  agent: { id: string; name: string; status: AgentStatus; answerUnclaimed: boolean } | null;
   factsSourceId: string | null;
   /** The facts note as someone corrected it, or null while it's as Mira wrote it. */
   factsEdited: string | null;

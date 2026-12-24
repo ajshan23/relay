@@ -17,7 +17,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { organization, user } from "./auth";
 import { branch } from "./branches";
-import { conversation, storedFile } from "./messaging";
+import { contact, conversation, storedFile } from "./messaging";
 
 /*
  * The AI agent ("Mira"): what one branch teaches it, what it knows, and what it costs.
@@ -27,7 +27,8 @@ import { conversation, storedFile } from "./messaging";
  * conversation.ai_agent_id saying which agent it is.
  */
 
-export const agentStatus = pgEnum("ai_agent_status", ["draft", "live", "paused"]);
+/** testing: on the real number, but answering only its testers (agent_tester). */
+export const agentStatus = pgEnum("ai_agent_status", ["draft", "live", "paused", "testing"]);
 export const agentModel = pgEnum("ai_agent_model", ["fast", "smart"]);
 /** Which AI model family writes the replies (embeddings stay on OpenAI either way). */
 export const agentEngine = pgEnum("ai_agent_engine", ["gpt", "claude"]);
@@ -90,11 +91,16 @@ export const aiAgent = pgTable(
     /** Answer chats that no automation took and nobody is assigned to. */
     answerUnclaimed: boolean("answer_unclaimed").notNull().default(false),
     hours: jsonb("hours").$type<AgentHours>(),
+    /** Only answers when the business is closed (its opening hours are in booking_setting). */
+    afterHours: boolean("after_hours").notNull().default(false),
     /** Contact fields (keys) it may fill in; tags are always allowed. */
     editableFields: text("editable_fields").array().notNull().default(sql`'{}'::text[]`),
     status: agentStatus("status").notNull().default("draft"),
     /** Set once a turn has been tried in the browser (the go-live checklist). */
     triedAt: timestamp("tried_at"),
+    /** Sending this on WhatsApp makes someone a tester, until it runs out. */
+    testCode: text("test_code"),
+    testCodeExpiresAt: timestamp("test_code_expires_at", { withTimezone: true }),
     createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -105,6 +111,25 @@ export const aiAgent = pgTable(
     uniqueIndex("ai_agent_unclaimed_uidx")
       .on(t.branchId)
       .where(sql`${t.answerUnclaimed} and ${t.status} = 'live'`),
+  ],
+);
+
+/** Who an agent answers while it's being tested. */
+export const agentTester = pgTable(
+  "agent_tester",
+  {
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => aiAgent.id, { onDelete: "cascade" }),
+    contactId: text("contact_id")
+      .notNull()
+      .references(() => contact.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id").references(() => conversation.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.agentId, t.contactId] }),
+    index("agent_tester_contact_idx").on(t.contactId),
   ],
 );
 

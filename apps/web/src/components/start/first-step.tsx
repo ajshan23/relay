@@ -1,58 +1,28 @@
 "use client";
 
-import { Icon } from "@relay/ui/components/icon";
+import { Icon, IconButton } from "@relay/ui/components/icon";
 import { AgentAvatar } from "@relay/ui/components/person";
 import { Panel } from "@relay/ui/components/section";
 import { Button } from "@relay/ui/ui/button";
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { useBranch } from "@/components/shell/branch-context";
 import { useMe } from "@/lib/me";
-import { isWorking, useStart } from "./queries";
+import { isWorking, type Start, useStart } from "./queries";
 
 /**
- * At the top of Today while the agent isn't answering customers yet: the one next thing to do. Gone
- * once she's live on WhatsApp, and never shown to people who can't change her.
+ * At the top of Today until the agent has answered her first real customer: the one next thing to do.
+ * Never shown to people who can't change her, and it can be closed; the next step shows again.
  */
 export function FirstStep() {
   const { branch } = useBranch();
   const { can } = useMe();
   const { data } = useStart(can("agent.manage", branch.id));
+  const [closed, close] = useClosed(branch.id);
   if (!data?.canManage) return null;
-  const { agent, run, whatsapp } = data;
-  // Paused is a choice somebody made; live on WhatsApp is the goal reached.
-  const live = agent?.status === "live";
-  if (agent?.status === "paused" || (live && whatsapp)) return null;
-  const name = agent?.name ?? "Mira";
-  const learned = !!run?.facts || run?.errorCode === "ai_failed";
-  const step = isWorking(run)
-    ? {
-        title: `${name} is reading about your business`,
-        note: "Come and see what she finds.",
-        label: "Watch",
-        href: "/start",
-      }
-    : !learned && !data.steps.tried && !live
-      ? {
-          title: "Meet Mira, your AI agent",
-          note: "She reads your website or price list, and you can ask her anything a minute later.",
-          label: "Let her learn my business",
-          href: "/start",
-        }
-      : !whatsapp
-        ? {
-            title: live ? `${name} is live, but WhatsApp isn't connected` : `${name} is ready for WhatsApp`,
-            note: live
-              ? "Connect your number and she starts answering."
-              : "Connect your number. She answers no one until you say so.",
-            label: "Connect WhatsApp",
-            href: "/settings/channels",
-          }
-        : {
-            title: `${name} isn't answering customers yet`,
-            note: "WhatsApp is connected. Choose which chats she takes, then go live.",
-            label: "Go live",
-            href: "/agents?view=go-live",
-          };
+  const step = nextStep(data);
+  if (!step || closed === undefined || closed === step.id) return null;
+  const name = data.agent?.name ?? "Mira";
   return (
     <Panel padding="lg" className="flex flex-wrap items-center gap-4 border-primary/40 bg-accent">
       <AgentAvatar name={name} size="lg" decorative />
@@ -66,11 +36,110 @@ export function FirstStep() {
           <Icon name="arrowRight" size="sm" />
         </Link>
       </Button>
-      {learned && step.href !== "/start" ? (
-        <Button asChild variant="ghost">
-          <Link href="/start">Try her again</Link>
-        </Button>
-      ) : null}
+      <IconButton
+        icon="close"
+        label="Hide this"
+        variant="ghost"
+        className="-mr-2 self-start"
+        onClick={() => close(step.id)}
+      />
     </Panel>
   );
+}
+
+type Step = { id: string; title: string; note: string; label: string; href: string };
+
+/** How long the good news about her first customer stays up. */
+const NEWS_MS = 3 * 86_400_000;
+
+function nextStep({ agent, run, whatsapp, steps }: Start): Step | null {
+  const name = agent?.name ?? "Mira";
+  const live = agent?.status === "live";
+  // Paused is a choice somebody made.
+  if (agent?.status === "paused") return null;
+  if (isWorking(run))
+    return {
+      id: "reading",
+      title: `${name} is reading about your business`,
+      note: "Come and see what she finds.",
+      label: "Watch",
+      href: "/start",
+    };
+  const learned = !!run?.facts || run?.errorCode === "ai_failed";
+  if (!learned && !steps.tried && !live)
+    return {
+      id: "learn",
+      title: "Meet Mira, your AI agent",
+      note: "She reads your website or price list, and you can ask her anything a minute later.",
+      label: "Let her learn my business",
+      href: "/start",
+    };
+  if (!whatsapp)
+    return {
+      id: "connect",
+      title: live ? `${name} is live, but WhatsApp isn't connected` : `${name} is ready for WhatsApp`,
+      note: live
+        ? "Connect your number and she starts answering."
+        : "Connect your number. She answers no one until you say so.",
+      label: "Connect WhatsApp",
+      href: "/settings/channels",
+    };
+  if (agent?.status === "testing")
+    return {
+      id: "testing",
+      title: `${name} answers only you for now`,
+      note: "Happy with her answers on WhatsApp? Choose which customers she takes.",
+      label: "Let her answer customers",
+      href: "/agents?view=go-live",
+    };
+  if (!live)
+    return {
+      id: "test",
+      title: `Test ${name} on your real number`,
+      note: "WhatsApp is connected. She answers only you until you let her answer customers.",
+      label: "Test on WhatsApp",
+      href: "/agents?view=go-live&test=1",
+    };
+  if (!steps.first_customer)
+    // Only for a business that went live through this path: others have been live for long.
+    return steps.live
+      ? {
+          id: "waiting",
+          title: `${name} is live and waiting for her first customer`,
+          note: "It shows here when she has answered one. You can step into any chat.",
+          label: "Open the inbox",
+          href: "/conversations",
+        }
+      : null;
+  return Date.now() - new Date(steps.first_customer).getTime() < NEWS_MS
+    ? {
+        id: "first_customer",
+        title: `${name} answered her first customer`,
+        note: "See what they asked and what she said.",
+        label: "See her chats",
+        href: "/conversations?view=ai",
+      }
+    : null;
+}
+
+/** The step someone closed in this browser, per branch (undefined until it has been looked up). */
+function useClosed(branchId: string) {
+  const key = `relay.first-step.${branchId}`;
+  const [closed, setClosed] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    try {
+      setClosed(localStorage.getItem(key));
+    } catch {
+      setClosed(null);
+    }
+  }, [key]);
+  const close = (id: string) => {
+    setClosed(id);
+    try {
+      localStorage.setItem(key, id);
+    } catch {
+      // Blocked storage: it stays closed for this visit.
+    }
+  };
+  return [closed, close] as const;
 }

@@ -355,19 +355,26 @@ function NextStep({ start, agent }: { start: Start; agent: NonNullable<Start["ag
         label: "Connect WhatsApp",
         href: "/settings/channels",
       }
-    : !live
+    : agent.status === "testing"
       ? {
-          title: `Let ${agent.name} answer customers`,
-          note: "WhatsApp is connected. Choose which chats she takes, then go live.",
-          label: "Go live",
+          title: `${agent.name} answers only you for now`,
+          note: "Happy with her answers on WhatsApp? Choose which customers she takes.",
+          label: "Let her answer customers",
           href: "/agents?view=go-live",
         }
-      : {
-          title: `${agent.name} is live`,
-          note: "See who she's helping, and who is waiting for you.",
-          label: "Open Today",
-          href: "/today",
-        };
+      : !live
+        ? {
+            title: `Test ${agent.name} on your real number`,
+            note: "WhatsApp is connected. She answers only you until you let her answer customers.",
+            label: "Test on WhatsApp",
+            href: "/agents?view=go-live&test=1",
+          }
+        : {
+            title: `${agent.name} is live`,
+            note: "See who she's helping, and who is waiting for you.",
+            label: "Open Today",
+            href: "/today",
+          };
   return (
     <Panel padding="lg" className="flex flex-wrap items-center gap-4 border-primary/40 bg-accent">
       <span className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground">

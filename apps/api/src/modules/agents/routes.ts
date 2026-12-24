@@ -5,6 +5,7 @@ import { tryLimits } from "@relay/core/try-link";
 import {
   aiCredits,
   and,
+  bookingSettingsOf,
   desc,
   eq,
   gte,
@@ -29,6 +30,7 @@ import { parseBody } from "../branches/routes";
 import { type BranchEnv, canIn, requireBranch, requirePermission } from "../contacts/shared";
 import { assignableUsers } from "../conversations/access";
 import { registerTaskRoutes } from "./google-tasks";
+import { publicAgent, registerTestingRoutes } from "./testing";
 import { registerToolRoutes } from "./tools";
 import { registerLinkRoutes } from "./try-link";
 import { tryTurn } from "./try-turn";
@@ -38,10 +40,11 @@ import { tryTurn } from "./try-turn";
  *   GET    /api/agents                    the branch's agents, credits, whether AI is set up
  *   POST   /api/agents                    create one (from a starter or blank)
  *   PATCH  /api/agents/:id                Teach / Go live settings
- *   POST   /api/agents/:id/status         { status: live | paused | draft, answerUnclaimed? }
+ *   POST   /api/agents/:id/status         { status: live | paused | draft, answerUnclaimed?, afterHours? }
  *   DELETE /api/agents/:id
  *   POST   /api/agents/:id/try            one turn on a pretend chat (nothing reaches WhatsApp)
  *   …/api/agents/:id/link                  a link to try it on a phone (try-link.ts)
+ *   …/api/agents/:id/testing               only testers, on the real number (testing.ts)
  *   GET    /api/agents/knowledge          what the branch's agents know
  *   POST   /api/agents/knowledge          a note, a Q&A pair or a web page
  *   POST   /api/agents/knowledge/file     a PDF, Word or text file, or a photo (multipart "file")
@@ -160,8 +163,11 @@ export function agentRoutes(ctx: AppContext) {
       .from(K)
       .where(and(eq(K.organizationId, c.var.access.orgId), eq(K.branchId, c.var.branchId)));
     const credits = await aiCredits(ctx.db, c.var.access.orgId, defaultMonthlyCredits);
+    const opening = await bookingSettingsOf(ctx.db, c.var.access.orgId, c.var.branchId);
     return c.json({
-      agents,
+      agents: agents.map(publicAgent),
+      /** When the business is open, for "only when we're closed". */
+      opening: { hours: opening.hours, closedDates: opening.closedDates, timezone: opening.timezone },
       knowledge: sources ?? { ready: 0, all: 0 },
       credits,
       aiReady: aiConfigured(ctx.config),
@@ -197,7 +203,8 @@ export function agentRoutes(ctx: AppContext) {
         ...settings,
       })
       .returning();
-    return c.json({ agent: row }, 201);
+    if (!row) return fail(c, 500, "not_saved");
+    return c.json({ agent: publicAgent(row) }, 201);
   });
 
   app.patch("/:id", async (c) => {
@@ -240,7 +247,7 @@ export function agentRoutes(ctx: AppContext) {
         .where(agentIn(c, c.req.param("id")))
         .returning();
       if (!row) return fail(c, 404, "not_found");
-      return c.json({ agent: row });
+      return c.json({ agent: publicAgent(row) });
     });
   });
 
@@ -252,6 +259,8 @@ export function agentRoutes(ctx: AppContext) {
         status: z.enum(["draft", "live", "paused"]),
         /** Going live: also answer new chats nobody picked up (or only the ones automations hand over). */
         answerUnclaimed: z.boolean().optional(),
+        /** … and only while the business is closed. */
+        afterHours: z.boolean().optional(),
       }),
     );
     if ("error" in parsed) return parsed.error;
@@ -274,13 +283,17 @@ export function agentRoutes(ctx: AppContext) {
           ...(parsed.data.answerUnclaimed === undefined
             ? {}
             : { answerUnclaimed: parsed.data.answerUnclaimed }),
+          ...(parsed.data.afterHours === undefined ? {} : { afterHours: parsed.data.afterHours }),
+          // Live, paused or set back: the test is over, and its code with it.
+          testCode: null,
+          testCodeExpiresAt: null,
           updatedAt: new Date(),
         })
         .where(agentIn(c, c.req.param("id")))
         .returning();
       if (!row) return fail(c, 404, "not_found");
       if (row.status === "live") await reachedStep(ctx.db, row.organizationId, "live");
-      return c.json({ agent: row });
+      return c.json({ agent: publicAgent(row) });
     });
   });
 
@@ -326,6 +339,7 @@ export function agentRoutes(ctx: AppContext) {
 
   registerToolRoutes(app, ctx, { canManage, agentIn });
   registerLinkRoutes(app, ctx, { canManage, agentIn });
+  registerTestingRoutes(app, ctx, { canManage, agentIn });
 
   // ------------------------------------------------------------------ knowledge
 

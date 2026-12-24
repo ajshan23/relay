@@ -1,5 +1,6 @@
 "use client";
 
+import { hoursInShort } from "@relay/core/learn";
 import { SwitchRow } from "@relay/ui/components/choice";
 import { useConfirm } from "@relay/ui/components/confirm-dialog";
 import { Field } from "@relay/ui/components/field";
@@ -9,8 +10,11 @@ import { TextInput } from "@relay/ui/components/text-input";
 import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
 import { Progress } from "@relay/ui/ui/progress";
+import { RadioGroup, RadioGroupItem } from "@relay/ui/ui/radio-group";
 import { ToggleGroup, ToggleGroupItem } from "@relay/ui/ui/toggle-group";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useEffect } from "react";
 import { useBranch } from "@/components/shell/branch-context";
 import { useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
@@ -24,7 +28,13 @@ const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function GoLiveView({ agent, overview }: { agent: Agent; overview: AgentsOverview }) {
   const { update, remove } = useAgentActions();
-  const goLive = useGoLive(agent, overview);
+  const testFirst = useSearchParams().get("test") === "1";
+  const goLive = useGoLive(agent, overview, { testFirst: testFirst && overview.canManage });
+  const testing = agent.status === "testing";
+  // The address asked once: a reload after "Stop testing" must not start the test again.
+  useEffect(() => {
+    if (testFirst) window.history.replaceState(null, "", "/agents?view=go-live");
+  }, [testFirst]);
   const [confirm, confirmDialog] = useConfirm();
   const branchId = useBranch().branch.id;
   // Only one live agent per branch answers chats nobody picked up.
@@ -73,18 +83,32 @@ export function GoLiveView({ agent, overview }: { agent: Agent; overview: Agents
         >
           <Icon name={live ? "play" : "pause"} />
         </span>
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 basis-56 flex-col">
           <span className="font-medium">
-            {live ? `${agent.name} is live` : `${agent.name} isn't answering customers`}
+            {live
+              ? `${agent.name} is live`
+              : testing
+                ? `${agent.name} is being tested`
+                : `${agent.name} isn't answering customers`}
           </span>
           <span className="text-[13px] text-muted-foreground">
             {live
-              ? agent.answerUnclaimed
-                ? "It answers chats no automation picked up, and chats your automations hand to it."
-                : "It answers chats your automations hand to it."
-              : "Put it live when you're happy with how it answers in Try."}
+              ? agent.afterHours
+                ? `She answers only when you're closed. You're open ${hoursInShort(overview.opening.hours)}.`
+                : agent.answerUnclaimed
+                  ? "It answers chats no automation picked up, and chats your automations hand to it."
+                  : "It answers chats your automations hand to it."
+              : testing
+                ? "She answers only the people testing her on WhatsApp. Customers get no answers from her."
+                : "Test her on your WhatsApp number first, or put her live when you're happy."}
           </span>
         </div>
+        {canManage && !live ? (
+          <Button variant="outline" disabled={!ready} onClick={goLive.test}>
+            <Icon name="whatsapp" size="sm" />
+            {testing ? "Show the code" : "Test on WhatsApp"}
+          </Button>
+        ) : null}
         {canManage ? (
           <Button
             variant={live ? "outline" : "default"}
@@ -171,18 +195,55 @@ export function GoLiveView({ agent, overview }: { agent: Agent; overview: Agents
 
       <Section
         title="Hours"
-        description="Outside these hours it doesn't take new chats, whether nobody picked them up or an automation hands them over. They stay with your team."
+        description="Outside these times it doesn't take new chats, whether nobody picked them up or an automation hands them over. They stay with your team."
       >
         <Panel className="flex flex-col gap-4">
-          <SwitchRow
-            label="Only during working hours"
-            checked={!!agent.hours}
+          <RadioGroup
+            value={agent.afterHours ? "closed" : agent.hours ? "hours" : "any"}
             disabled={!canManage || update.isPending}
-            onCheckedChange={(v) =>
-              save({ id: agent.id, hours: v ? hours : null }, v ? "Working hours on" : "Answers any time")
+            aria-label="When it answers"
+            onValueChange={(v) =>
+              save(
+                { id: agent.id, afterHours: v === "closed", hours: v === "hours" ? hours : null },
+                v === "closed"
+                  ? "Answers when you're closed"
+                  : v === "hours"
+                    ? "Hours on"
+                    : "Answers any time",
+              )
             }
-          />
-          {agent.hours ? (
+          >
+            {(
+              [
+                ["any", "Any time", null],
+                ["hours", "Only during these hours", null],
+                [
+                  "closed",
+                  "Only when we're closed",
+                  <>
+                    You're open {hoursInShort(overview.opening.hours)}, and closed on the days you've marked.{" "}
+                    <Link
+                      href="/agents?view=booking-settings"
+                      className="font-medium text-primary hover:underline"
+                    >
+                      Change opening hours
+                    </Link>
+                  </>,
+                ],
+              ] as const
+            ).map(([value, label, note]) => (
+              <div key={value} className="flex items-start gap-3">
+                <RadioGroupItem id={`when-${value}`} value={value} className="mt-0.5" />
+                <div className="flex flex-col gap-0.5">
+                  <label htmlFor={`when-${value}`} className="text-sm font-medium">
+                    {label}
+                  </label>
+                  {note ? <p className="text-[13px] text-muted-foreground">{note}</p> : null}
+                </div>
+              </div>
+            ))}
+          </RadioGroup>
+          {agent.hours && !agent.afterHours ? (
             <div className="flex flex-col gap-4">
               <ToggleGroup
                 type="multiple"

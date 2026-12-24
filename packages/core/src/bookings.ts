@@ -85,6 +85,22 @@ export function bookingReplyOf(replyId: string): { bookingId: string; answer: "c
   return m ? { bookingId: m[1] as string, answer: m[2] as "confirm" | "change" } : null;
 }
 
+// ------------------------------------------------------------------ open or closed
+
+/** Whether the business is open at a moment, by its opening hours and closed days. */
+export function isOpenAt(
+  s: Pick<BookingSettings, "hours" | "closedDates"> & { timezone: string },
+  at: Date,
+): boolean {
+  const { date, weekday, minute } = localTime(at, s.timezone);
+  if (s.closedDates.includes(date)) return false;
+  const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  return s.hours.some(
+    // "00:00" as an end is midnight at the end of that day.
+    (r) => r.day === weekday && minute >= minutes(r.from) && minute < (minutes(r.to) || 1440),
+  );
+}
+
 // ------------------------------------------------------------------ time in a timezone
 
 type LocalNow = { date: string; weekday: number; minute: number };

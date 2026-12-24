@@ -30,6 +30,8 @@ export const startSteps = [
   /** Someone opened the link to try her. */
   "shared",
   "whatsapp_connected",
+  /** Testing on the real number began. */
+  "tested",
   "live",
   "first_customer",
 ] as const;

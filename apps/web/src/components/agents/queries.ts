@@ -2,6 +2,7 @@
 
 import type { AgentToolSave, HttpToolConfig, McpServerTool, McpToolConfig } from "@relay/core/agent-tools";
 import type { AgentSettings } from "@relay/core/agents";
+import type { BookingRange } from "@relay/core/bookings";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { mediaUrl } from "@/components/catalog/media-url";
 import { inBranch } from "@/components/contacts/queries";
@@ -11,7 +12,8 @@ import type { AskAgent } from "./test-chat";
 
 /** The branch's AI agent ("Mira"): settings, what it knows, trying it out, and what it costs. */
 
-export type AgentStatus = "draft" | "live" | "paused";
+/** testing: on the real number, answering only its testers. */
+export type AgentStatus = "draft" | "live" | "paused" | "testing";
 
 export type Agent = AgentSettings & {
   id: string;
@@ -27,6 +29,8 @@ export type AgentsOverview = {
   agents: Agent[];
   knowledge: { ready: number; all: number };
   credits: Credits;
+  /** When the business is open (Booking settings). */
+  opening: { hours: BookingRange[]; closedDates: string[]; timezone: string };
   aiReady: boolean;
   /** A voice service is set up on the server, so replies can be voice notes. */
   voiceReady: boolean;
@@ -134,8 +138,15 @@ export function useAgentActions() {
       onSuccess: refresh,
     }),
     setStatus: useMutation({
-      mutationFn: ({ id, ...json }: { id: string; status: AgentStatus; answerUnclaimed?: boolean }) =>
-        api<{ agent: Agent }>(inBranch(`/agents/${id}/status`, branch), { method: "POST", json }),
+      mutationFn: ({
+        id,
+        ...json
+      }: {
+        id: string;
+        status: Exclude<AgentStatus, "testing">;
+        answerUnclaimed?: boolean;
+        afterHours?: boolean;
+      }) => api<{ agent: Agent }>(inBranch(`/agents/${id}/status`, branch), { method: "POST", json }),
       onSuccess: refresh,
     }),
     remove: useMutation({
@@ -162,6 +173,62 @@ export function useAskAgent(agentId: string): AskAgent {
         photo: c.primaryMediaId ? mediaUrl(branch, c.primaryMediaId, true) : null,
       })),
     };
+  };
+}
+
+export type AgentTesting = {
+  status: AgentStatus;
+  code: string | null;
+  expiresAt: string | null;
+  numbers: { id: string; name: string; phone: string | null; onPhone: boolean; link: string | null }[];
+  testers: {
+    contactId: string;
+    conversationId: string | null;
+    name: string | null;
+    since: string;
+    answers: number;
+  }[];
+  /** Live automations on these numbers that start on a message: they answer before she does. */
+  automations: { id: string; name: string }[];
+};
+
+/** Testing on the real number: starting it, the code to scan and who's testing. */
+export function useAgentTesting(agentId: string, enabled: boolean) {
+  const branch = useBranchId();
+  const qc = useQueryClient();
+  const queryKey = ["agents", branch, "testing", agentId] as const;
+  const path = inBranch(`/agents/${agentId}/testing`, branch);
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: agentKeys.overview(branch) });
+    void qc.invalidateQueries({ queryKey: ["start", branch] });
+  };
+  return {
+    // Opening the dialog starts the test, or gives a new code when the last one ran out.
+    start: useMutation({
+      mutationFn: () => api<AgentTesting>(path, { method: "POST" }),
+      onSuccess: (r) => {
+        qc.setQueryData(queryKey, r);
+        refresh();
+      },
+    }),
+    state: useQuery({
+      queryKey,
+      queryFn: () => api<AgentTesting>(path),
+      enabled,
+      // People watch this while they scan and write.
+      refetchInterval: enabled ? 2_000 : false,
+    }),
+    stop: useMutation({
+      mutationFn: () => api(path, { method: "DELETE" }),
+      onSuccess: refresh,
+    }),
+    remove: useMutation({
+      mutationFn: (contactId: string) =>
+        api<AgentTesting>(inBranch(`/agents/${agentId}/testing/testers/${contactId}`, branch), {
+          method: "DELETE",
+        }),
+      onSuccess: (r) => qc.setQueryData(queryKey, r),
+    }),
   };
 }
 

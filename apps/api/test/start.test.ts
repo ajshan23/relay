@@ -264,3 +264,84 @@ describe("going live", () => {
     assert.ok((body.steps as Record<string, string>).live);
   });
 });
+
+describe("testing on the real number", () => {
+  const testing = (id: string, method = "GET", cookie = owner, more = "") =>
+    call(`/agents/${id}/testing${more}`, { method, cookie });
+  async function readyAgent() {
+    await website("lumen.com");
+    const [agent] = await db.select().from(schema.aiAgent).where(eq(schema.aiAgent.branchId, branch));
+    assert.ok(agent);
+    await db.update(schema.aiAgent).set({ role: "Front desk" }).where(eq(schema.aiAgent.id, agent.id));
+    return agent.id;
+  }
+  const number = `ch_st${T}`;
+  const connect = (status: "active" | "disconnected" = "active") =>
+    db
+      .insert(schema.channelAccount)
+      .values({
+        id: number,
+        organizationId: org,
+        type: "whatsapp",
+        provider: "meta",
+        externalId: number,
+        displayName: "Lumen",
+        displayPhone: "+971 4 123 4567",
+        credentials: "x",
+        branchId: branch,
+        status,
+      })
+      .onConflictDoUpdate({ target: schema.channelAccount.id, set: { status } });
+
+  it("needs a job, a number and someone who may change her", async () => {
+    await website("lumen.com");
+    const [agent] = await db.select().from(schema.aiAgent).where(eq(schema.aiAgent.branchId, branch));
+    const id = agent?.id ?? "";
+    assert.equal((await testing(id, "POST")).body.error, "not_ready");
+    await db.update(schema.aiAgent).set({ role: "Front desk" }).where(eq(schema.aiAgent.id, id));
+    await connect("disconnected");
+    assert.equal((await testing(id, "POST")).body.error, "no_number");
+    for (const m of ["GET", "POST", "DELETE"]) assert.equal((await testing(id, m, viewer)).status, 403);
+  });
+
+  it("gives a link with a code, the same until it runs out, and shows the code nowhere else", async () => {
+    const id = await readyAgent();
+    await connect();
+    const first = (await testing(id, "POST")).body as { code: string; numbers: { link: string }[] };
+    assert.match(first.code, /^\d{6}$/);
+    const link = new URL(first.numbers[0]?.link ?? "");
+    assert.equal(link.pathname, "/97141234567");
+    assert.ok(link.searchParams.get("text")?.includes(first.code));
+    assert.equal((await testing(id, "POST")).body.code, first.code);
+    await db
+      .update(schema.aiAgent)
+      .set({ testCodeExpiresAt: new Date(0) })
+      .where(eq(schema.aiAgent.id, id));
+    assert.equal((await testing(id)).body.code, null);
+    const next = (await testing(id, "POST")).body.code as string;
+    const seen = JSON.stringify((await call("/agents", { cookie: viewer })).body);
+    assert.ok(seen.includes(id) && !seen.includes(next) && !seen.includes("testCode"));
+  });
+
+  it("ends when she goes live, is stopped, and never takes a live agent off customers", async () => {
+    const id = await readyAgent();
+    await connect();
+    await testing(id, "POST");
+    const live = await call(`/agents/${id}/status`, {
+      json: { status: "live", answerUnclaimed: true, afterHours: true },
+    });
+    const agent = live.body.agent as { status: string; afterHours: boolean };
+    assert.deepEqual([agent.status, agent.afterHours], ["live", true]);
+    assert.equal((await testing(id)).body.code, null);
+    assert.equal((await testing(id, "POST")).body.error, "already_live");
+    // Stopping a test that isn't running doesn't touch a live agent.
+    await testing(id, "DELETE");
+    const [row] = await db.select().from(schema.aiAgent).where(eq(schema.aiAgent.id, id));
+    assert.equal(row?.status, "live");
+    await db.update(schema.aiAgent).set({ status: "paused" }).where(eq(schema.aiAgent.id, id));
+    await testing(id, "POST");
+    await testing(id, "DELETE");
+    const [stopped] = await db.select().from(schema.aiAgent).where(eq(schema.aiAgent.id, id));
+    assert.deepEqual([stopped?.status, stopped?.testCode], ["draft", null]);
+  });
+});

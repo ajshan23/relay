@@ -17,8 +17,17 @@ import {
 } from "@relay/agent";
 import { answerCall, type CallRecording, createGraphClient, terminateCall } from "@relay/channels";
 import { messagePreview, newId, type Publisher, publishInboxEvent } from "@relay/core";
-import { withinAgentHours } from "@relay/core/agents";
-import { aiCredits, and, type createDb, eq, planOf, recordAiUsage, schema, searchKnowledge } from "@relay/db";
+import {
+  agentOnDuty,
+  aiCredits,
+  and,
+  type createDb,
+  eq,
+  planOf,
+  recordAiUsage,
+  schema,
+  searchKnowledge,
+} from "@relay/db";
 import type { Job, Queue } from "bullmq";
 import type { CallHelpers } from "../../agent/runtime";
 import { accountRef } from "../../channels/registry";
@@ -265,7 +274,7 @@ export function createVoiceAnswer({
       agent.organizationId !== call.organizationId
     )
       return;
-    if (!withinAgentHours(agent.hours)) return;
+    if (!(await agentOnDuty(db, agent))) return;
     // The plan must include the agent answering calls (and recording, to record).
     const plan = await planOf(db, call.organizationId);
     if (!plan.features.aiCalls) return;

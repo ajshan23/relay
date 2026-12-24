@@ -20,7 +20,9 @@ export type AgentRunInput = {
   automationId?: string;
   /** The customer message that started it, answered first. */
   trigger: { messageId: string; text: string } | null;
-  /** From the automation step: said first instead of answering the last message. */
+  /** A tester's chat, on an agent that isn't answering customers yet. */
+  test?: true;
+  /** From the automation step (or a new tester's welcome): said first instead of answering the last message. */
   greeting?: string;
 };
 
@@ -30,6 +32,8 @@ export type AgentRunLabels = {
   contactId: string;
   conversationId: string;
   ai: true;
+  /** A tester's chat: it doesn't count for the "handed over in the last day" rule. */
+  test?: true;
   stopOnAgentReply: true;
   stopOnOptOut: true;
 };
@@ -91,6 +95,8 @@ const agentFields = {
   handoff: agentHandoffSchema,
   answerUnclaimed: z.boolean(),
   hours: agentHoursSchema,
+  /** Answer only when the business is closed, by its opening hours (Booking settings). `hours` is unused then. */
+  afterHours: z.boolean(),
   editableFields: z.array(z.string()).max(30),
   avatarFileId: z.string().nullable(),
 };
@@ -111,6 +117,7 @@ export const agentSettingsSchema = z.object({
   callVoice: agentFields.callVoice.default("marin"),
   answerUnclaimed: agentFields.answerUnclaimed.default(false),
   hours: agentFields.hours.default(null),
+  afterHours: agentFields.afterHours.default(false),
   editableFields: agentFields.editableFields.default([]),
   avatarFileId: agentFields.avatarFileId.default(null),
 });

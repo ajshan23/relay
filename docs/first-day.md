@@ -51,6 +51,23 @@ or replaced (`apps/api/src/modules/agents/try-link.ts`).
   strangers aren't answered. The visitor's address comes from nginx's `X-Real-IP`, which they can't set.
 - An ended, switched-off or made-up link gives the same answer, so guessing teaches nothing.
 
+## Testing on the real number
+
+An agent has four states: `draft`, `testing`, `live`, `paused`. While it's **testing** it answers only its
+testers (`agent_tester`) and customers get nothing from it (`apps/worker/src/agent/runtime.ts`).
+
+- "Test on WhatsApp" shows a code for the business's own number. It opens WhatsApp with a ready message holding
+  a 6-digit code (24 hours); whoever sends it becomes a tester. This works when WhatsApp hides the phone number.
+- The number can't write to itself: with the WhatsApp Business app on a phone, testing needs another phone.
+- A test chat doesn't count for the "handed over in the last day" pause, isn't given to a person, and isn't the
+  "first customer". Going live, pausing or stopping ends the test and its code.
+- Automations on the number still come first, as they will for customers.
+
+**Only when we're closed** (`ai_agent.after_hours`) follows the opening hours and closed days in Booking settings
+at the moment a customer writes, for chats and calls. There is one place to change opening hours.
+
+Today shows the next step until the agent has answered her first real customer (`start_milestone`).
+
 ## Checking quality
 
 ```bash

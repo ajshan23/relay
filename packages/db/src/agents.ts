@@ -1,7 +1,11 @@
+import { withinAgentHours } from "@relay/core/agents";
+import { isOpenAt } from "@relay/core/bookings";
 import { sql } from "drizzle-orm";
+import { bookingSettingsOf } from "./bookings";
+import type { Db } from "./client";
 import type { DbOrTx } from "./executor";
 import { sqlExecutor } from "./executor";
-import { aiUsage } from "./schema/agents";
+import { type aiAgent, aiUsage } from "./schema/agents";
 
 /*
  * Shared AI-agent data helpers for the API (Try panel) and the worker (live chats): knowledge search,
@@ -69,3 +73,16 @@ export async function recordAiUsage(db: DbOrTx, row: UsageRow): Promise<void> {
 
 /** Embeddings as Postgres vector literals. */
 export const vectorLiteral = (v: number[]) => sql`${`[${v.join(",")}]`}::vector`;
+
+/**
+ * Whether a live agent takes new chats at this moment: inside its own hours, or, when it only covers
+ * for a closed business, outside the opening hours in Booking settings.
+ */
+export async function agentOnDuty(
+  db: Db,
+  agent: Pick<typeof aiAgent.$inferSelect, "organizationId" | "branchId" | "hours" | "afterHours">,
+  now = new Date(),
+): Promise<boolean> {
+  if (!agent.afterHours) return withinAgentHours(agent.hours, now);
+  return !isOpenAt(await bookingSettingsOf(db, agent.organizationId, agent.branchId), now);
+}

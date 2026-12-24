@@ -433,6 +433,9 @@ export function createAutomations({
       }
       return { action: "ignored", reason: "opt_out" };
     }
+    // "My code is 123456" from someone who scanned the test code: the agent being tested takes the chat.
+    const tester = await agents.becomeTester(conv, ev);
+    if (tester) return tester;
     // Confirm on a booking reminder marks the booking confirmed, whoever is in the chat. With nobody
     // else to answer, a short thanks goes back. Change carries on like any message (Mira or the team).
     const bookingTap = ev.reply ? bookingReplyOf(ev.reply.id) : null;
@@ -962,11 +965,12 @@ export function createAutomations({
           if (!conv) return { ok: false, reason: "chat_gone" };
           // Same rules as an unclaimed chat: live, within its hours, and not a chat it handed to the
           // team (or the team stepped into) in the last day. Otherwise the chat stays with the team.
-          const { agent, blocked } = await agents.canTake(h.agentId, conv.id);
+          const { agent, blocked } = await agents.canTake(h.agentId, conv.id, input.contactId);
           if (blocked) {
             const why: Partial<Record<typeof blocked, string>> = {
               not_live: "isn't live",
               outside_hours: "is outside its working hours",
+              business_open: "only answers when you're closed",
               no_agent: "was deleted",
             };
             if (why[blocked])
@@ -992,6 +996,7 @@ export function createAutomations({
             greeting: h.greeting.trim() || undefined,
             idempotencyKey: `aut:${stepKey}`,
             fromRunId: ctx.runId,
+            test: agent?.status === "testing",
           });
           return runId ? { ok: true, runId } : { ok: false, reason: "chat_taken" };
         });
