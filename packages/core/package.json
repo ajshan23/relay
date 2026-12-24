@@ -20,6 +20,7 @@
     "./catalog": "./src/catalog.ts",
     "./agent-tools": "./src/agent-tools.ts",
     "./bookings": "./src/bookings.ts",
+    "./first-day": "./src/first-day.ts",
     "./google-calendar": "./src/google-calendar.ts",
     "./google-tasks": "./src/google-tasks.ts",
     "./learn": "./src/learn.ts",

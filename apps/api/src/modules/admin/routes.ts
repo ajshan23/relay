@@ -1,4 +1,5 @@
 import { newId, type SystemHealth, systemHealthKey } from "@relay/core";
+import { firstDaysSince } from "@relay/core/first-day";
 import { type PlanKey, planKeys } from "@relay/core/plans";
 import {
   aiCredits,
@@ -6,6 +7,7 @@ import {
   creditBalance,
   eq,
   getStorageUsage,
+  gte,
   planOf,
   schema,
   syncStorageLimit,
@@ -108,6 +110,36 @@ export function adminRoutes(ctx: AppContext) {
       });
     }
     return c.json({ orgs: out });
+  });
+
+  /** How far each business that joined since steps are noted got with setting up, and the emails it had. */
+  app.get("/first-days", async (c) => {
+    const O = schema.organization;
+    const since = new Date(`${firstDaysSince}T00:00:00Z`);
+    const [orgs, steps, emails] = await Promise.all([
+      ctx.db
+        .select({ id: O.id, name: O.name, joinedAt: O.createdAt })
+        .from(O)
+        .where(gte(O.createdAt, since))
+        .orderBy(asc(O.createdAt)),
+      ctx.db.select().from(schema.startMilestone).where(gte(schema.startMilestone.at, since)),
+      ctx.db.select().from(schema.firstDayEmail),
+    ]);
+    const byOrg = <T extends { organizationId: string }>(rows: T[]) => {
+      const m = new Map<string, T[]>();
+      for (const r of rows) m.set(r.organizationId, [...(m.get(r.organizationId) ?? []), r]);
+      return m;
+    };
+    const stepsOf = byOrg(steps);
+    const emailsOf = byOrg(emails);
+    return c.json({
+      since: firstDaysSince,
+      businesses: orgs.map((o) => ({
+        ...o,
+        steps: Object.fromEntries((stepsOf.get(o.id) ?? []).map((s) => [s.step, s.at])),
+        emails: Object.fromEntries((emailsOf.get(o.id) ?? []).map((e) => [e.kind, e.at])),
+      })),
+    });
   });
 
   /** Sets a business's plan (and keeps its storage limit in step). */

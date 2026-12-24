@@ -1,4 +1,6 @@
-import { index, integer, pgEnum, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import type { FirstDayEmail } from "@relay/core/first-day";
+import { index, integer, pgEnum, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
+import { organization, user } from "./auth";
 
 export const emailStatus = pgEnum("email_status", ["queued", "sent", "failed"]);
 
@@ -32,4 +34,28 @@ export const emailLog = pgTable(
     index("email_log_status_idx").on(t.status, t.createdAt),
     index("email_log_org_idx").on(t.organizationId, t.createdAt),
   ],
+);
+
+/** Relay users who don't want its tips and reports. Codes, resets and invitations still reach them. */
+export const emailOptOut = pgTable("email_opt_out", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/** The first-day emails a business got. Written before one is queued, so each goes to a person once, ever. */
+export const firstDayEmail = pgTable(
+  "first_day_email",
+  {
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<FirstDayEmail>().notNull(),
+    at: timestamp("at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.userId, t.kind] })],
 );

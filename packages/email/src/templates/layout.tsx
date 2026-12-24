@@ -19,7 +19,16 @@ export const brand = {
   font: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
 };
 
-export function Layout({ preview, children }: { preview: string; children: ReactNode }) {
+/** `unsubscribe`: for tips and reports, why they get it and the link to stop. Account emails have none. */
+export function Layout({
+  preview,
+  unsubscribe,
+  children,
+}: {
+  preview: string;
+  unsubscribe?: { why: string; url: string };
+  children: ReactNode;
+}) {
   return (
     <Html lang="en">
       <Head />
@@ -61,7 +70,16 @@ export function Layout({ preview, children }: { preview: string; children: React
             {children}
           </Section>
           <Text style={{ fontSize: 12, lineHeight: "18px", color: brand.muted, margin: "20px 4px 0" }}>
-            Sent by Relay. If you didn't expect this email, you can ignore it.
+            {unsubscribe ? (
+              <>
+                {unsubscribe.why}{" "}
+                <Link href={unsubscribe.url} style={{ color: brand.muted, textDecoration: "underline" }}>
+                  Unsubscribe
+                </Link>
+              </>
+            ) : (
+              "Sent by Relay. If you didn't expect this email, you can ignore it."
+            )}
           </Text>
         </Container>
       </Body>

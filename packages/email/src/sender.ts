@@ -1,4 +1,5 @@
 import { env } from "@relay/core";
+import { unsubscribeHeaders } from "@relay/core/unsubscribe";
 import { eq, schema, sql } from "@relay/db";
 import { type Job, UnrecoverableError } from "bullmq";
 import { catalog } from "./catalog";
@@ -34,6 +35,7 @@ export function createEmailSender({ db, provider }: { db: Db; provider: EmailPro
         subject: email.subject,
         html: email.html,
         text: email.text,
+        ...("unsubscribeUrl" in data ? { headers: unsubscribeHeaders(data.unsubscribeUrl) } : {}),
         tags: [
           { name: "kind", value: kind },
           { name: "category", value: catalog[kind].category },

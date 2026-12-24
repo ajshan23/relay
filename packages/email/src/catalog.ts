@@ -1,5 +1,7 @@
 import type { ComponentType } from "react";
 import ExistingAccount, { type ExistingAccountProps } from "./templates/existing-account";
+import FinishSetup, { type FinishSetupProps, finishSetupWords } from "./templates/finish-setup";
+import FirstMorning, { type FirstMorningProps, firstMorningTitle } from "./templates/first-morning";
 import ResetPassword, { type ResetPasswordProps } from "./templates/reset-password";
 import TeamInvitation, { type TeamInvitationProps } from "./templates/team-invitation";
 import VerifyCode, { type VerifyCodeProps } from "./templates/verify-code";
@@ -14,6 +16,8 @@ export type EmailData = {
   "reset-password": ResetPasswordProps;
   "team-invitation": TeamInvitationProps;
   "existing-account": ExistingAccountProps;
+  "first-morning": FirstMorningProps;
+  "finish-setup": FinishSetupProps;
 };
 
 export type EmailKind = keyof EmailData;
@@ -48,5 +52,15 @@ export const catalog: { [K in EmailKind]: Definition<K> } = {
     template: ExistingAccount,
     subject: () => "You already have a Relay account",
     category: "account",
+  },
+  "first-morning": {
+    template: FirstMorning,
+    subject: firstMorningTitle,
+    category: "product",
+  },
+  "finish-setup": {
+    template: FinishSetup,
+    subject: (d) => finishSetupWords(d).title,
+    category: "product",
   },
 };

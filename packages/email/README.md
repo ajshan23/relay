@@ -29,6 +29,10 @@ deleted when sent and after 24 hours if it failed.
 
 Preview every template in the browser: `pnpm --filter @relay/email preview` (http://localhost:3203).
 
+Emails of the category `product` (tips and reports) carry an `unsubscribeUrl`: it's the link in the footer and
+the mail app's own Unsubscribe button. Whoever queues one checks `email_opt_out` first. Account emails can't be
+unsubscribed from.
+
 ## Provider
 
 - `RESEND_API_KEY` set: emails go out through Resend from `EMAIL_FROM` (replies to `EMAIL_REPLY_TO` if set).
@@ -44,8 +48,9 @@ Preview every template in the browser: `pnpm --filter @relay/email preview` (htt
 | `reset-password`   | Forgot password                                                        |
 | `team-invitation`  | An owner or admin invites someone to the business                      |
 | `existing-account` | Someone signs up with an email that already has an account             |
+| `first-morning`    | The morning after the AI agent's first day with customers (once)       |
+| `finish-setup`     | A business stopped halfway through setting up (once)                   |
 
 ## Not done yet
 
 - Resend webhooks (delivered, bounced, complained) to update `email_log` and stop sending to bad addresses.
-- Unsubscribe links and preferences for product emails (account emails cannot be unsubscribed from).

@@ -35,6 +35,7 @@ import { enqueue } from "../../lib/enqueue";
 import { requireRoom } from "../../lib/plan";
 import { chatsToLearnFrom, copyingChats } from "../agents/lessons";
 import { requireSession } from "../auth/session";
+import { readyMade } from "../automations/ready";
 import { can, fail, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
 import { type BranchEnv, canIn, requireBranch, requirePermission } from "../contacts/shared";
@@ -188,7 +189,21 @@ export function startRoutes(ctx: AppContext) {
     const agent = agents.find((a) => a.id === run?.agentId) ?? agents[0] ?? null;
     // Only looked up while it could be the next step.
     const settingUp = agent && ["draft", "testing"].includes(agent.status) && whatsapp.length > 0;
+    const placed = { branchId: c.var.branchId };
+    // After her first customer, what else Relay can do for them.
+    const mayAutomate =
+      whatsapp.length > 0 &&
+      steps.some((s) => s.step === "live") &&
+      steps.some((s) => s.step === "first_customer") &&
+      can(c.var.access, "automations.manage", placed) &&
+      can(c.var.access, "automations.publish", placed);
     return c.json({
+      /** There are ready-made automations nobody has touched. */
+      readyMade: mayAutomate
+        ? (await readyMade(ctx, { orgId: c.var.access.orgId, ...placed }))
+            .filter((r) => r.id !== "booking_reminders")
+            .every((r) => r.state === "off")
+        : false,
       oldChats: settingUp ? await oldChatsWaiting(c) : false,
       run: run ? view(run) : null,
       /** What she knew before `run`, when that one failed. */

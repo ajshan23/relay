@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import { type ModelCaller, type ModelResponse, toolNames } from "@relay/agent";
 import { testCodeIn, testMessage, whatsappLink } from "@relay/core/agent-test";
 import { agentWorkflow } from "@relay/core/agents";
-import { emptyDefinition, type InboundEventPayload } from "@relay/core/automations";
+import { emptyDefinition, type InboundEventPayload, starters } from "@relay/core/automations";
 import { defaultBookingSettings, isOpenAt } from "@relay/core/bookings";
 import { and, asc, createDb, eq, ne, saveBookingSettings, schema } from "@relay/db";
 import { createAutomations } from "../src/automations/runtime";
@@ -92,7 +92,7 @@ async function newChat(set: Partial<typeof schema.conversation.$inferInsert> = {
   });
   return chat;
 }
-async function says(chat: Chat, text: string) {
+async function says(chat: Chat, text: string, set: Partial<InboundEventPayload> = {}) {
   const messageId = `msg_${T}_${++seq}`;
   await db.transaction(async (tx) => {
     await tx.insert(schema.message).values({
@@ -118,6 +118,7 @@ async function says(chat: Chat, text: string) {
       reply: null,
       adId: null,
       optOut: null,
+      ...set,
     } satisfies InboundEventPayload);
   });
   return messageId;
@@ -424,5 +425,68 @@ describe("only when we're closed", () => {
     const night = await newChat();
     await says(night, "hi");
     await until("an answer", async () => (await heard(night)).length === 1);
+  });
+});
+
+describe("people from an ad, with the ready-made automation switched on", () => {
+  it("get the business's own services to pick from, and then the agent answers", async () => {
+    await set({ status: "live", answerUnclaimed: true });
+    const draft = starters
+      .find((s) => s.id === "ad_lead")
+      ?.build({
+        timezone: "Asia/Dubai",
+        business: {
+          name: "Lumen",
+          sells: "service",
+          offers: ["Teeth cleaning", "Invisalign", "Whitening"],
+          agentId,
+        },
+      });
+    assert.ok(draft);
+    const id = `aut_ad${T}`;
+    await db.insert(schema.automation).values({
+      id,
+      organizationId: org,
+      branchId: branch,
+      channelAccountId: channel,
+      name: "Ads",
+      status: "live",
+      draft,
+      liveVersionId: `ver_ad${T}`,
+      triggerType: "ad_click",
+      priority: 40,
+      publishedAt: new Date(),
+    });
+    await db.insert(schema.automationVersion).values({
+      id: `ver_ad${T}`,
+      automationId: id,
+      organizationId: org,
+      number: 1,
+      definition: draft,
+      checksum: "x",
+    });
+    try {
+      const chat = await newChat();
+      await says(chat, "Can I get more info on this?", { adId: "ad_1" });
+      const sent = await until("the question", async () => {
+        const [m] = await db
+          .select({ content: schema.message.content })
+          .from(schema.message)
+          .where(
+            and(
+              eq(schema.message.conversationId, chat.conversationId),
+              eq(schema.message.direction, "outbound"),
+            ),
+          );
+        return m && JSON.stringify(m.content);
+      });
+      for (const s of ["message to Lumen", "Teeth cleaning", "Something else"])
+        assert.ok(sent.includes(s), s);
+      await says(chat, "Whitening");
+      await until("the agent", async () => (await heard(chat)).some((t) => t === "You said: Whitening"));
+      assert.equal(agentOf(await lastRun(chat)), agentId);
+    } finally {
+      await db.delete(schema.automation).where(eq(schema.automation.id, id));
+    }
   });
 });

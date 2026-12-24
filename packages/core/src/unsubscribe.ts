@@ -27,6 +27,19 @@ export function readUnsubscribeToken(secret: string, token: string): Unsubscribe
   return { contactId, channelAccountId };
 }
 
+/** In place of an inbox: Relay's own tips to the people who use it (the person is a Relay user). */
+const RELAY = "relay";
+
+/** The unsubscribe link of Relay's own emails (the morning email, a reminder), for one Relay user. */
+export const relayUnsubscribeToken = (secret: string, userId: string) =>
+  unsubscribeToken(secret, { contactId: userId, channelAccountId: RELAY });
+
+/** The Relay user a token names, or null when it's a business's customer's (or made up). */
+export function readRelayUnsubscribeToken(secret: string, token: string): string | null {
+  const t = readUnsubscribeToken(secret, token);
+  return t?.channelAccountId === RELAY ? t.contactId : null;
+}
+
 /** The headers that put an "Unsubscribe" button in Gmail, Outlook and Apple Mail (RFC 8058 one-click). */
 export function unsubscribeHeaders(url: string): Record<string, string> {
   return { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };

@@ -25,6 +25,7 @@ import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { FirstDaysPanel, FirstDayTimeline, FurthestStep } from "@/components/admin/first-days";
 import { SystemPanel } from "@/components/admin/system-panel";
 import { formatDate } from "@/components/settings/plan";
 import { formatBytes } from "@/components/settings/storage-settings";
@@ -111,6 +112,7 @@ export function AdminPage() {
             <span className="truncate text-[13px] text-muted-foreground">
               Joined {formatDate(row.original.createdAt)}
             </span>
+            <FurthestStep id={row.original.id} />
           </span>
         ),
       }),
@@ -185,6 +187,9 @@ export function AdminPage() {
       />
       <div className="px-5 pt-6 sm:px-8">
         <SystemPanel />
+      </div>
+      <div className="px-5 pt-8 sm:px-8">
+        <FirstDaysPanel />
       </div>
       <div className="flex flex-col gap-4 px-5 pt-8 sm:px-8">
         <TextInput
@@ -361,6 +366,7 @@ function OrgPanel({ org, onClose }: { org: Org; onClose: () => void }) {
       }
     >
       <div className="flex flex-col gap-8">
+        <FirstDayTimeline id={org.id} />
         <Section title="Uses now" as="h3">
           <Panel padding="none" className="divide-y">
             {usageRows.map(([label, value]) => (

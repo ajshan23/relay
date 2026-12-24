@@ -34,6 +34,7 @@ import { parseBody } from "../branches/routes";
 import { type BranchEnv, requireBranch } from "../contacts/shared";
 import { assignableUsers, canWork, findConversation, visibleTo } from "../conversations/access";
 import { resolveMapLink, reversePlace, searchPlaces } from "./places";
+import { businessOf, readyMade } from "./ready";
 import { isLiveRun, startRunInChat, stopRun } from "./runs";
 
 /*
@@ -41,6 +42,7 @@ import { isLiveRun, startRunInChat, stopRun } from "./runs";
  * these routes edit, check, publish and report.
  *   GET    /api/automations                         list, with runs in the last 7 days
  *   GET    /api/automations/starters                ready-made automations to start from
+ *   GET    /api/automations/ready                   the ones worth switching on, filled in for this business
  *   POST   /api/automations                         create (blank or from a starter)
  *   GET    /api/automations/:id                     the draft, its problems, versions
  *   GET    /api/automations/:id/options             tags, fields, team, templates for the editor
@@ -354,6 +356,17 @@ export function automationRoutes(ctx: AppContext) {
     c.json({ starters: starters.map(({ id, name, description }) => ({ id, name, description })) }),
   );
 
+  app.get("/ready", async (c) => {
+    const place = { orgId: c.var.access.orgId, branchId: c.var.branchId };
+    // Offered to people who can switch them on, once there's a number to run them on.
+    const [canSwitchOn, numbers] = await Promise.all([
+      canManage(c.var.access, c.var.branchId, "automations.publish"),
+      branchNumbers(c.var.access, c.var.branchId, "automations.publish"),
+    ]);
+    const may = canSwitchOn && (await canManage(c.var.access, c.var.branchId));
+    return c.json({ items: may && numbers.length ? await readyMade(ctx, place) : [], numbers });
+  });
+
   // ---- places, for the "Send location" step's map picker
 
   app.get("/places", async (c) => {
@@ -390,7 +403,12 @@ export function automationRoutes(ctx: AppContext) {
       return fail(c, 422, "wrong_number", "That number isn't connected to this branch.");
     const starter = body.starterId ? starters.find((s) => s.id === body.starterId) : null;
     if (body.starterId && !starter) return fail(c, 422, "unknown_starter");
-    const draft = starter ? starter.build({ timezone: body.timezone ?? "Asia/Kolkata" }) : emptyDefinition();
+    const draft = starter
+      ? starter.build({
+          timezone: body.timezone ?? "Asia/Kolkata",
+          business: await businessOf(ctx, { orgId: access.orgId, branchId: c.var.branchId }),
+        })
+      : emptyDefinition();
     const [row] = await ctx.db
       .insert(a)
       .values({
@@ -399,6 +417,7 @@ export function automationRoutes(ctx: AppContext) {
         branchId: c.var.branchId,
         name: body.name,
         description: starter?.description ?? null,
+        starterId: starter?.id ?? null,
         channelAccountId: body.channelAccountId,
         draft,
         createdByUserId: access.userId,

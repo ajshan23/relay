@@ -26,7 +26,7 @@ import {
 } from "@relay/core";
 import { and, calendarDepsFrom, createDb, eq, schema, settleCreditOverage } from "@relay/db";
 import { catalogEmbeddingDimensions } from "@relay/db/schema";
-import { createEmailSender, type EmailJob, providerFromEnv } from "@relay/email";
+import { createEmailOutbox, createEmailSender, type EmailJob, providerFromEnv } from "@relay/email";
 import { reportError } from "@relay/errors";
 import { watchJobs } from "@relay/errors/jobs";
 import { flushErrors } from "@relay/errors/node";
@@ -34,6 +34,7 @@ import { type Job, Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { type ChatLessonJob, createChatLessonProcessor, lessonDimensions } from "./agent/chat-lessons";
 import { createQuestionAsker } from "./agent/check-answers";
+import { createFirstDayEmails } from "./agent/first-day-emails";
 import { createKnowledgeProcessor, type KnowledgeJob } from "./agent/knowledge";
 import { createLearnProcessor, type LearnJob } from "./agent/learn";
 import { createPhotoReader } from "./agent/photos";
@@ -386,6 +387,14 @@ void maintenanceQueue
     { name: "check-chat-state", opts: { removeOnComplete: 10, removeOnFail: 50 } },
   )
   .catch(notScheduled("housekeeping"));
+// A business's first day: the morning after it, and one reminder when it stopped halfway (agent/first-day-emails.ts).
+void maintenanceQueue
+  .upsertJobScheduler(
+    "first-day-emails",
+    { every: 15 * 60_000 },
+    { name: "first-day-emails", opts: { removeOnComplete: 10, removeOnFail: 50 } },
+  )
+  .catch(notScheduled("housekeeping"));
 const templatesQueue = new Queue(queues.templates, { connection });
 async function checkTemplateReviews() {
   const rows = await background
@@ -419,6 +428,13 @@ const requeueStuck = createRequeue({
 const sweepFiles = createFileSweep({ db: background, storage: fileStorage() });
 const sweepWebhookCopies = createWebhookCopySweep({ db: background });
 const checkChatState = createChatStateCheck({ db: background });
+const emailOutbox = createEmailOutbox({ db: background, connection });
+const sendFirstDayEmails = createFirstDayEmails({
+  db: background,
+  outbox: emailOutbox,
+  webUrl: config.WEB_URL,
+  secret: config.BETTER_AUTH_SECRET,
+});
 const settleCalls = createCallSweep({ db: background, redis: connection });
 const maintenance = new Worker(
   queues.maintenance,
@@ -431,6 +447,7 @@ const maintenance = new Worker(
     if (job.name === "requeue-stuck") return requeueStuck();
     if (job.name === "settle-calls") return settleCalls();
     if (job.name === "check-chat-state") return checkChatState();
+    if (job.name === "first-day-emails") return sendFirstDayEmails();
   },
   { connection, concurrency: 1 },
 );
@@ -696,6 +713,7 @@ async function shutdown() {
     bulkQueue.close(),
     previewQueue.close(),
     maintenanceQueue.close(),
+    emailOutbox.close(),
     templatesQueue.close(),
     mediaQueue.close(),
     webhookQueue.close(),

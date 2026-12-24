@@ -28,6 +28,8 @@ export const automation = pgTable(
       .references(() => branch.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     description: text("description"),
+    /** The ready-made automation it was made from (see starters in @relay/core/automations). */
+    starterId: text("starter_id"),
     /** The WhatsApp number the trigger listens on; every step sends from it. */
     channelAccountId: text("channel_account_id").references(() => channelAccount.id, {
       onDelete: "set null",

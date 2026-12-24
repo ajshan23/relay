@@ -92,6 +92,29 @@ the job in `apps/worker/src/agent/chat-lessons.ts` (queue `learn`, job `chats`),
 An answer the team wrote or kept wins when a page or file says something else (`searchResults` in
 `packages/agent/src/knowledge.ts`), in chats, calls, drafts and Try.
 
+## The days after
+
+**Two emails**, looked for every 15 minutes (`apps/worker/src/agent/first-day-emails.ts`, times in
+`packages/core/src/first-day.ts`). Each goes to a business's owners once, ever (`first_day_email`):
+
+- *Morning:* between 8:00 and 14:00 where the business is, the day after the agent answered her first customer.
+  What she did since going live that day, and up to 3 questions she couldn't answer, without customers' names or
+  numbers. "After closing" is left out when the opening hours aren't known.
+- *Reminder:* between 10:00 and 17:00, when nothing has happened for 20 hours (and at most 4 days) in a business
+  under 14 days old that isn't live. It names the one next step. Not for a paused agent, and not for a team using
+  the inbox without an agent.
+
+Both have an unsubscribe link and the mail app's own button (`/u/<token>`, `email_opt_out`). Addresses like
+`.test` and `example.com` are skipped.
+
+**Ready-made automations** (`apps/api/src/modules/automations/ready.ts`) show on Automations once WhatsApp is
+connected, filled in with the business's name, its services and its live agent: people from ads, asking how it
+went, and what booking reminders still need. "Switch on" makes and publishes one; `automation.starter_id` says
+which it was made from. The welcome menu and after-hours reply aren't offered: they'd take chats from the agent.
+
+**How far businesses get** is on `/admin` → First days: who reached each step, and the typical time. Only
+businesses that joined since the steps are noted (`firstDaysSince`).
+
 ## Checking quality
 
 ```bash

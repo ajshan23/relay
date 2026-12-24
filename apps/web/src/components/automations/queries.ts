@@ -130,6 +130,50 @@ export function useStarters() {
   });
 }
 
+/** Mirrors ReadyItem in apps/api/src/modules/automations/ready.ts. */
+export type ReadyItem = {
+  id: "ad_lead" | "feedback" | "booking_reminders";
+  name: string;
+  description: string;
+  preview: { text: string; options: string[] } | null;
+  afterwards: string;
+  state:
+    | "off"
+    | "draft"
+    | "paused"
+    | "on"
+    | "bookings_off"
+    | "needs_template"
+    | "waiting"
+    | "choose_template";
+  automationId: string | null;
+};
+
+/** Under the list's key, so whatever refreshes the list refreshes these too. */
+export function useReady() {
+  const branch = useBranchId();
+  return useQuery({
+    queryKey: [...automationKeys.list(branch), "ready"],
+    queryFn: () =>
+      api<{ items: ReadyItem[]; numbers: BranchNumber[] }>(inBranch("/automations/ready", branch)),
+    enabled: !!branch,
+  });
+}
+
+/** Publishes an automation that isn't open in the editor. */
+export function usePublishById() {
+  const branch = useBranchId();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, acknowledgeWarnings }: { id: string; acknowledgeWarnings?: boolean }) =>
+      api(inBranch(`/automations/${id}/publish`, branch), {
+        method: "POST",
+        json: { acknowledgeWarnings: !!acknowledgeWarnings },
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: automationKeys.list(branch) }),
+  });
+}
+
 export function useCreateAutomation() {
   const branch = useBranchId();
   const qc = useQueryClient();

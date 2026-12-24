@@ -7,6 +7,8 @@ export type OutgoingEmail = {
   subject: string;
   html: string;
   text: string;
+  /** Extra mail headers, like the ones for an Unsubscribe button. */
+  headers?: Record<string, string>;
   tags: { name: string; value: string }[];
   /** Same key, same email: the provider sends it at most once, so retries are safe. */
   idempotencyKey: string;

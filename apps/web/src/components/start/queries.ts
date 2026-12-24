@@ -33,6 +33,8 @@ export type Start = {
   whatsapp: boolean;
   /** There are old chats she could learn from, and nobody has started that yet. */
   oldChats: boolean;
+  /** She has customers, and none of the ready-made automations have been touched. */
+  readyMade: boolean;
   canManage: boolean;
   canCatalogue: boolean;
 };

@@ -11,7 +11,7 @@ import { useMe } from "@/lib/me";
 import { isWorking, type Start, useStart } from "./queries";
 
 /**
- * At the top of Today until the agent has answered her first real customer: the one next thing to do.
+ * At the top of Today while a business gets going: the one next thing to do.
  * Never shown to people who can't change her, and it can be closed; the next step shows again.
  */
 export function FirstStep() {
@@ -56,7 +56,10 @@ type Step = { id: string; title: string; note: string; label: string; href: stri
 /** How long the good news about her first customer stays up. */
 const NEWS_MS = 3 * 86_400_000;
 
-function nextStep({ agent, run, whatsapp, steps, oldChats }: Start, closed: string[]): Step | null {
+function nextStep(
+  { agent, run, whatsapp, steps, oldChats, readyMade }: Start,
+  closed: string[],
+): Step | null {
   const name = agent?.name ?? "Mira";
   const live = agent?.status === "live";
   // Paused is a choice somebody made.
@@ -124,13 +127,22 @@ function nextStep({ agent, run, whatsapp, steps, oldChats }: Start, closed: stri
           href: "/conversations",
         }
       : null;
-  return Date.now() - new Date(steps.first_customer).getTime() < NEWS_MS
+  const news = Date.now() - new Date(steps.first_customer).getTime() < NEWS_MS;
+  if (news && !closed.includes("first_customer") && !closed.includes("ready_made"))
+    return {
+      id: "first_customer",
+      title: `${name} answered her first customer`,
+      note: "See what they asked and what she said.",
+      label: "See her chats",
+      href: "/conversations?view=ai",
+    };
+  return readyMade
     ? {
-        id: "first_customer",
-        title: `${name} answered her first customer`,
-        note: "See what they asked and what she said.",
-        label: "See her chats",
-        href: "/conversations?view=ai",
+        id: "ready_made",
+        title: "Let Relay do a little more for you",
+        note: "Greet people from your ads and ask customers how it went. Filled in with your details, off until you switch them on.",
+        label: "Have a look",
+        href: "/automations",
       }
     : null;
 }

@@ -26,6 +26,7 @@ import {
   useCreateAutomation,
   useStarters,
 } from "./queries";
+import { ReadyMade } from "./ready";
 import { statusLabel, statusTone, triggerLabels, when } from "./words";
 
 const col = createDataTableColumns<AutomationSummary>();
@@ -125,6 +126,7 @@ export function AutomationsPage() {
         actions={newButton}
       />
       <div className="flex flex-col gap-4 px-5 sm:px-8">
+        {view === "all" ? <ReadyMade /> : null}
         <Tabs
           value={view}
           onValueChange={(v) => router.replace(`${pathname}${v === "all" ? "" : `?view=${v}`}`)}
