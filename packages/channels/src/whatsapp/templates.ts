@@ -28,6 +28,11 @@ const purposes: Record<string, TemplatePurpose> = {
   AUTHENTICATION: "login",
 };
 
+/** What Meta counts a template as, in Relay's words. Null when it didn't say, or a category we don't know. */
+export function whatsappPurpose(category: string | null | undefined): TemplatePurpose | null {
+  return purposes[(category ?? "").toUpperCase()] ?? null;
+}
+
 /** Meta's template states, in Relay's words. */
 export function whatsappTemplateStatus(status: string | undefined): TemplateStatus {
   switch ((status ?? "").toUpperCase()) {
@@ -51,9 +56,9 @@ export function whatsappTemplateStatus(status: string | undefined): TemplateStat
 /** Meta's rejection codes, as advice a business owner can act on. */
 const reasons: Record<string, string> = {
   INVALID_FORMAT: "Something in the message format isn't accepted. Check the details and buttons.",
-  INCORRECT_CATEGORY: 'WhatsApp thinks the purpose is different. Try choosing "Offers and news".',
+  INCORRECT_CATEGORY: 'WhatsApp thinks the purpose is different. Try choosing "Marketing".',
   ABUSIVE_CONTENT: "WhatsApp flagged the wording. Rephrase it in a neutral, helpful tone.",
-  PROMOTIONAL: 'It reads like a promotion. Choose "Offers and news" or remove the offer.',
+  PROMOTIONAL: 'It reads like a promotion. Choose "Marketing" or remove the offer.',
   TAG_CONTENT_MISMATCH: "The wording doesn't match the purpose you chose.",
   SCAM: "WhatsApp flagged it as possibly misleading. Make the sender and reason clear.",
   NONE: "",
@@ -352,7 +357,7 @@ export async function submitWhatsAppTemplate(
   const handle = headerFile ? await graph.resumableUpload(waba.accessToken, headerFile) : null;
   const body = buildWhatsAppTemplate(t, handle);
   try {
-    const res = await graph.request<{ id?: string; status?: string }>(
+    const res = await graph.request<{ id?: string; status?: string; category?: string }>(
       "POST",
       `${waba.wabaId}/message_templates`,
       waba.accessToken,
@@ -360,7 +365,11 @@ export async function submitWhatsAppTemplate(
       { timeoutMs: 60_000 },
     );
     if (!res.id) throw new Error("WhatsApp accepted the template but returned no id");
-    return { externalId: res.id, status: whatsappTemplateStatus(res.status) };
+    return {
+      externalId: res.id,
+      status: whatsappTemplateStatus(res.status),
+      purpose: whatsappPurpose(res.category),
+    };
   } catch (err) {
     // The answer got lost (Meta can be slow to create templates), or a retry found the name taken
     // because the first try did get through: find it on the business account instead of failing.
@@ -381,12 +390,18 @@ const TEMPLATE_EXISTS = 2388024;
 
 /** A template on the business account by name and language, with its review state. */
 export async function findWhatsAppTemplate(graph: GraphClient, waba: Waba, name: string, language: string) {
-  const q = new URLSearchParams({ name, fields: "id,name,language,status", limit: "50" });
+  const q = new URLSearchParams({ name, fields: "id,name,language,status,category", limit: "50" });
   const res = await graph.request<{
-    data?: { id: string; name: string; language: string; status?: string }[];
+    data?: { id: string; name: string; language: string; status?: string; category?: string }[];
   }>("GET", `${waba.wabaId}/message_templates?${q}`, waba.accessToken);
   const hit = (res.data ?? []).find((x) => x.name === name && x.language === language);
-  return hit ? { externalId: hit.id, status: whatsappTemplateStatus(hit.status) } : null;
+  return hit
+    ? {
+        externalId: hit.id,
+        status: whatsappTemplateStatus(hit.status),
+        purpose: whatsappPurpose(hit.category),
+      }
+    : null;
 }
 
 /**
@@ -415,8 +430,9 @@ function sameComponents(theirs: MetaComponent[] | undefined, t: TemplateDefiniti
 
 /**
  * Editing sends the new version for review. The name never changes. WhatsApp only takes edits of
- * approved, rejected and paused templates, and an approved one keeps its category, so its state is
- * read first. The edit must carry the category and parameter_format along with the components: without
+ * approved, rejected and paused templates, so its state is read first. An approved one keeps the category
+ * WhatsApp gave it, which can be another than was asked for (utility approved as marketing): the edit
+ * carries that one, and it's returned so Relay shows the same. The edit must carry the category and parameter_format along with the components: without
  * them WhatsApp answers "The status for this message template can't be changed" (subcode 2388039).
  * Meta can take the edit and answer late, so a retry first looks whether the text is already there.
  */
@@ -426,28 +442,31 @@ export async function updateWhatsAppTemplate(
   templateId: string,
   t: TemplateDefinition,
   headerFile?: { bytes: Uint8Array; mimeType: string; fileName: string } | null,
-): Promise<{ status: TemplateStatus }> {
+): Promise<{ status: TemplateStatus; purpose: TemplatePurpose | null }> {
   const now = await graph.request<{ status?: string; category?: string; components?: MetaComponent[] }>(
     "GET",
     `${templateId}?fields=status,category,components`,
     accessToken,
   );
-  const recategorized = !!now.category && now.category.toUpperCase() !== categories[t.purpose];
+  const theirs = whatsappPurpose(now.category);
+  const settled = now.status === "APPROVED" || now.status === "PAUSED";
+  if (settled && theirs && theirs !== t.purpose && (theirs === "login" || t.purpose === "login"))
+    throw new Error(
+      "WhatsApp doesn't let an approved template change to or from Authentication. Duplicate the template and send the copy.",
+    );
+  const version: TemplateDefinition = settled && theirs ? { ...t, purpose: theirs } : t;
+  const recategorized = !!theirs && theirs !== version.purpose;
   // Already there: an earlier try got through, or nothing changed (an approved one has few edits a month).
   const open = now.status === "PENDING" || now.status === "APPROVED";
-  if (open && !recategorized && sameComponents(now.components, t))
-    return { status: whatsappTemplateStatus(now.status) };
+  if (open && !recategorized && sameComponents(now.components, version))
+    return { status: whatsappTemplateStatus(now.status), purpose: version.purpose };
   if (now.status === "PENDING")
     throw new Error("WhatsApp is still reviewing the last version. Wait for its answer, then change it.");
-  if (now.status === "APPROVED" && recategorized)
-    throw new Error(
-      "WhatsApp doesn't let an approved template change its purpose. Put the purpose back, or duplicate the template and send the copy.",
-    );
   const handle = headerFile ? await graph.resumableUpload(accessToken, headerFile) : null;
   // The name and language are fixed; everything else goes (authentication has no parameter_format).
-  const { name: _name, language: _language, ...edit } = buildWhatsAppTemplate(t, handle);
+  const { name: _name, language: _language, ...edit } = buildWhatsAppTemplate(version, handle);
   await graph.request("POST", templateId, accessToken, edit, { timeoutMs: 60_000 });
-  return { status: "in_review" };
+  return { status: "in_review", purpose: version.purpose };
 }
 
 /** How a template stands at Meta right now, and whether the text there is this one (null: can't tell). */
@@ -456,16 +475,23 @@ export async function checkWhatsAppTemplate(
   accessToken: string,
   templateId: string,
   t: TemplateDefinition,
-): Promise<{ status: TemplateStatus; reason: string | null; same: boolean | null }> {
+): Promise<{
+  status: TemplateStatus;
+  reason: string | null;
+  same: boolean | null;
+  purpose: TemplatePurpose | null;
+}> {
   const now = await graph.request<{
     status?: string;
+    category?: string;
     rejected_reason?: string;
     components?: MetaComponent[];
-  }>("GET", `${templateId}?fields=status,rejected_reason,components`, accessToken);
+  }>("GET", `${templateId}?fields=status,category,rejected_reason,components`, accessToken);
   return {
     status: whatsappTemplateStatus(now.status),
     reason: whatsappReason(now.rejected_reason),
     same: sameComponents(now.components, t),
+    purpose: whatsappPurpose(now.category),
   };
 }
 

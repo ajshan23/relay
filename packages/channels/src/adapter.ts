@@ -1,4 +1,4 @@
-import type { TemplateDefinition, TemplateStatus } from "@relay/core/templates";
+import type { TemplateDefinition, TemplatePurpose, TemplateStatus } from "@relay/core/templates";
 import { emailAdapter } from "./email/adapter";
 import { createSesClient, type SesClient, type SesConfig } from "./email/ses";
 import { createGraphClient, type GraphConfig } from "./meta/graph";
@@ -92,6 +92,7 @@ type HeaderFile = { bytes: Uint8Array; mimeType: string; fileName: string };
 /**
  * Message templates on a channel. Channels that review templates return "in_review" and report the
  * result later as a template.status_changed event; channels without review return "ready" at once.
+ * `purpose` is what the channel counts it as, which can differ from what was asked (null: it didn't say).
  */
 export type TemplateAdapter = {
   /**
@@ -103,19 +104,24 @@ export type TemplateAdapter = {
     account: AccountRef,
     template: TemplateDefinition,
     headerFile?: HeaderFile | null,
-  ): Promise<{ externalId: string; status: TemplateStatus }>;
+  ): Promise<{ externalId: string; status: TemplateStatus; purpose: TemplatePurpose | null }>;
   update(
     account: AccountRef,
     externalId: string,
     template: TemplateDefinition,
     headerFile?: HeaderFile | null,
-  ): Promise<{ status: TemplateStatus }>;
+  ): Promise<{ status: TemplateStatus; purpose: TemplatePurpose | null }>;
   /** Asks the channel where a published template stands now, and whether its text there is this one. */
   check(
     account: AccountRef,
     externalId: string,
     template: TemplateDefinition,
-  ): Promise<{ status: TemplateStatus; reason: string | null; same: boolean | null }>;
+  ): Promise<{
+    status: TemplateStatus;
+    reason: string | null;
+    same: boolean | null;
+    purpose: TemplatePurpose | null;
+  }>;
   remove(account: AccountRef, externalId: string, slug: string): Promise<void>;
   /** Templates that already exist on the channel (made elsewhere), to import. */
   list(

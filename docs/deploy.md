@@ -109,7 +109,7 @@ server {
 
 **7. Meta.** Webhook callback URL: `https://app.relay.operium.pro/webhooks/meta`, same verify token as `META_VERIFY_TOKEN`.
 In the app's Webhooks settings (WhatsApp Business Account object) subscribe to: `messages`, `account_update`,
-`message_template_status_update`, `message_template_quality_update`, `phone_number_quality_update`,
+`message_template_status_update`, `message_template_quality_update`, `template_category_update`, `phone_number_quality_update`,
 `phone_number_name_update`, `business_capability_update`, `business_username_updates`, `history`,
 `smb_app_state_sync`, `smb_message_echoes`. (Relay also sends this list to each business's account when it connects.)
 

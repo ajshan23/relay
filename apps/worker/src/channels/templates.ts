@@ -1,7 +1,7 @@
 import { GraphError, GraphUncertainError } from "@relay/channels";
 import { fileStorage, newId, type Publisher, publishInboxEvent } from "@relay/core";
 import type { TemplateContent, TemplateDefinition, TemplatePurpose } from "@relay/core/templates";
-import { and, type createDb, eq, inArray, schema } from "@relay/db";
+import { and, type createDb, eq, followChannelPurpose, inArray, schema } from "@relay/db";
 import { type Job, UnrecoverableError } from "bullmq";
 import { accountRef, channels } from "./registry";
 
@@ -83,6 +83,7 @@ export function createTemplateProcessor({ db, redis }: { db: Db; redis: Publishe
           updatedAt: new Date(),
         })
         .where(inArray(schema.templateChannel.id, ids));
+      await followChannelPurpose(db, result.externalId, result.purpose);
     } catch (err) {
       const lastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
       const temporary =
@@ -174,6 +175,9 @@ export function createTemplateProcessor({ db, redis }: { db: Db; redis: Publishe
           target: [schema.templateChannel.templateId, schema.templateChannel.channelAccountId],
           set: { externalId: t.externalId, status: t.status, reason: t.reason, updatedAt: new Date() },
         });
+      // One still in review or refused may be waiting for the purpose somebody just changed here.
+      if (t.status === "ready" || t.status === "paused")
+        await followChannelPurpose(db, t.externalId, t.definition.purpose);
       await announce(account.organizationId, template.id);
     }
   }

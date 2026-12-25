@@ -131,6 +131,9 @@ export const subscribedFields = [
   "calls",
 ] as const;
 
+/** Good to have. Left out when Meta refuses the list, so they never stop a business from connecting. */
+const optionalFields = ["template_category_update"] as const;
+
 /** Extra fields for numbers that stay on the WhatsApp Business app (coexistence). */
 export const coexistenceFields = ["history", "smb_app_state_sync", "smb_message_echoes"] as const;
 
@@ -139,10 +142,20 @@ export const coexistenceFields = ["history", "smb_app_state_sync", "smb_message_
  * never falls back to its defaults.
  */
 export async function subscribeApp(graph: GraphClient, wabaId: string, token: string, coexistence: boolean) {
-  const fields = [...subscribedFields, ...(coexistence ? coexistenceFields : [])];
-  const res = await graph.request<{ success?: boolean }>("POST", `${wabaId}/subscribed_apps`, token, {
-    subscribed_fields: fields,
-  });
+  const needed: string[] = [...subscribedFields, ...(coexistence ? coexistenceFields : [])];
+  const send = (list: string[]) =>
+    graph.request<{ success?: boolean }>("POST", `${wabaId}/subscribed_apps`, token, {
+      subscribed_fields: list,
+    });
+  let fields = [...needed, ...optionalFields];
+  let res: { success?: boolean };
+  try {
+    res = await send(fields);
+  } catch (err) {
+    if (!(err instanceof GraphError) || err.kind !== "permanent") throw err;
+    fields = needed;
+    res = await send(fields);
+  }
   if (res.success === false)
     throw new GraphError("Meta did not subscribe the account", "permanent", 200, undefined, undefined);
   return fields;

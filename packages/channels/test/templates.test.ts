@@ -12,6 +12,7 @@ import {
 } from "@relay/core/templates";
 import { createGraphClient } from "../src/meta/graph";
 import { whatsappCapabilities } from "../src/whatsapp/capabilities";
+import { subscribeApp } from "../src/whatsapp/onboarding";
 import { parseWhatsAppWebhook } from "../src/whatsapp/parse";
 import { buildWhatsAppSendBody } from "../src/whatsapp/send";
 import {
@@ -128,7 +129,7 @@ describe("WhatsApp templates", () => {
     assert.equal(e.kind, "template.status_changed");
     assert.equal(e.templateExternalId, "1234567");
     assert.equal(e.status, "needs_changes");
-    assert.match(e.reason, /Offers and news/);
+    assert.match(e.reason, /Marketing/);
   });
 
   it("sends a template with named values and a picture header", () => {
@@ -556,6 +557,32 @@ describe("Dynamic links (Meta's {{1}} at the end of a link)", () => {
   });
 });
 
+describe("Subscribing to a business account", () => {
+  it("asks for category changes too, and does without them rather than fail to connect", async () => {
+    const connect = async (refuse: boolean, status = 400) => {
+      const lists: string[][] = [];
+      const graph = createGraphClient({
+        baseUrl: "https://graph.test",
+        version: "v23.0",
+        fetch: (async (_url: string, init: RequestInit) => {
+          const list = JSON.parse(String(init.body)).subscribed_fields as string[];
+          lists.push(list);
+          return refuse && list.includes("template_category_update")
+            ? Response.json({ error: { message: "Invalid parameter", code: 100 } }, { status })
+            : Response.json({ success: true });
+        }) as typeof fetch,
+      });
+      return { fields: await subscribeApp(graph, "waba", "token", false), lists };
+    };
+    const all = await connect(false);
+    assert.equal(all.lists.length, 1);
+    assert.ok(all.fields.includes("template_category_update"));
+    const less = await connect(true);
+    assert.equal(less.lists.length, 2);
+    assert.ok(!less.fields.includes("template_category_update") && less.fields.includes("messages"));
+  });
+});
+
 describe("Editing a WhatsApp template", () => {
   /** A Meta that has the template in this state, and keeps what is posted to it. */
   const meta = (state: { status: string; category: string; components?: unknown[] }) => {
@@ -574,28 +601,35 @@ describe("Editing a WhatsApp template", () => {
 
   it("sends the category and parameter format with the new text: Meta refuses an edit without them", async () => {
     const m = meta({ status: "APPROVED", category: "UTILITY" });
-    assert.deepEqual(await m.edit(reminder), { status: "in_review" });
+    assert.deepEqual(await m.edit(reminder), { status: "in_review", purpose: "updates" });
     const { components, ...rest } = m.posted[0] ?? {};
     assert.deepEqual(rest, { category: "UTILITY", parameter_format: "named" });
     assert.deepEqual(components, buildWhatsAppTemplate(reminder).components);
   });
 
-  it("changes the purpose of a rejected template, but not of an approved one", async () => {
+  it("changes the purpose of a rejected template; an approved one keeps the category Meta gave it", async () => {
     const rejected = meta({ status: "REJECTED", category: "UTILITY" });
     await rejected.edit({ ...reminder, purpose: "marketing" });
     assert.equal(rejected.posted[0]?.category, "MARKETING");
 
-    const approved = meta({ status: "APPROVED", category: "UTILITY" });
-    await assert.rejects(approved.edit({ ...reminder, purpose: "marketing" }), /change its purpose/);
-    assert.equal(approved.posted.length, 0);
+    // Sent as utility, approved as marketing: the edit goes through as marketing.
+    for (const status of ["APPROVED", "PAUSED"]) {
+      const moved = meta({ status, category: "MARKETING" });
+      assert.deepEqual(await moved.edit(reminder), { status: "in_review", purpose: "marketing" });
+      assert.equal(moved.posted[0]?.category, "MARKETING");
+    }
+    // Code templates have wording of their own.
+    const code = meta({ status: "APPROVED", category: "AUTHENTICATION" });
+    await assert.rejects(code.edit(reminder), /to or from Authentication/);
+    assert.equal(code.posted.length, 0);
   });
 
   it("a retry after Meta took the edit but answered late finds it in review, and sends nothing", async () => {
     const { components } = buildWhatsAppTemplate(reminder);
     const pending = meta({ status: "PENDING", category: "UTILITY", components });
-    assert.deepEqual(await pending.edit(reminder), { status: "in_review" });
+    assert.deepEqual(await pending.edit(reminder), { status: "in_review", purpose: "updates" });
     const approved = meta({ status: "APPROVED", category: "UTILITY", components });
-    assert.deepEqual(await approved.edit(reminder), { status: "ready" });
+    assert.deepEqual(await approved.edit(reminder), { status: "ready", purpose: "updates" });
     assert.equal(pending.posted.length + approved.posted.length, 0);
   });
 

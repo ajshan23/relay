@@ -13,6 +13,7 @@
  * Templates: created as PENDING, then 10 seconds later a signed message_template_status_update
  * webhook is sent to the API: APPROVED, or REJECTED when the name contains "reject". The UI tells
  * people review takes up to 2 hours; here it is quick on purpose. A ready-made hello_world exists.
+ * Like Meta, it files a utility template that reads like an offer (offer, discount, trial) as marketing.
  * GET /_requests lists what it received.
  * Embedded Signup + coexistence: POST /_signup, then the popup's code works at /oauth/access_token;
  * smb_app_data sends contact sync, out-of-order history chunks and (POST /_echo) phone-app replies.
@@ -267,6 +268,7 @@ function review(wabaId: string, t: FakeTemplate) {
                 message_template_name: t.name,
                 message_template_language: t.language,
                 reason: rejected ? "INVALID_FORMAT" : "NONE",
+                message_template_category: t.category,
               },
             },
           ],
@@ -287,6 +289,12 @@ function review(wabaId: string, t: FakeTemplate) {
   }, REVIEW_MS);
 }
 
+/** Meta files a utility template that reads like an offer as marketing. */
+const categoryFor = (body: { category?: string; components?: unknown[] }) =>
+  body.category === "UTILITY" && /offer|discount|trial/i.test(JSON.stringify(body.components ?? []))
+    ? "MARKETING"
+    : (body.category ?? "UTILITY");
+
 app.get("/:version/:wabaId/message_templates", (c) =>
   c.json({ data: [...templates.values()], paging: { cursors: { before: "a", after: "b" } } }),
 );
@@ -306,7 +314,7 @@ app.post("/:version/:wabaId/message_templates", async (c) => {
     id,
     name: body.name,
     language: body.language ?? "en",
-    category: body.category ?? "UTILITY",
+    category: categoryFor(body),
     status: "PENDING",
     components: body.components ?? [],
   };
@@ -993,6 +1001,8 @@ app.post("/:version/:groupId", async (c) => {
   if (t) {
     const body = (await c.req.json()) as { components?: unknown[]; category?: string };
     received.push({ at: new Date().toISOString(), path: c.req.path, body });
+    if (t.status === "APPROVED" && body.category && body.category !== t.category)
+      return graphError(100, "Invalid parameter: an approved template keeps its category");
     t.components = body.components ?? t.components;
     t.category = body.category ?? t.category;
     t.status = "PENDING";

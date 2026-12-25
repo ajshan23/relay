@@ -1,4 +1,4 @@
-import type { TemplateLimits, TemplateStatus } from "@relay/core/templates";
+import type { TemplateLimits, TemplatePurpose, TemplateStatus } from "@relay/core/templates";
 
 /*
  * Relay's channel-agnostic shapes. Every channel adapter turns its provider's webhooks into
@@ -243,6 +243,17 @@ export type TemplateStatusEvent = {
   status: TemplateStatus;
   /** The reviewer's reason, in plain words, when there is one. */
   reason: string | null;
+  /** What the channel counts it as, which can differ from what was asked. Null when it didn't say. */
+  purpose: TemplatePurpose | null;
+  at: Date;
+};
+
+/** The channel moved a template to another category, by itself or after an appeal. */
+export type TemplatePurposeEvent = {
+  channel: ChannelType;
+  kind: "template.purpose_changed";
+  templateExternalId: string;
+  purpose: TemplatePurpose;
   at: Date;
 };
 
@@ -416,6 +427,7 @@ export type NormalizedEvent =
   | ContactsSyncedEvent
   | HistoryProgressEvent
   | TemplateQualityEvent
+  | TemplatePurposeEvent
   | AccountHealthEvent
   | MessageReceived
   | MessageStatusEvent

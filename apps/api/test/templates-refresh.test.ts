@@ -192,6 +192,48 @@ describe("refresh a template's status", () => {
     assert.equal(r.body.template?.channels[0]?.status, "in_review");
   });
 
+  it("takes the category Meta approved it under, even while a change here waits", async () => {
+    const purpose = async (to?: string) => {
+      const row = eq(schema.messageTemplate.id, template);
+      if (to) await db.update(schema.messageTemplate).set({ purpose: to }).where(row);
+      return (await db.select().from(schema.messageTemplate).where(row))[0]?.purpose;
+    };
+    await inRelay("in_review");
+    atMeta("APPROVED", TEXT, { category: "MARKETING" });
+    const r = await refresh();
+    assert.equal((r.body.template as { purpose?: string } | undefined)?.purpose, "marketing");
+
+    // The state the old error left behind: refused here, approved as marketing at Meta.
+    await purpose("updates");
+    await inRelay("needs_changes", "WhatsApp doesn't let an approved template change its purpose.");
+    atMeta("APPROVED", "Hi {{first_name}}, the old text.", { category: "MARKETING" });
+    assert.equal((await refresh()).body.earlier, true);
+    assert.equal(await purpose(), "marketing");
+
+    // A page opened before that still says utility when it saves: the channel's category stays.
+    await inRelay("ready");
+    const save = (to: string) =>
+      app.request(`/api/templates/${template}`, {
+        method: "PATCH",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Order ready",
+          language: "en",
+          purpose: to,
+          content: { header: null, body: TEXT, footer: null, buttons: [] },
+          variables: [{ name: "first_name", example: "Sara" }],
+        }),
+      });
+    assert.equal((await save("updates")).status, 200);
+    assert.equal(await purpose(), "marketing");
+    await inRelay("ready");
+    assert.equal((await save("login")).status, 409);
+    // Refused by Meta: another purpose may be just what it needs.
+    await inRelay("needs_changes");
+    assert.equal((await save("updates")).status, 200);
+    assert.equal(await purpose(), "updates");
+  });
+
   it("says so when the channel can't answer, or the template was never sent", async () => {
     await inRelay("ready");
     answer = { status: 400, body: { error: { message: "Object does not exist", code: 100 } } };

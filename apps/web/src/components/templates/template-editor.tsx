@@ -175,6 +175,22 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
     });
   }, [draft, id, template, fromKey, library.data]);
 
+  // The channel can move a template to another category while it's open here.
+  const knownPurpose = useRef<TemplatePurpose | null>(null);
+  useEffect(() => {
+    if (!template || !draft) return;
+    const before = knownPurpose.current;
+    knownPurpose.current = template.purpose;
+    if (!before || before === template.purpose || draft.purpose === template.purpose) return;
+    setDraft((d) => (d ? { ...d, purpose: template.purpose } : d));
+    notify.info(`This template now counts as ${templatePurposes[template.purpose].label}`, {
+      description:
+        template.purpose === "marketing"
+          ? "The channel decided this. Broadcasts with it skip people who opted out of marketing."
+          : "The channel decided this.",
+    });
+  }, [template, draft]);
+
   // New templates go to every active channel that uses templates, unless the person unticks them.
   const picked = useRef(false);
   useEffect(() => {
@@ -188,6 +204,8 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
   const needsReview = chosen.some((c) => c.limits?.requiresApproval);
   const estimate = chosen.find((c) => c.limits?.reviewEstimate)?.limits?.reviewEstimate ?? null;
   const published = !!template?.channels.some((c) => c.status !== "draft");
+  /** Approved: the channel's category counts, and it can't be changed any more. */
+  const purposeFixed = !!template?.channels.some((c) => c.status === "ready" || c.status === "paused");
   const canManage = data.data?.canManage ?? false;
 
   const names = useMemo(() => (draft ? templateVariables(draft.content) : []), [draft]);
@@ -409,7 +427,7 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
             </Field>
             <div className="flex flex-col gap-2">
               <p className="text-sm font-medium">What is it for?</p>
-              <div className="grid gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2">
                 {(Object.keys(templatePurposes) as TemplatePurpose[])
                   .filter((p) => limits.purposes.includes(p))
                   .map((p) => (
@@ -417,7 +435,7 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                       key={p}
                       type="button"
                       aria-pressed={draft.purpose === p}
-                      disabled={!canManage}
+                      disabled={!canManage || (purposeFixed && draft.purpose !== p)}
                       onClick={() =>
                         setDraft((d) => {
                           if (!d || d.purpose === p) return d;
@@ -436,7 +454,9 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                       }
                       className={cn(
                         "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                        draft.purpose === p ? "border-primary bg-primary/5" : "hover:bg-muted/60",
+                        draft.purpose === p
+                          ? "border-primary bg-primary/5"
+                          : "hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-50",
                       )}
                     >
                       <span className="flex items-center justify-between text-sm font-medium">
@@ -449,6 +469,12 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                     </button>
                   ))}
               </div>
+              {purposeFixed ? (
+                <p className="text-xs text-muted-foreground">
+                  Approved as {templatePurposes[draft.purpose].label}, so this can't change. To use another
+                  purpose, duplicate the template.
+                </p>
+              ) : null}
             </div>
             <Field label="Language" hint={published ? "Fixed once published." : undefined}>
               <SelectField

@@ -10,7 +10,7 @@ import type {
   ProviderError,
 } from "../types";
 import { whatsappTier } from "./broadcast-errors";
-import { whatsappReason, whatsappTemplateStatus } from "./templates";
+import { whatsappPurpose, whatsappReason, whatsappTemplateStatus } from "./templates";
 
 /*
  * Turns a WhatsApp Cloud API webhook into Relay events. Iterates every entry, change, message and
@@ -571,6 +571,22 @@ export function parseWhatsAppWebhook(payload: unknown): NormalizedEvent[] {
             templateExternalId: id,
             status: whatsappTemplateStatus(str(value.event) ?? undefined),
             reason: whatsappReason(str(value.reason), str(asObject(value.other_info).description)),
+            purpose: whatsappPurpose(str(value.message_template_category)),
+            at: new Date(),
+          });
+        continue;
+      }
+      // Meta moved a template to another category. A notice a day ahead has correct_category as well, and
+      // new_category is then still the one it has now.
+      if (field === "template_category_update") {
+        const id = String(value.message_template_id ?? "");
+        const purpose = whatsappPurpose(str(value.new_category));
+        if (id && purpose)
+          events.push({
+            channel: "whatsapp",
+            kind: "template.purpose_changed",
+            templateExternalId: id,
+            purpose,
             at: new Date(),
           });
         continue;

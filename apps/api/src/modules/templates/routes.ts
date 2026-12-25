@@ -10,7 +10,7 @@ import {
   type TemplateLimits,
   templateVariables,
 } from "@relay/core/templates";
-import { and, asc, eq, inArray, isNotNull, schema, sql } from "@relay/db";
+import { and, asc, eq, followChannelPurpose, inArray, isNotNull, schema, sql } from "@relay/db";
 import { Hono } from "hono";
 import { z } from "zod";
 import { accountRef, channels, providerFailure } from "../../channels";
@@ -341,16 +341,26 @@ export function templateRoutes(ctx: AppContext) {
         ? { ...parsed.data, content: authContent(parsed.data.content.auth) as typeof parsed.data.content }
         : parsed.data;
     const published = await ctx.db
-      .select({ channelId: schema.templateChannel.channelAccountId })
+      .select({ channelId: schema.templateChannel.channelAccountId, status: schema.templateChannel.status })
       .from(schema.templateChannel)
       .where(and(eq(schema.templateChannel.templateId, t.id), isNotNull(schema.templateChannel.externalId)));
     // Channels know a template by its name, so the name and language are fixed once it is published.
     const fixed = published.length > 0;
+    // Once approved, the channel's category counts and can't be changed: a page opened before the channel
+    // moved it still sends the old one.
+    const settled = published.some((p) => p.status === "ready" || p.status === "paused");
+    if (settled && b.purpose !== t.purpose && (b.purpose === "login" || t.purpose === "login"))
+      return fail(
+        c,
+        409,
+        "purpose_fixed",
+        "An approved template can't change to or from Authentication. Duplicate it and send the copy.",
+      );
     const [template] = await ctx.db
       .update(schema.messageTemplate)
       .set({
         name: b.name,
-        purpose: b.purpose,
+        purpose: settled ? t.purpose : b.purpose,
         content: b.content as unknown as Record<string, unknown>,
         variables: tidyVariables(b.content as TemplateContent, b.variables),
         ...(fixed
@@ -444,6 +454,9 @@ export function templateRoutes(ctx: AppContext) {
         if (answer) return answer;
         throw err;
       }
+      // True for the approved version even while a change here waits: it's what the channel goes by.
+      if (now.status === "ready" || now.status === "paused")
+        await followChannelPurpose(ctx.db, externalId, now.purpose);
       const at = new Date();
       for (const { copy } of group) {
         // A change that is still on its way, or that the channel refused, isn't there yet: the approved
@@ -475,7 +488,7 @@ export function templateRoutes(ctx: AppContext) {
       }
     }
     await announce(access.orgId, t.id);
-    const [one] = await withChannels([t]);
+    const [one] = await withChannels([(await findTemplate(access.orgId, t.id)) ?? t]);
     return c.json({ template: one, earlier });
   });
 
