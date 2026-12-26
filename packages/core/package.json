@@ -22,6 +22,8 @@
     "./bookings": "./src/bookings.ts",
     "./first-day": "./src/first-day.ts",
     "./google-calendar": "./src/google-calendar.ts",
+    "./http-call": "./src/http-call.ts",
+    "./json-template": "./src/json-template.ts",
     "./google-tasks": "./src/google-tasks.ts",
     "./learn": "./src/learn.ts",
     "./net": "./src/net.ts",

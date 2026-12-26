@@ -1,6 +1,12 @@
 "use client";
 
-import type { AutomationDefinition, HistoryEntry, Issue } from "@relay/core/automations";
+import type {
+  AutomationDefinition,
+  CallApiConfig,
+  HistoryEntry,
+  Issue,
+  SavedApiKey,
+} from "@relay/core/automations";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { inBranch } from "@/components/contacts/queries";
 import { useBranch } from "@/components/shell/branch-context";
@@ -53,6 +59,8 @@ export type EditorOptions = {
     replyButtons: { index: number; title: string }[];
   }[];
   numbers: BranchNumber[];
+  /** Saved keys for "Call an API" steps (never the keys themselves). */
+  apiKeys?: SavedApiKey[];
   /** The branch's Google Calendar (meeting triggers read it). */
   calendar?: { connected: boolean; name: string | null };
 };
@@ -326,6 +334,66 @@ export function useTestRun(id: string) {
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["automations", branch, id] }),
   });
+}
+
+export type ApiTestResult =
+  | {
+      ok: true;
+      status: number;
+      ms: number;
+      answer: unknown;
+      /** Where every value of the answer is. */
+      paths: string[];
+    }
+  | {
+      ok: false;
+      error: string;
+      status: number | null;
+      ms: number | null;
+      request: { method: string; url: string; body: string | null } | null;
+    };
+
+/** Really calls the API of a step, with sample values. */
+export function useApiTest() {
+  const branch = useBranchId();
+  return useMutation({
+    mutationFn: (body: { config: CallApiConfig; values: Record<string, string> }) =>
+      api<ApiTestResult>(inBranch("/automations/test-call", branch), { method: "POST", json: body }),
+  });
+}
+
+export function useApiKeyActions() {
+  const branch = useBranchId();
+  const qc = useQueryClient();
+  // The keys come with the editor's options.
+  const done = () =>
+    qc.invalidateQueries({
+      predicate: (q) => q.queryKey[0] === "automations" && q.queryKey[3] === "options",
+    });
+  return {
+    save: useMutation({
+      mutationFn: ({
+        id,
+        url,
+        ...body
+      }: {
+        id?: string;
+        name: string;
+        url: string;
+        header: string;
+        value: string;
+      }) =>
+        api<{ key: SavedApiKey }>(inBranch(`/automations/keys${id ? `/${id}` : ""}`, branch), {
+          method: id ? "PATCH" : "POST",
+          json: id ? body : { ...body, url },
+        }),
+      onSuccess: done,
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => api(inBranch(`/automations/keys/${id}`, branch), { method: "DELETE" }),
+      onSuccess: done,
+    }),
+  };
 }
 
 export type ChatAutomation = {

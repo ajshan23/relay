@@ -47,13 +47,17 @@ const baseNames: Record<UtilityFn, string> = {
   lookup: "lookup",
 };
 
-/** A new Utility step's settings: the function's defaults, an unused name, the browser's timezone. */
-export function newUtilityConfig(fn: UtilityFn, def: AutomationDefinition): UtilityConfig {
+/** A name no step saves under yet: "distance", then "distance2"… */
+export function freeName(base: string, def: AutomationDefinition): string {
   const taken = new Set(def.nodes.map((n) => String((n.config as { saveAs?: unknown }).saveAs ?? "")));
-  const base = baseNames[fn];
   let name = base;
   for (let i = 2; taken.has(name); i++) name = `${base}${i}`;
-  const c = utilityDefaults(fn, name);
+  return name;
+}
+
+/** A new Utility step's settings: the function's defaults, an unused name, the browser's timezone. */
+export function newUtilityConfig(fn: UtilityFn, def: AutomationDefinition): UtilityConfig {
+  const c = utilityDefaults(fn, freeName(baseNames[fn], def));
   if ("timezone" in c) c.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return c;
 }

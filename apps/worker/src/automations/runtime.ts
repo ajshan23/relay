@@ -13,6 +13,7 @@ import {
   automationEvents,
   automationWorkflows,
   type BranchConfig,
+  type CallApiConfig,
   type ConditionConfig,
   compare,
   dateMatches,
@@ -77,6 +78,7 @@ import { type AgentRuntimeDeps, createAgentRuntime } from "../agent/runtime";
 import type { VoiceListener } from "../agent/voice";
 import type { InboundCall, InboundHook } from "../channels/ingest";
 import { channels } from "../channels/registry";
+import { type ApiCallDeps, runApiCall } from "./call-api";
 import { engineLog } from "./engine-log";
 import { nextTimeOfDay, readAnswer, readLocation, withinBusinessHours } from "./helpers";
 
@@ -131,6 +133,7 @@ export function createAutomations({
   signals,
   linkBase = "http://localhost:3200",
   ai = { callModel: null, embed: null },
+  apiCalls = null,
   canType = (type) => {
     const adapter = channels().get(type as ChannelType);
     return !!adapter?.markRead && !!adapter.capabilities.readReceipts;
@@ -148,6 +151,8 @@ export function createAutomations({
   canType?: (channelType: string) => boolean;
   /** Where tracked links live: the web app's address (WEB_URL), which forwards /l/<code> to the API. */
   linkBase?: string;
+  /** "Call an API" steps; null without CHANNEL_SECRET_KEY (they then take "Didn't work"). */
+  apiCalls?: ApiCallDeps | null;
   /** The AI agent's model and embedder; null without an AI key (the agent then hands chats over). */
   ai?: {
     callModel: ModelCaller | null;
@@ -888,6 +893,29 @@ export function createAutomations({
         });
         // A lookup that found nothing still saves its fallback.
         if (r.value) memory.values[u.saveAs] = r.value;
+        return r.ok ? "next" : "failed";
+      }
+      case "call_api": {
+        const a = config as CallApiConfig;
+        if (!apiCalls)
+          throw new NonRetryableError("This server can't call APIs (CHANNEL_SECRET_KEY is missing).");
+        // Over the business's limit per minute: wait for a turn. After a few, it goes anyway.
+        for (let i = 1; i <= 5; i++) {
+          const pause = await ctx.step(`${name}:turn${i}`, () => apiCalls.turn?.(input.organizationId) ?? 0);
+          if (!pause) break;
+          await ctx.sleep(`${name}:queue${i}`, pause);
+        }
+        const r = await ctx.step(name, async ({ idempotencyKey, attempt }) =>
+          runApiCall(db, apiCalls, {
+            config: a,
+            organizationId: input.organizationId,
+            branchId: input.branchId,
+            scope: await scopeOf(input, memory),
+            idempotencyKey,
+            attempt,
+          }),
+        );
+        memory.values[a.saveAs] = r.value;
         return r.ok ? "next" : "failed";
       }
       case "wait": {

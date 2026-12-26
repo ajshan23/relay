@@ -17,10 +17,24 @@ import { utilityEntries } from "./utility-form";
 const groups: { category: NodeCategory; label: string }[] = [
   { category: "message", label: "Messages" },
   { category: "logic", label: "Logic" },
+  { category: "connect", label: "Connect" },
   { category: "utility", label: "Utilities" },
   { category: "contact", label: "Contact" },
   { category: "chat", label: "Chat" },
 ];
+
+/** Other words people look for a step by. */
+const alsoCalled: Partial<Record<NodeType, string>> = {
+  call_api: "http request webhook integration connect crm shopify sheet",
+};
+
+/** Every typed word has to be there; a match at the start of the name comes first. */
+function matches(value: string, search: string): number {
+  const text = value.toLowerCase();
+  const typed = search.toLowerCase().trim();
+  if (!typed.split(/\s+/).every((w) => text.includes(w))) return 0;
+  return text.startsWith(typed) ? 1 : 0.5;
+}
 
 /** Choose the step to add on an exit. */
 export function StepPicker({
@@ -36,7 +50,7 @@ export function StepPicker({
   const specs = Object.values(nodeSpecs);
   return (
     <Modal open={open} onOpenChange={onOpenChange} title="Add a step" size="md">
-      <Command className="px-2 pb-3">
+      <Command className="px-2 pb-3" filter={matches}>
         <CommandInput placeholder="Search steps" autoFocus />
         <CommandList className="max-h-[420px]">
           <CommandEmpty>No step matches.</CommandEmpty>
@@ -65,7 +79,7 @@ export function StepPicker({
                 .map((s) => (
                   <CommandItem
                     key={s.type}
-                    value={`${s.label} ${s.description}`}
+                    value={`${s.label} ${s.description} ${alsoCalled[s.type as NodeType] ?? ""}`}
                     onSelect={() => onPick(s.type as NodeType)}
                     className="flex items-start gap-3 py-2"
                   >

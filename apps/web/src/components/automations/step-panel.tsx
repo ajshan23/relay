@@ -20,6 +20,7 @@ import { Button } from "@relay/ui/ui/button";
 import { useRef, useState } from "react";
 import { useAgents } from "@/components/agents/queries";
 import { ApiError, api } from "@/lib/api";
+import { ApiForm } from "./api-form";
 import { stepLook, stepSummary } from "./canvas";
 import { type ChosenLocation, LocationPicker } from "./location-picker";
 import { handlesOf, nodeById } from "./ops";
@@ -124,6 +125,8 @@ export function StepPanel(p: StepPanelProps) {
             <BranchForm config={config} set={set} def={p.def} options={p.options} />
           ) : node?.type === "utility" ? (
             <UtilityForm config={config} set={set} def={p.def} options={p.options} />
+          ) : node?.type === "call_api" ? (
+            <ApiForm config={config} set={set} def={p.def} options={p.options} readOnly={p.readOnly} />
           ) : node?.type === "wait" ? (
             <WaitForm config={config as unknown as WaitConfig} onChange={p.onConfig} />
           ) : node?.type === "add_tag" || node?.type === "remove_tag" ? (

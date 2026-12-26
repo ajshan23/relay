@@ -36,6 +36,7 @@ export const idPrefixes = {
   mention: "men",
   quickReply: "qr",
   apiKey: "key",
+  savedApiKey: "sak",
   storedFile: "file",
   broadcast: "bc",
   broadcastRecipient: "bcr",

@@ -1,7 +1,8 @@
+import { apiOrigin } from "./api-call";
 import type { AutomationDefinition } from "./definition";
 import { type BranchConfig, locationAnswer, nodeSpec, type TapTarget } from "./nodes";
 import type { AutomationRunInput } from "./runtime";
-import { type UtilityResult, utilityDef } from "./utilities";
+import { type UtilityResult, type UtilityValue, utilityDef } from "./utilities";
 
 /*
  * A run's history in plain words, for the Runs tab: what started it, what was sent, what the customer
@@ -156,6 +157,8 @@ export function describeRun(o: {
     const { type, node, part } = p;
     if (part === "typing" || part.endsWith(":typing") || part === "pause" || part.endsWith(":pause")) return;
     if (part === "deadline" || part === "when") return;
+    // Waiting for a turn to call out (the business's limit per minute).
+    if (type === "call_api" && part) return;
     const result = s.result as Record<string, unknown> | null;
     const cfg = config(node);
     const failed = (r: Record<string, unknown> | null) =>
@@ -355,6 +358,16 @@ export function describeRun(o: {
         }`;
         if (saveAs && r.value) entry.saved = { name: saveAs, value: r.value.text };
       }
+    } else if (type === "call_api") {
+      const r = s.result as { ok: boolean; value: UtilityValue; ms: number } | null;
+      const host = apiOrigin(String(cfg.url ?? ""))?.replace(/^https?:\/\//, "") ?? "the API";
+      if (r) {
+        const status = r.value.http_status ? ` (${r.value.http_status}, ${(r.ms / 1000).toFixed(1)} s)` : "";
+        entry.text = r.ok ? `Called ${host}${status}` : `Calling ${host} didn't work: ${r.value.error}`;
+        if (!r.ok) entry.tone = "warn";
+        else if (typeof cfg.saveAs === "string" && r.value.text)
+          entry.saved = { name: cfg.saveAs, value: r.value.text };
+      } else entry.text = `Calling ${host}`;
     } else if (type === "add_tag") entry.text = "Added a tag";
     else if (type === "remove_tag") entry.text = "Removed a tag";
     else if (type === "set_field") entry.text = "Set a contact field";

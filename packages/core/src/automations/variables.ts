@@ -8,6 +8,7 @@
  *   answers.<name>      an answer saved by an "Ask a question" step
  *   answers.<name>.map_link (.latitude .longitude .name .address)  a location shared with "Ask for location"
  *   values.<name>       what a Utility step worked out (values.dist reads "4.2 km"; values.dist.km is 4.2)
+ *   values.<name>.<part>  a part of an answer saved by "Call an API" (also .http_status and .error)
  *   chat.assignee       the assigned team member's name
  *   business.name       the business's name
  *   meeting.title, meeting.when, meeting.date, meeting.time, meeting.meet_link, meeting.organizer
@@ -26,7 +27,7 @@ export type VariableScope = {
   meeting?: Record<string, unknown>;
 };
 
-const pattern = /\{\{\s*([a-zA-Z][\w]*(?:\.[\w-]+)*)\s*(?:\|([^}]*))?\}\}/g;
+export const variablePattern = /\{\{\s*([a-zA-Z][\w]*(?:\.[\w-]+)*)\s*(?:\|([^}]*))?\}\}/g;
 
 export const variableRoots = [
   "contact",
@@ -40,7 +41,7 @@ export const variableRoots = [
 
 /** Every variable path a text uses, like ["contact.first_name", "answers.city"]. */
 export function variablesUsed(text: string): string[] {
-  return [...text.matchAll(pattern)].map((m) => m[1] ?? "").filter(Boolean);
+  return [...text.matchAll(variablePattern)].map((m) => m[1] ?? "").filter(Boolean);
 }
 
 /**
@@ -48,7 +49,7 @@ export function variablesUsed(text: string): string[] {
  * encodeURIComponent for a link, so a value can't break out of its place in the URL.
  */
 export function resolveText(text: string, scope: VariableScope, encode?: (value: string) => string): string {
-  return text.replace(pattern, (_, path: string, fallback?: string) => {
+  return text.replace(variablePattern, (_, path: string, fallback?: string) => {
     const value = lookup(scope, path);
     const s = value === null || value === undefined ? "" : String(value);
     if (s.trim()) return encode ? encode(s) : s;

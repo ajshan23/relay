@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { FilterRule } from "../contacts";
+import { apiOrigin, type CallApiConfig, callApiSchema } from "./api-call";
 import type { AutomationDefinition } from "./definition";
 import { dateOps, valueOps } from "./eval";
 import { type UtilityConfig, utilityConfigSchema, utilityDef } from "./utilities";
@@ -13,7 +14,7 @@ import { type UtilityConfig, utilityConfigSchema, utilityDef } from "./utilities
  * version that has shipped: published automations keep running on the version they were saved with.
  */
 
-export type NodeCategory = "message" | "logic" | "utility" | "contact" | "chat";
+export type NodeCategory = "message" | "logic" | "connect" | "utility" | "contact" | "chat";
 export type Handle = { id: string; label: string };
 
 export type NodeSpec<C = Record<string, unknown>> = {
@@ -430,6 +431,37 @@ export const nodeSpecs = {
       return d ? `${d.summary(c as never)} → {{values.${c.saveAs}}}` : "Unknown function";
     },
   } satisfies NodeSpec<UtilityConfig>,
+
+  call_api: {
+    type: "call_api",
+    version: 1,
+    category: "connect",
+    label: "Call an API",
+    description: "Send data to your own system, or look something up, and use the answer.",
+    config: callApiSchema as unknown as z.ZodType<CallApiConfig>,
+    defaults: () => ({
+      method: "GET",
+      url: "",
+      query: [],
+      headers: [],
+      bodyType: "none",
+      body: "",
+      form: [],
+      keyId: "",
+      saveAs: "api",
+      pick: [],
+    }),
+    handles: () => [
+      { id: "next", label: "Worked" },
+      { id: "failed", label: "Didn't work" },
+    ],
+    summary: (c) => {
+      const origin = apiOrigin(c.url);
+      if (!origin) return "Add the address";
+      const path = c.url.slice(c.url.indexOf("//") + 2).replace(/^[^/?#]+/, "");
+      return `${c.method} ${new URL(origin).host}${path === "/" ? "" : path}`;
+    },
+  } satisfies NodeSpec<CallApiConfig>,
 
   wait: {
     type: "wait",

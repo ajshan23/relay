@@ -77,6 +77,37 @@ export const automationVersion = pgTable(
 );
 
 /**
+ * A key for a business's own system, used by "Call an API" steps. Steps hold only its id, so the key is
+ * never in a draft, a version or a run. It's sent only to the website it was saved for (`origin`).
+ */
+export const savedApiKey = pgTable(
+  "saved_api_key",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    branchId: text("branch_id")
+      .notNull()
+      .references(() => branch.id, { onDelete: "cascade" }),
+    /** What people call it: "Shopify", "Our CRM". */
+    name: text("name").notNull(),
+    /** scheme + host, like https://api.example.com. */
+    origin: text("origin").notNull(),
+    /** The header it goes in, usually Authorization. */
+    header: text("header").notNull(),
+    /** encryptSecret({ value }). */
+    secret: text("secret").notNull(),
+    /** Its last four characters, to tell keys apart. */
+    hint: text("hint").notNull(),
+    createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("saved_api_key_branch_idx").on(t.organizationId, t.branchId)],
+);
+
+/**
  * A "Send link button" link: the button opens WEB_URL/l/<code>, which counts the tap and forwards to
  * `url`. One row per sent message, so a tap is tied to the run and step that sent it.
  */

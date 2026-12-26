@@ -47,6 +47,7 @@ export const stepIcons: Record<string, IconName> = {
   condition: "split",
   branch: "split",
   utility: "calculator",
+  call_api: "integrations",
   wait: "clock",
   add_tag: "tag",
   remove_tag: "tag",

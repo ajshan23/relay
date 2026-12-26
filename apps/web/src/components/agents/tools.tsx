@@ -26,6 +26,7 @@ import { Button } from "@relay/ui/ui/button";
 import { Skeleton } from "@relay/ui/ui/skeleton";
 import { Switch } from "@relay/ui/ui/switch";
 import { useState } from "react";
+import { type Pair, PairRows } from "@/components/connect/pair-rows";
 import { PlanLock, usePlanFeature } from "@/components/settings/plan";
 import { errorText } from "./agents-page";
 import { GoogleTasksBlock } from "./google-tasks";
@@ -354,65 +355,6 @@ const typeOptions = [
   { value: "number" as const, label: "Number" },
   { value: "boolean" as const, label: "Yes / no" },
 ];
-
-type Pair = { key: string; value: string };
-
-function PairRows({
-  label,
-  rows,
-  onChange,
-  keyPlaceholder,
-  valuePlaceholder,
-}: {
-  label: string;
-  rows: Pair[];
-  onChange: (rows: Pair[]) => void;
-  keyPlaceholder: string;
-  valuePlaceholder: string;
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <span className="text-sm font-medium">{label}</span>
-      {rows.map((r, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: rows have no id and are edited in place
-        <div key={i} className="flex items-center gap-2">
-          <TextInput
-            aria-label={`${label} name`}
-            className="w-40 font-mono text-[13px]"
-            placeholder={keyPlaceholder}
-            value={r.key}
-            onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))}
-          />
-          <TextInput
-            aria-label={`${label} value`}
-            className="min-w-0 flex-1 font-mono text-[13px]"
-            placeholder={valuePlaceholder}
-            value={r.value}
-            onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))}
-          />
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Remove"
-            onClick={() => onChange(rows.filter((_, j) => j !== i))}
-          >
-            <Icon name="close" size="sm" />
-          </Button>
-        </div>
-      ))}
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="self-start"
-        onClick={() => onChange([...rows, { key: "", value: "" }])}
-      >
-        <Icon name="add" size="sm" /> Add
-      </Button>
-    </div>
-  );
-}
 
 function ValueChips({ inputs }: { inputs: ToolInput[] }) {
   const chips = [

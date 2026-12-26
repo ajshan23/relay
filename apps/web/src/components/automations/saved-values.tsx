@@ -21,9 +21,31 @@ import type { EditorOptions } from "./queries";
  */
 
 export type ValueKind = "text" | "number" | "date" | "location";
-export type SavedValue = { path: string; label: string; group: SavedGroup; kind: ValueKind };
-export type SavedGroup = "Answers" | "Worked out" | "Contact" | "Meeting" | "Message" | "Other";
-export const savedGroups: SavedGroup[] = ["Answers", "Worked out", "Contact", "Meeting", "Message", "Other"];
+export type SavedValue = {
+  path: string;
+  label: string;
+  group: SavedGroup;
+  kind: ValueKind;
+  /** From another system, so it may as well be a number or a date: offered everywhere but for places. */
+  any?: boolean;
+};
+export type SavedGroup =
+  | "Answers"
+  | "From an API"
+  | "Worked out"
+  | "Contact"
+  | "Meeting"
+  | "Message"
+  | "Other";
+export const savedGroups: SavedGroup[] = [
+  "Answers",
+  "From an API",
+  "Worked out",
+  "Contact",
+  "Meeting",
+  "Message",
+  "Other",
+];
 
 const locationParts: [string, string, ValueKind][] = [
   ["map_link", "map link", "text"],
@@ -68,6 +90,30 @@ export function savedValues(def: AutomationDefinition, options?: EditorOptions):
         group: "Answers",
         kind: format === "date" ? "date" : format === "number" ? "number" : "text",
       });
+    } else if (n.type === "call_api") {
+      const parts = ((c.pick ?? []) as { name: string }[]).map((p) => p.name).filter(Boolean);
+      for (const part of parts)
+        out.push({
+          path: `values.${name}.${part}`,
+          label: `${name}: ${part.replace(/_/g, " ")}`,
+          group: "From an API",
+          kind: "text",
+          any: true,
+        });
+      out.push(
+        {
+          path: `values.${name}.http_status`,
+          label: `${name}: status code`,
+          group: "From an API",
+          kind: "number",
+        },
+        {
+          path: `values.${name}.error`,
+          label: `${name}: what went wrong`,
+          group: "From an API",
+          kind: "text",
+        },
+      );
     } else if (n.type === "utility") {
       const u = c as UtilityConfig;
       const d = utilityDef(String(u.fn));
@@ -156,7 +202,9 @@ export function ValuePicker({
   className?: string;
   "aria-label"?: string;
 }) {
-  const all = savedValues(def, options).filter((v) => !kinds || kinds.includes(v.kind));
+  const all = savedValues(def, options).filter(
+    (v) => !kinds || kinds.includes(v.kind) || (v.any && kinds.some((k) => k !== "location")),
+  );
   const groups = savedGroups
     .map((g) => ({ group: g, items: all.filter((v) => v.group === g) }))
     .filter((g) => g.items.length);

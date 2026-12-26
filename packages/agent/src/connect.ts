@@ -7,7 +7,9 @@ import {
   pickAnswer,
   type ToolSecret,
 } from "@relay/core/agent-tools";
-import { assertPublicUrl, type NetOptions, publicFetch, readCapped } from "@relay/core/net";
+import { HttpCallError, type HttpCallOptions, parseAnswer, sendHttpCall } from "@relay/core/http-call";
+import { fillJson, insideJsonString } from "@relay/core/json-template";
+import { assertPublicUrl, publicFetch } from "@relay/core/net";
 import type { CustomToolDef, CustomToolRunner } from "./custom";
 import type { RunContext } from "./types";
 
@@ -17,22 +19,10 @@ import type { RunContext } from "./types";
  * words the agent can pass on ("Their system answered 404: order not found").
  */
 
-export type ConnectOptions = NetOptions & {
-  /** Tests pass a fake; the default only connects to public addresses. */
-  fetch?: typeof fetch;
-  timeoutMs?: number;
-};
+export type ConnectOptions = HttpCallOptions;
 
 /** A failed call, with what the log shows. */
-export class ToolCallError extends Error {
-  constructor(
-    message: string,
-    readonly httpStatus: number | null,
-    readonly ms: number,
-  ) {
-    super(message);
-  }
-}
+export { HttpCallError as ToolCallError };
 
 const fetchFor = (opts: ConnectOptions) => opts.fetch ?? publicFetch(opts);
 
@@ -67,22 +57,10 @@ export function fillTemplate(
       const s = v == null ? "" : String(v);
       return mode === "url" ? encodeURIComponent(s) : s.replace(/[\r\n]+/g, " ");
     });
-  let out = "";
-  let last = 0;
-  let inString = false;
-  for (const m of text.matchAll(token)) {
-    const at = m.index ?? 0;
-    // Whether this {{…}} sits inside a JSON string: count unescaped quotes since the last one.
-    for (let i = last; i < at; i++) {
-      if (text[i] === "\\") i++;
-      else if (text[i] === '"') inString = !inString;
-    }
+  return fillJson(text, token, (m, inString) => {
     const v = values[m[1] as string];
-    out += text.slice(last, at);
-    out += inString ? JSON.stringify(v == null ? "" : String(v)).slice(1, -1) : JSON.stringify(v ?? null);
-    last = at + m[0].length;
-  }
-  return out + text.slice(last);
+    return inString ? insideJsonString(v) : JSON.stringify(v ?? null);
+  });
 }
 
 /** The request an API call would send, with nothing sent (for Try, the log and the Test button). */
@@ -106,7 +84,7 @@ export function buildHttpRequest(
     try {
       body = JSON.parse(filled);
     } catch {
-      throw new ToolCallError("The tool's body isn't valid JSON once the values are filled in.", null, 0);
+      throw new HttpCallError("The tool's body isn't valid JSON once the values are filled in.", null, 0);
     }
     headers["content-type"] = "application/json";
   }
@@ -122,56 +100,14 @@ export async function callHttpTool(
   ctx: RunContext,
   opts: ConnectOptions = {},
 ): Promise<{ status: number; ms: number; data: unknown; raw: unknown }> {
-  const started = Date.now();
-  const req = buildHttpRequest(config, secret, input, ctx);
-  await assertPublicUrl(req.url, opts).catch((err: Error) => {
-    throw new ToolCallError(err.message, null, 0);
-  });
-  let res: Response;
-  try {
-    res = await fetchFor(opts)(req.url, {
-      method: req.method,
-      headers: req.headers,
-      ...(req.body !== undefined ? { body: JSON.stringify(req.body) } : {}),
-      redirect: "follow",
-      signal: AbortSignal.timeout(opts.timeoutMs ?? agentToolLimits.timeoutMs),
-    });
-  } catch (err) {
-    const ms = Date.now() - started;
-    const timedOut = err instanceof Error && /abort|timeout/i.test(`${err.name} ${err.message}`);
-    throw new ToolCallError(
-      timedOut
-        ? "Their system took too long to answer."
-        : `Couldn't reach their system (${err instanceof Error ? (err.cause as Error)?.message || err.message : String(err)}).`,
-      null,
-      ms,
-    );
-  }
-  let text: string;
-  try {
-    text = await readCapped(res, agentToolLimits.maxResponseBytes);
-  } catch (err) {
-    throw new ToolCallError((err as Error).message, res.status, Date.now() - started);
-  }
-  const ms = Date.now() - started;
-  const raw = parseAnswer(text);
-  if (!res.ok)
-    throw new ToolCallError(
-      `Their system answered ${res.status}${text.trim() ? `: ${text.trim().slice(0, 300)}` : "."}`,
-      res.status,
-      ms,
-    );
-  return { status: res.status, ms, data: pickAnswer(raw, config.pick) ?? null, raw };
-}
-
-function parseAnswer(text: string): unknown {
-  const t = text.trim();
-  if (!t) return null;
-  try {
-    return JSON.parse(t);
-  } catch {
-    return t.slice(0, 20_000);
-  }
+  // The key goes separately, so it's dropped if their system sends us to another website.
+  const { body, ...req } = buildHttpRequest(config, null, input, ctx);
+  const res = await sendHttpCall(
+    { ...req, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) },
+    secret,
+    opts,
+  );
+  return { status: res.status, ms: res.ms, data: pickAnswer(res.data, config.pick) ?? null, raw: res.data };
 }
 
 // ------------------------------------------------------------------ MCP
@@ -251,7 +187,7 @@ export async function callMcpTool(
       }),
     );
   } catch (err) {
-    throw new ToolCallError(
+    throw new HttpCallError(
       `Couldn't use the MCP server (${err instanceof Error ? err.message : String(err)}).`,
       null,
       Date.now() - started,
@@ -264,7 +200,7 @@ export async function callMcpTool(
         .map((c) => parseAnswer(c.text as string))
     : [];
   if (result.isError)
-    throw new ToolCallError(`The tool failed: ${JSON.stringify(texts).slice(0, 300)}`, null, ms);
+    throw new HttpCallError(`The tool failed: ${JSON.stringify(texts).slice(0, 300)}`, null, ms);
   const data = result.structuredContent ?? (texts.length === 1 ? texts[0] : texts);
   return { ms, data };
 }
@@ -299,9 +235,9 @@ export function createToolRunner(
       return res.data;
     } catch (err) {
       const e =
-        err instanceof ToolCallError
+        err instanceof HttpCallError
           ? err
-          : new ToolCallError(String((err as Error)?.message ?? err), null, 0);
+          : new HttpCallError(String((err as Error)?.message ?? err), null, 0);
       await log({ ok: false, httpStatus: e.httpStatus, ms: e.ms, error: e.message });
       throw e;
     }

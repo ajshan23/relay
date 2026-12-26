@@ -39,6 +39,7 @@ import { createKnowledgeProcessor, type KnowledgeJob } from "./agent/knowledge";
 import { createLearnProcessor, type LearnJob } from "./agent/learn";
 import { createPhotoReader } from "./agent/photos";
 import { createVoiceListener } from "./agent/voice";
+import { createCallTurns } from "./automations/call-api";
 import { createAutomations } from "./automations/runtime";
 import { type CalendarJob, createMeetingJobs, meetingWebhookAddress } from "./bookings/meetings";
 import { createBookingReminders } from "./bookings/reminders";
@@ -107,6 +108,13 @@ const automations = createAutomations({
   listenUrl: config.KAIROS_LISTEN_URL,
   signals: automationSignals,
   linkBase: config.WEB_URL,
+  apiCalls: config.CHANNEL_SECRET_KEY
+    ? {
+        secretKey: config.CHANNEL_SECRET_KEY,
+        allowPrivate: config.AGENT_TOOLS_ALLOW_PRIVATE === "1",
+        turn: createCallTurns(connection),
+      }
+    : null,
   ai: aiConfigured(config)
     ? {
         callModel: createModelCaller(config),

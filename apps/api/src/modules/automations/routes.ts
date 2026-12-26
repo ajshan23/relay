@@ -33,6 +33,7 @@ import { type Access, can, fail, type Permission, requireOrg } from "../branches
 import { parseBody } from "../branches/routes";
 import { type BranchEnv, requireBranch } from "../contacts/shared";
 import { assignableUsers, canWork, findConversation, visibleTo } from "../conversations/access";
+import { registerConnectRoutes, savedKeys } from "./connect";
 import { resolveMapLink, reversePlace, searchPlaces } from "./places";
 import { businessOf, readyMade } from "./ready";
 import { isLiveRun, startRunInChat, stopRun } from "./runs";
@@ -144,7 +145,7 @@ export function automationRoutes(ctx: AppContext) {
 
   /** What the editor and validation need: tags, fields, team and this number's templates. */
   async function options(orgId: string, branchId: string, channelAccountId: string | null) {
-    const [tags, fields, users, templates, calendar] = await Promise.all([
+    const [tags, fields, users, templates, calendar, apiKeys] = await Promise.all([
       ctx.db
         .select({ id: schema.tag.id, name: schema.tag.name, colour: schema.tag.colour })
         .from(schema.tag)
@@ -182,10 +183,13 @@ export function automationRoutes(ctx: AppContext) {
             .where(eq(schema.messageTemplate.organizationId, orgId))
         : Promise.resolve([]),
       calendarConnectionOf(ctx.db, orgId, branchId),
+      savedKeys(ctx, orgId, branchId),
     ]);
     return {
       /** The branch's Google Calendar, for meeting triggers. */
       calendar: { connected: calendar?.status === "active", name: calendar?.calendarName ?? null },
+      /** Saved keys for "Call an API" steps (never the keys themselves). */
+      apiKeys,
       tags,
       fields,
       users,
@@ -214,6 +218,7 @@ export function automationRoutes(ctx: AppContext) {
       assignees: new Set(opts.users.map((u) => u.id)),
       templates: new Map(opts.templates.map((t) => [t.id, t])),
       calendarConnected: opts.calendar.connected,
+      apiKeys: new Map(opts.apiKeys.map((k) => [k.id, k])),
     };
     const issues = validateDefinition(def, vctx);
     if (!automation.channelAccountId)
@@ -368,6 +373,8 @@ export function automationRoutes(ctx: AppContext) {
   });
 
   // ---- places, for the "Send location" step's map picker
+
+  registerConnectRoutes(app, ctx);
 
   app.get("/places", async (c) => {
     try {

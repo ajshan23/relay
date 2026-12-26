@@ -1,3 +1,4 @@
+import { apiCallParts, apiCallTexts, apiOrigin, type CallApiConfig, jsonBodyProblem } from "./api-call";
 import { type AutomationDefinition, TRIGGER_NODE_ID } from "./definition";
 import { dateOpNeeds, todayOps } from "./eval";
 import {
@@ -37,6 +38,8 @@ export const LIMITS = {
 export type Issue = { level: "error" | "warning"; code: string; message: string; nodeId?: string };
 
 export type ValidationContext = {
+  /** The branch's saved API keys, by id. */
+  apiKeys?: Map<string, { name: string; origin: string }>;
   /** Tag ids of the business; missing tags are errors when given. */
   tags?: Set<string>;
   /** Custom contact field keys; unknown {{contact.x}} is a warning when given. */
@@ -303,6 +306,33 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
         );
       values.set(u.saveAs, { nodeId: n.id, parts: d?.parts ?? [] });
     }
+    if (n.type === "call_api") {
+      const a = c as CallApiConfig;
+      if (a.method !== "GET" && a.bodyType === "json") {
+        const problem = jsonBodyProblem(a.body);
+        if (problem) err("API_BODY", problem, n.id);
+      }
+      if (a.keyId && ctx.apiKeys) {
+        const key = ctx.apiKeys.get(a.keyId);
+        if (!key) err("API_KEY_MISSING", "The saved key was deleted. Pick another one.", n.id);
+        else if (key.origin !== apiOrigin(a.url))
+          err("API_KEY_ELSEWHERE", `“${key.name}” is a key for ${key.origin}, not for this address.`, n.id);
+      }
+      if (/^http:/i.test(a.url))
+        warn("API_NOT_PRIVATE", "This address isn't encrypted. Use https:// if your system has it.", n.id);
+      const names = a.pick.map((p) => p.name);
+      const twice = names.find((x, i) => names.indexOf(x) !== i);
+      if (twice) err("API_PICK_TWICE", `Two saved values are called “${twice}”.`, n.id);
+      if (!wired.has("failed"))
+        warn("API_UNWIRED", "“Didn't work” ends the automation: say what happens then.", n.id);
+      if (values.has(a.saveAs) && values.get(a.saveAs)?.nodeId !== n.id)
+        warn(
+          "VALUE_NAME_REUSED",
+          `Another step also saves its result as “${a.saveAs}”; the later one wins.`,
+          n.id,
+        );
+      values.set(a.saveAs, { nodeId: n.id, parts: [...names, ...apiCallParts] });
+    }
     if (n.type === "send_message") {
       const m = c as { text: string; media: unknown };
       if (m.media && m.text.length > 1024)
@@ -336,9 +366,9 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
   // What utilities read, and names saved twice over
   for (const n of def.nodes) {
     const c = configs.get(n.id);
-    if (!c || n.type !== "utility") continue;
+    if (!c || (n.type !== "utility" && n.type !== "call_api")) continue;
     const u = c as UtilityConfig;
-    for (const ref of utilityDef(u.fn)?.refs(u as never) ?? []) {
+    for (const ref of (n.type === "utility" ? utilityDef(u.fn)?.refs(u as never) : null) ?? []) {
       if (!ref.path) {
         err("UTILITY_INPUT", "Pick the value this works on.", n.id);
         continue;
@@ -376,7 +406,7 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
             n.id,
           );
       } else if (root === "values" && (!key || !values.has(key)))
-        err("VALUE_MISSING", `No utility saves a result called “${key ?? ""}”.`, n.id);
+        err("VALUE_MISSING", `No step saves a result called “${key ?? ""}”.`, n.id);
       else if (root === "values" && key && path.split(".").length > 2) {
         const part = path.split(".").slice(2).join(".");
         const parts = values.get(key)?.parts ?? [];
@@ -453,6 +483,7 @@ function textsOf(type: string, c: Record<string, unknown>): string[] {
   if (type === "send_template") return Object.values((c.values ?? {}) as Record<string, string>);
   if (type === "set_field") return [String(c.value ?? "")];
   if (type === "handoff") return [String(c.note ?? "")];
+  if (type === "call_api") return apiCallTexts(c as CallApiConfig);
   // Values a rule or a utility reads, as {{paths}}, so they're checked like any variable.
   const rulePaths = (rules: ConditionRule[]) =>
     rules.flatMap((r) =>

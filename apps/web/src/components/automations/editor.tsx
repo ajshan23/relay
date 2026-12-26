@@ -1,6 +1,6 @@
 "use client";
 
-import type { AutomationDefinition, Issue, Trigger } from "@relay/core/automations";
+import { type AutomationDefinition, type Issue, nodeSpecs, type Trigger } from "@relay/core/automations";
 import { EmptyState } from "@relay/ui/components/empty-state";
 import { Icon } from "@relay/ui/components/icon";
 import { Modal, ModalActions } from "@relay/ui/components/modal";
@@ -40,7 +40,7 @@ import { AutomationRuns } from "./runs";
 import { AutomationSettings } from "./settings";
 import { StepPanel } from "./step-panel";
 import { StepPicker } from "./step-picker";
-import { newUtilityConfig } from "./utility-form";
+import { freeName, newUtilityConfig } from "./utility-form";
 import { statusLabel, statusTone, when } from "./words";
 
 /*
@@ -487,7 +487,11 @@ export function AutomationEditor({ id }: { id: string }) {
         onOpenChange={(o) => !o && setPicker(null)}
         onPick={(type, utility) => {
           if (!picker) return;
-          const seed = utility ? newUtilityConfig(utility, def) : undefined;
+          const seed = utility
+            ? newUtilityConfig(utility, def)
+            : type === "call_api"
+              ? { ...nodeSpecs.call_api.defaults(), saveAs: freeName("api", def) }
+              : undefined;
           const { def: next, nodeId } = insertStep(def, picker.source, picker.handle, type, seed);
           change(next);
           setSelected(nodeId);

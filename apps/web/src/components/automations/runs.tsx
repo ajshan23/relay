@@ -302,6 +302,7 @@ function stepLabel(name: string): string {
     condition: "Condition",
     branch: "Branch",
     utility: "Utility",
+    call_api: "Call an API",
     send_link: "Send link button",
     ask_location: "Ask for location",
     send_location: "Send location",
@@ -320,6 +321,8 @@ function stepLabel(name: string): string {
   const parts: Record<string, string> = {
     typing: "typing…",
     pause: "pause",
+    turn: "its turn",
+    queue: "waiting for its turn",
     older_button: "tapped an earlier button",
   };
   return `${words[type ?? ""] ?? type} (${node})${what ? ` · ${parts[what] ?? what}` : ""}`;

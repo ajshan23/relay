@@ -34,7 +34,7 @@ export type LaidOutEdge = {
  * calm. A utility's second exit ("No pin shared", "Not found") is an everyday outcome, so it shows.
  */
 const hiddenWhenOpen = (type: string | undefined, handle: string) =>
-  handle === "failed" && type !== "utility";
+  handle === "failed" && type !== "utility" && type !== "call_api";
 
 export function layout(def: AutomationDefinition): { nodes: LaidOutNode[]; edges: LaidOutEdge[] } {
   const g = new dagre.graphlib.Graph({ multigraph: true });
