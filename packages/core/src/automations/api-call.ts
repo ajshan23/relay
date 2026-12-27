@@ -205,9 +205,8 @@ export function apiCallValue(
 export function pickNameFor(path: string, taken: ReadonlySet<string>): string {
   const words = path
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .split(" ")
+    .split(/[.[\]]+/)
+    .map((w) => w.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, ""))
     .filter(Boolean);
   const ok = (n: string) => pickName.safeParse(n).success && !taken.has(n);
   for (let take = 1; take <= words.length; take++) {

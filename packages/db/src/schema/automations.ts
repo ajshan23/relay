@@ -1,4 +1,5 @@
-import type { AutomationDefinition } from "@relay/core/automations";
+import type { AutomationDefinition, WebhookResult } from "@relay/core/automations";
+import { sql } from "drizzle-orm";
 import { index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { organization, user } from "./auth";
 import { branch } from "./branches";
@@ -39,7 +40,7 @@ export const automation = pgTable(
     /** Bumped by every draft save; a save with an older revision is refused (two editors). */
     draftRevision: integer("draft_revision").notNull().default(1),
     liveVersionId: text("live_version_id"),
-    /** From the live version, for routing: message_received | ad_click | tag_added | run_from_chat. */
+    /** From the live version, for routing: message_received | ad_click | tag_added | run_from_chat | webhook… */
     triggerType: text("trigger_type"),
     /** From the live version: keyword, first message… (higher wins when two match one message). */
     priority: integer("priority").notNull().default(0),
@@ -105,6 +106,64 @@ export const savedApiKey = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [index("saved_api_key_branch_idx").on(t.organizationId, t.branchId)],
+);
+
+/**
+ * An automation's own link, WEB_URL/webhooks/in/<secret>, that other systems send data to. One per
+ * automation and not part of a version: a new link (or header) counts at once, also for what is live.
+ */
+export const automationWebhook = pgTable(
+  "automation_webhook",
+  {
+    automationId: text("automation_id")
+      .primaryKey()
+      .references(() => automation.id, { onDelete: "cascade" }),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** sha256 of the secret, to find the automation. */
+    secretHash: text("secret_hash").notNull(),
+    /** encryptSecret({ value }): the secret, to show the link again to people who edit automations. */
+    secret: text("secret").notNull(),
+    /** A header every request must carry, when set. */
+    headerName: text("header_name"),
+    /** encryptSecret({ value }) */
+    headerSecret: text("header_secret"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("automation_webhook_secret_uidx").on(t.secretHash)],
+);
+
+/**
+ * What came in on an automation's link and what became of it. Kept for a week, and the data itself only
+ * for the newest ones (webhookLimits), because it holds customers' details.
+ */
+export const webhookRequest = pgTable(
+  "webhook_request",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    automationId: text("automation_id")
+      .notNull()
+      .references(() => automation.id, { onDelete: "cascade" }),
+    data: jsonb("data").$type<unknown>(),
+    /** "id:<the sender's event id>" or "data:<sha256>", to notice the same event sent twice. */
+    eventKey: text("event_key"),
+    result: text("result").$type<WebhookResult>().notNull(),
+    contactId: text("contact_id"),
+    runId: text("run_id"),
+    receivedAt: timestamp("received_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // Newest first in the log. Ids sort by time.
+    index("webhook_request_automation_idx").on(t.automationId, t.id),
+    index("webhook_request_event_idx").on(t.automationId, t.eventKey),
+    // The few that still have their data.
+    index("webhook_request_data_idx").on(t.automationId, t.id).where(sql`${t.data} is not null`),
+  ],
 );
 
 /**

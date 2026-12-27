@@ -1,4 +1,11 @@
-import { apiCallParts, apiCallTexts, apiOrigin, type CallApiConfig, jsonBodyProblem } from "./api-call";
+import {
+  apiCallParts,
+  apiCallTexts,
+  apiOrigin,
+  type CallApiConfig,
+  jsonBodyProblem,
+  pickName,
+} from "./api-call";
 import { type AutomationDefinition, TRIGGER_NODE_ID } from "./definition";
 import { dateOpNeeds, todayOps } from "./eval";
 import {
@@ -87,6 +94,29 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
         "Connect this branch's Google Calendar first (AI agent → Booking settings), so Relay sees its meetings.",
         TRIGGER_NODE_ID,
       );
+  }
+  const fromWebhook = new Set<string>(); // names of {{webhook.*}}
+  if (def.trigger.type === "webhook") {
+    if (!def.trigger.phonePath)
+      err(
+        "WEBHOOK_PHONE",
+        "Choose where the phone number is in what your system sends (send a test first).",
+        TRIGGER_NODE_ID,
+      );
+    for (const p of def.trigger.pick) {
+      const bad = pickName.safeParse(p.name);
+      if (!p.path || !bad.success)
+        err(
+          "WEBHOOK_VALUE",
+          !p.path
+            ? `Say where “${p.name || "the saved value"}” is in what your system sends, or remove it.`
+            : (bad.error?.issues[0]?.message ?? "Give every saved value a name."),
+          TRIGGER_NODE_ID,
+        );
+      else if (fromWebhook.has(p.name))
+        err("WEBHOOK_TWICE", `Two saved values are called “${p.name}”.`, TRIGGER_NODE_ID);
+      fromWebhook.add(p.name);
+    }
   }
   if (def.rules.reentry === "cooldown" && !def.rules.cooldownHours)
     err("COOLDOWN_HOURS", "Set how many hours to wait before someone can enter again.", TRIGGER_NODE_ID);
@@ -418,7 +448,15 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
               : `{{${path}}}: this result has no parts; use {{values.${key}}}.`,
             n.id,
           );
-      } else if (root === "contact" && key && !coreContactVars.has(key) && ctx.fields && !ctx.fields.has(key))
+      } else if (root === "webhook" && (!key || !fromWebhook.has(key)))
+        err(
+          "WEBHOOK_MISSING",
+          def.trigger.type === "webhook"
+            ? `{{${path}}}: tick this value in the trigger first.`
+            : `{{${path}}} only exists when the automation starts from a webhook.`,
+          n.id,
+        );
+      else if (root === "contact" && key && !coreContactVars.has(key) && ctx.fields && !ctx.fields.has(key))
         warn("FIELD_MISSING", `The contact field “${key}” doesn't exist; {{${path}}} will be empty.`, n.id);
     }
   }

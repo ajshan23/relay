@@ -13,6 +13,7 @@
  *   business.name       the business's name
  *   meeting.title, meeting.when, meeting.date, meeting.time, meeting.meet_link, meeting.organizer
  *                       the Google Calendar meeting that started the run (meeting automations only)
+ *   webhook.<name>      a value picked from what another system sent (webhook automations only)
  */
 
 export type VariableScope = {
@@ -25,6 +26,8 @@ export type VariableScope = {
   business: Record<string, unknown>;
   /** The meeting that started the run; empty for other triggers. */
   meeting?: Record<string, unknown>;
+  /** What another system sent to start the run; empty for other triggers. */
+  webhook?: Record<string, unknown>;
 };
 
 export const variablePattern = /\{\{\s*([a-zA-Z][\w]*(?:\.[\w-]+)*)\s*(?:\|([^}]*))?\}\}/g;
@@ -37,6 +40,7 @@ export const variableRoots = [
   "chat",
   "business",
   "meeting",
+  "webhook",
 ] as const;
 
 /** Every variable path a text uses, like ["contact.first_name", "answers.city"]. */

@@ -74,6 +74,11 @@ export function startedBy(
       }[trigger.meetingEvent ?? "booked"];
       return trigger.text ? `Meeting ${quote(trigger.text, 40)} ${what}` : `Meeting ${what}`;
     }
+    case "webhook": {
+      const said = Object.entries(trigger.data ?? {}).filter(([, v]) => v !== null && v !== "");
+      const shown = said.slice(0, 3).map(([k, v]) => `${k.replace(/_/g, " ")} ${quote(String(v), 30)}`);
+      return shown.length ? `Webhook: ${shown.join(", ")}${said.length > 3 ? "…" : ""}` : "Webhook";
+    }
     default:
       return "—";
   }
@@ -162,7 +167,11 @@ export function describeRun(o: {
     const result = s.result as Record<string, unknown> | null;
     const cfg = config(node);
     const failed = (r: Record<string, unknown> | null) =>
-      r && r.ok === false ? `Couldn't send (${String(r.reason ?? "unknown").replace(/_/g, " ")})` : null;
+      r && r.ok === false
+        ? r.reason === "opted_out"
+          ? "Not sent: they opted out of marketing messages"
+          : `Couldn't send (${String(r.reason ?? "unknown").replace(/_/g, " ")})`
+        : null;
 
     // A tap on an earlier button that jumped somewhere.
     if (part.startsWith("older_button")) {

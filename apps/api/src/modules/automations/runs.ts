@@ -6,7 +6,8 @@ import {
   automationWorkflows,
   migrateDefinition,
 } from "@relay/core/automations";
-import { and, eq, schema, sqlExecutor } from "@relay/db";
+import { webhookValues } from "@relay/core/webhook";
+import { and, desc, eq, schema, sql, sqlExecutor } from "@relay/db";
 import type { RunRow } from "@relay/kairos";
 import type { AppContext } from "../../context";
 
@@ -65,6 +66,18 @@ export async function startRunInChat(
       };
   }
   const def = migrateDefinition(o.definition);
+  // A webhook automation tried in a chat: with what came in last, so its {{webhook.values}} aren't empty.
+  let data: AutomationRunInput["trigger"]["data"];
+  if (def.trigger.type === "webhook") {
+    const r = schema.webhookRequest;
+    const [last] = await ctx.db
+      .select({ data: r.data })
+      .from(r)
+      .where(and(eq(r.automationId, o.automationId), sql`${r.data} is not null`))
+      .orderBy(desc(r.id))
+      .limit(1);
+    if (last) data = webhookValues(def.trigger, last.data);
+  }
   const input: AutomationRunInput = {
     automationId: o.automationId,
     versionId: o.versionId,
@@ -73,7 +86,7 @@ export async function startRunInChat(
     channelAccountId: conv.channelAccountId,
     conversationId: conv.id,
     contactId: conv.contactId,
-    trigger: { kind: "manual", startedByUserId: o.userId },
+    trigger: { kind: "manual", startedByUserId: o.userId, ...(data ? { data } : {}) },
     typing: def.rules.typing !== false,
     followTaps: true,
   };

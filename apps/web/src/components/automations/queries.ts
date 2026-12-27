@@ -6,8 +6,9 @@ import type {
   HistoryEntry,
   Issue,
   SavedApiKey,
+  WebhookResult,
 } from "@relay/core/automations";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { inBranch } from "@/components/contacts/queries";
 import { useBranch } from "@/components/shell/branch-context";
 import { api } from "@/lib/api";
@@ -394,6 +395,104 @@ export function useApiKeyActions() {
       onSuccess: done,
     }),
   };
+}
+
+export type WebhookLink = { url: string /** A header every request must carry. */; header: string | null };
+export type WebhookSample = { id: string; data: unknown; receivedAt: string };
+export type WebhookRequestRow = {
+  id: string;
+  result: WebhookResult;
+  runId: string | null;
+  receivedAt: string;
+  contact: { id: string; name: string | null; phone: string | null } | null;
+};
+
+const webhookKey = (branch: string, id: string, part: string) =>
+  ["automations", branch, id, "webhook", part] as const;
+
+/** The automation's own link, made the first time it's asked for. */
+export function useWebhookLink(id: string, enabled: boolean) {
+  const branch = useBranchId();
+  return useQuery({
+    queryKey: webhookKey(branch, id, "link"),
+    queryFn: () =>
+      api<{ webhook: WebhookLink; country: string | null }>(inBranch(`/automations/${id}/webhook`, branch), {
+        method: "POST",
+      }),
+    enabled: !!branch && enabled,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** The newest request, with what was in it. Asked for often while someone listens for a test. */
+export function useWebhookSample(id: string, enabled: boolean, listening: boolean) {
+  const branch = useBranchId();
+  return useQuery({
+    queryKey: webhookKey(branch, id, "latest"),
+    queryFn: () =>
+      api<{ request: WebhookSample | null }>(inBranch(`/automations/${id}/webhook/latest`, branch)).then(
+        (r) => r.request,
+      ),
+    enabled: !!branch && enabled,
+    refetchInterval: listening ? 1500 : false,
+  });
+}
+
+export function useWebhookActions(id: string) {
+  const branch = useBranchId();
+  const qc = useQueryClient();
+  const onSuccess = ({ webhook }: { webhook: WebhookLink }) =>
+    qc.setQueryData(
+      webhookKey(branch, id, "link"),
+      (old: { webhook: WebhookLink; country: string | null } | undefined) => ({
+        country: old?.country ?? null,
+        webhook,
+      }),
+    );
+  return {
+    replace: useMutation({
+      mutationFn: () =>
+        api<{ webhook: WebhookLink }>(inBranch(`/automations/${id}/webhook/replace`, branch), {
+          method: "POST",
+        }),
+      onSuccess,
+    }),
+    setHeader: useMutation({
+      mutationFn: (header: { name: string; value: string } | null) =>
+        api<{ webhook: WebhookLink }>(inBranch(`/automations/${id}/webhook`, branch), {
+          method: "PATCH",
+          json: { header },
+        }),
+      onSuccess,
+    }),
+  };
+}
+
+export function useWebhookRequests(id: string) {
+  const branch = useBranchId();
+  return useInfiniteQuery({
+    queryKey: webhookKey(branch, id, "requests"),
+    queryFn: ({ pageParam }) =>
+      api<{ requests: WebhookRequestRow[]; more: boolean; keepDays: number }>(
+        inBranch(`/automations/${id}/webhook/requests${pageParam ? `?before=${pageParam}` : ""}`, branch),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => (last.more ? last.requests.at(-1)?.id : undefined),
+    enabled: !!branch,
+    refetchInterval: 5000,
+  });
+}
+
+export function useWebhookRequest(id: string, requestId: string | null) {
+  const branch = useBranchId();
+  return useQuery({
+    queryKey: webhookKey(branch, id, requestId ?? ""),
+    queryFn: () =>
+      api<{ request: { id: string; data: unknown } }>(
+        inBranch(`/automations/${id}/webhook/requests/${requestId}`, branch),
+      ).then((r) => r.request),
+    enabled: !!branch && !!requestId,
+  });
 }
 
 export type ChatAutomation = {

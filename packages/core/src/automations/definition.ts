@@ -39,8 +39,32 @@ export const triggerSchema = z.discriminatedUnion("type", [
     /** Only meetings with a Google Meet link. Missing means yes. */
     meetOnly: z.boolean().optional(),
   }),
+  z.object({
+    /**
+     * Another system (a website form, a shop, a CRM) sends data to the automation's own link
+     * (automation_webhook); it runs for the person whose phone number is in it. Paths are like
+     * "customer.phone". Loose here, so a half-filled draft can be saved; checked before publishing.
+     */
+    type: z.literal("webhook"),
+    phonePath: z.string().trim().max(300).default(""),
+    /** The country ("AE") of numbers written without a country code. */
+    country: z
+      .string()
+      .regex(/^[A-Z]{2}$/)
+      .optional(),
+    /** Where the person's name is, for a new contact. */
+    namePath: z.string().trim().max(300).optional(),
+    /** Whether someone who isn't a contact yet is added. Missing means yes. */
+    addContacts: z.boolean().optional(),
+    /** What later steps use as {{webhook.<name>}}. */
+    pick: z
+      .array(z.object({ name: z.string().max(40), path: z.string().trim().max(300) }))
+      .max(20)
+      .default([]),
+  }),
 ]);
 export type Trigger = z.infer<typeof triggerSchema>;
+export type WebhookTrigger = Extract<Trigger, { type: "webhook" }>;
 
 /** Who may enter, and when a run stops early. Frozen with the version, like the steps. */
 export const runRulesSchema = z.object({

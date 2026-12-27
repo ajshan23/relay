@@ -17,6 +17,7 @@ import { SelectField } from "@relay/ui/components/select-field";
 import { TextInput } from "@relay/ui/components/text-input";
 import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
+import dynamic from "next/dynamic";
 import { useRef, useState } from "react";
 import { useAgents } from "@/components/agents/queries";
 import { ApiError, api } from "@/lib/api";
@@ -35,9 +36,15 @@ import { meetingEventLabels, minutesLabel, triggerLabels } from "./words";
  * saved as you type (the editor autosaves the draft). Problems found by validation show at the top.
  */
 
+/** Loaded when it's opened: it brings every country's phone numbering with it. */
+const WebhookTriggerForm = dynamic(() => import("./webhook-form").then((m) => m.WebhookTriggerForm), {
+  loading: () => <p className="text-sm text-muted-foreground">Loading…</p>,
+});
+
 type Config = Record<string, unknown>;
 
 export type StepPanelProps = {
+  automationId: string;
   def: AutomationDefinition;
   nodeId: string;
   issues: Issue[];
@@ -96,7 +103,13 @@ export function StepPanel(p: StepPanelProps) {
         ) : null}
         <fieldset disabled={p.readOnly} className="flex flex-col gap-5 disabled:opacity-80">
           {isTrigger ? (
-            <TriggerForm trigger={p.def.trigger} options={p.options} onChange={p.onTrigger} />
+            <TriggerForm
+              automationId={p.automationId}
+              trigger={p.def.trigger}
+              options={p.options}
+              readOnly={p.readOnly}
+              onChange={p.onTrigger}
+            />
           ) : node?.type === "send_message" ? (
             <SendMessageForm config={config} set={set} def={p.def} options={p.options} />
           ) : node?.type === "send_template" ? (
@@ -263,12 +276,16 @@ function Exits({ def, nodeId, onExit, readOnly, options }: StepPanelProps) {
 // ---------------------------------------------------------------- trigger
 
 function TriggerForm({
+  automationId,
   trigger,
   options,
+  readOnly,
   onChange,
 }: {
+  automationId: string;
   trigger: Trigger;
   options?: EditorOptions;
+  readOnly: boolean;
   onChange: (t: Trigger) => void;
 }) {
   const [keywords, setKeywords] = useState(
@@ -289,7 +306,9 @@ function TriggerForm({
                     ? { type, tagId: "" }
                     : type === "google_meeting"
                       ? { type, event: "booked" }
-                      : { type: "run_from_chat" },
+                      : type === "webhook"
+                        ? { type, phonePath: "", pick: [] }
+                        : { type: "run_from_chat" },
             )
           }
           options={Object.entries(triggerLabels).map(([value, label]) => ({ value, label }))}
@@ -378,6 +397,13 @@ function TriggerForm({
         </Field>
       ) : trigger.type === "google_meeting" ? (
         <MeetingTriggerForm trigger={trigger} options={options} onChange={onChange} />
+      ) : trigger.type === "webhook" ? (
+        <WebhookTriggerForm
+          automationId={automationId}
+          trigger={trigger}
+          readOnly={readOnly}
+          onChange={onChange}
+        />
       ) : (
         <p className="text-sm text-muted-foreground">
           Team members start it from a chat in the inbox (Run automation), for example to ask for feedback.

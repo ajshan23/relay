@@ -77,6 +77,29 @@ describe("old webhook copies", () => {
     assert.deepEqual(await left(), ["failed", "almost", "new"]);
   });
 
+  it("take the week-old requests of automations' links with them", async () => {
+    const [org, automation] = [`org_wc${T}`, `aut_wc${T}`];
+    await db.insert(schema.organization).values({ id: org, name: "W", slug: org, createdAt: NOW });
+    await db.insert(schema.branch).values({ id: `br_wc${T}`, organizationId: org, name: "W", slug: "w" });
+    await db.insert(schema.automation).values({
+      id: automation,
+      organizationId: org,
+      branchId: `br_wc${T}`,
+      name: "W",
+      draft: {} as never,
+    });
+    await db.insert(schema.webhookRequest).values(
+      [8, 7.1, 6.9, 0].map((days) => ({
+        id: `${idAt("webhookRequest", new Date(NOW.getTime() - days * DAY))}${T.padStart(16, "0")}`,
+        organizationId: org,
+        automationId: automation,
+        result: "started" as const,
+      })),
+    );
+    assert.deepEqual(await createWebhookCopySweep({ db })({ now: NOW }), { deleted: 0, requests: 2 });
+    await db.execute(sql`delete from organization where id = ${org}`);
+  });
+
   it("are found by ids that sort by time", () => {
     const now = Date.now();
     assert.ok(newId("webhookEvent") >= idAt("webhookEvent", new Date(now)));

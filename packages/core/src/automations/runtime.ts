@@ -29,7 +29,8 @@ export type AutomationRunInput = {
   trigger: {
     /** "button": the customer tapped a button from an earlier run of this automation (see startAt). */
     /** "meeting": a Google Calendar meeting (meetingId) was booked, moved, cancelled or is about to start. */
-    kind: "message" | "tag" | "manual" | "button" | "meeting";
+    /** "webhook": another system sent data to the automation's link (requestId, data). */
+    kind: "message" | "tag" | "manual" | "button" | "meeting" | "webhook";
     messageId?: string;
     text?: string;
     adId?: string | null;
@@ -37,6 +38,10 @@ export type AutomationRunInput = {
     startedByUserId?: string;
     meetingId?: string;
     meetingEvent?: "booked" | "rescheduled" | "cancelled" | "starts_soon";
+    /** The stored request (webhook_request) it started from. */
+    requestId?: string;
+    /** {{webhook.<name>}}; also set on a test run, from the last request that came in. */
+    data?: Record<string, string | number | null>;
   };
   /**
    * Show "typing…" and pause before each message (the rule, frozen when the run starts). Runs that
@@ -72,6 +77,8 @@ export type AutomationRunLabels = {
   stopOnAgentReply: boolean;
   stopOnOptOut: boolean;
   test?: boolean;
+  /** The request a webhook run started from. */
+  requestId?: string;
 };
 
 /** The payload of a message.received event. */
@@ -96,3 +103,43 @@ export type InboundEventPayload = {
 
 /** The payload of a link.tapped event. */
 export type LinkTappedPayload = { linkId: string; at: string };
+
+/** Limits of an automation's own link. */
+export const webhookLimits = {
+  bytes: 256 * 1024,
+  perMinute: 300,
+  /** Two requests with the same data this close together are one event sent twice. */
+  sameDataSeconds: 60,
+  /** Requests are kept this long, and what was in them for the newest ones only. */
+  keepDays: 7,
+  keepData: 200,
+} as const;
+
+/** What became of a request to an automation's link (webhook_request.result). */
+export const webhookResults = [
+  /** Stored, and waiting for the worker. */
+  "received",
+  "started",
+  "not_published",
+  "paused",
+  /** The published version starts another way. */
+  "other_start",
+  /** The same event again. */
+  "repeat",
+  "no_phone",
+  "bad_phone",
+  /** Not a contact, and adding people is switched off. */
+  "not_a_contact",
+  "number_unavailable",
+  "no_chat",
+  "chat_in_automation",
+  "chat_assigned",
+  "in_another_run",
+  "already_entered",
+  "cooldown",
+  "wrong_header",
+  "unreadable",
+  "too_big",
+  "failed",
+] as const;
+export type WebhookResult = (typeof webhookResults)[number];

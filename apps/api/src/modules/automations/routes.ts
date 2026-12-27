@@ -37,6 +37,7 @@ import { registerConnectRoutes, savedKeys } from "./connect";
 import { resolveMapLink, reversePlace, searchPlaces } from "./places";
 import { businessOf, readyMade } from "./ready";
 import { isLiveRun, startRunInChat, stopRun } from "./runs";
+import { registerWebhookRoutes } from "./webhook";
 
 /*
  * Automations, one branch at a time (?branch=). The worker runs them (apps/worker/src/automations);
@@ -375,6 +376,7 @@ export function automationRoutes(ctx: AppContext) {
   // ---- places, for the "Send location" step's map picker
 
   registerConnectRoutes(app, ctx);
+  registerWebhookRoutes(app, ctx, find);
 
   app.get("/places", async (c) => {
     try {

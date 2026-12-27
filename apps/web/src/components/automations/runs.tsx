@@ -19,10 +19,17 @@ const col = createDataTableColumns<RunSummary>();
 const live = new Set(["queued", "running", "sleeping", "waiting"]);
 
 /** Every run of the automation, newest first; a run opens beside the list with its path and steps. */
-export function AutomationRuns({ id }: { id: string }) {
+export function AutomationRuns({
+  id,
+  initial = null,
+}: {
+  id: string;
+  /** A run to open straight away. */
+  initial?: string | null;
+}) {
   const [filter, setFilter] = useState("all");
   const runs = useRuns(id, filter);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(initial);
 
   const columns = useMemo(
     () => [

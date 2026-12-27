@@ -139,6 +139,8 @@ describe("the answer", () => {
     assert.equal(pickNameFor("order.status", new Set()), "status");
     assert.equal(pickNameFor("payment.status", new Set(["status"])), "payment_status");
     assert.equal(pickNameFor("items[].name", new Set(["name"])), "items_name");
+    assert.equal(pickNameFor("order.order_number", new Set()), "order_number");
+    assert.equal(pickNameFor("Your Name", new Set()), "your_name");
     assert.equal(pickNameFor("error", new Set()), "value_error");
     assert.equal(pickNameFor("$", new Set()), "value");
     assert.equal(pickNameFor("[0]", new Set()), "value_0");

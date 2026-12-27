@@ -41,6 +41,7 @@ import { AutomationSettings } from "./settings";
 import { StepPanel } from "./step-panel";
 import { StepPicker } from "./step-picker";
 import { freeName, newUtilityConfig } from "./utility-form";
+import { WebhookRequests } from "./webhook-requests";
 import { statusLabel, statusTone, when } from "./words";
 
 /*
@@ -217,6 +218,8 @@ export function AutomationEditor({ id }: { id: string }) {
 
   const { automation, versions, liveVersion, canManage } = detail.data;
   const readOnly = !canManage;
+  // What came in on its link: customers' details, so only for people who edit automations.
+  const showRequests = canManage && (def.trigger.type === "webhook" || tab === "requests");
   const errors = issues.filter((i) => i.level === "error");
 
   async function publish(acknowledgeWarnings: boolean) {
@@ -322,10 +325,11 @@ export function AutomationEditor({ id }: { id: string }) {
           <TabsList>
             <TabsTrigger value="editor">Editor</TabsTrigger>
             <TabsTrigger value="runs">Runs</TabsTrigger>
+            {showRequests ? <TabsTrigger value="requests">Requests</TabsTrigger> : null}
             <TabsTrigger value="settings">Settings</TabsTrigger>
           </TabsList>
         </Tabs>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {tab === "editor" ? (
             <>
               <Button variant="ghost" size="icon-sm" aria-label="Undo" onClick={undo} disabled={readOnly}>
@@ -449,6 +453,7 @@ export function AutomationEditor({ id }: { id: string }) {
             <div className="min-h-0 border-t lg:border-t-0">
               <StepPanel
                 key={selected}
+                automationId={id}
                 def={def}
                 nodeId={selected}
                 issues={issues}
@@ -469,7 +474,9 @@ export function AutomationEditor({ id }: { id: string }) {
           ) : null}
         </div>
       ) : tab === "runs" ? (
-        <AutomationRuns id={id} />
+        <AutomationRuns key={params.get("run")} id={id} initial={params.get("run")} />
+      ) : tab === "requests" && showRequests ? (
+        <WebhookRequests id={id} />
       ) : (
         <AutomationSettings
           automation={automation}

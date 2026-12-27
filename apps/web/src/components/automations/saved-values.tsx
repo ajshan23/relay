@@ -35,9 +35,11 @@ export type SavedGroup =
   | "Worked out"
   | "Contact"
   | "Meeting"
+  | "Webhook"
   | "Message"
   | "Other";
 export const savedGroups: SavedGroup[] = [
+  "Webhook",
   "Answers",
   "From an API",
   "Worked out",
@@ -162,14 +164,26 @@ export function savedValues(def: AutomationDefinition, options?: EditorOptions):
           { path: "meeting.meet_link", label: "Google Meet link", group: "Meeting", kind: "text" },
           { path: "meeting.organizer", label: "Organizer's email", group: "Meeting", kind: "text" },
         ] satisfies SavedValue[])
-      : [
-          {
-            path: "trigger.text",
-            label: "Message that started it",
-            group: "Message",
-            kind: "text",
-          } as SavedValue,
-        ]),
+      : def.trigger.type === "webhook"
+        ? def.trigger.pick
+            .filter((p) => p.name)
+            .map(
+              (p): SavedValue => ({
+                path: `webhook.${p.name}`,
+                label: p.name.replace(/_/g, " "),
+                group: "Webhook",
+                kind: "text",
+                any: true,
+              }),
+            )
+        : [
+            {
+              path: "trigger.text",
+              label: "Message that started it",
+              group: "Message",
+              kind: "text",
+            } as SavedValue,
+          ]),
     { path: "business.name", label: "Business name", group: "Other", kind: "text" },
     { path: "chat.assignee", label: "Assigned team member", group: "Other", kind: "text" },
   ];

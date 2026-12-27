@@ -3,16 +3,13 @@
 import { httpMethods } from "@relay/core/agent-tools";
 import {
   type AutomationDefinition,
-  apiCallLimits,
   apiCallTexts,
   apiOrigin,
   type CallApiConfig,
-  pickNameFor,
-  readAnswerPart,
   type SavedApiKey,
   variablesUsed,
 } from "@relay/core/automations";
-import { CheckboxRow, Segmented } from "@relay/ui/components/choice";
+import { Segmented } from "@relay/ui/components/choice";
 import { useConfirm } from "@relay/ui/components/confirm-dialog";
 import { Field, FieldGroup } from "@relay/ui/components/field";
 import { Icon } from "@relay/ui/components/icon";
@@ -26,6 +23,7 @@ import { useState } from "react";
 import { PairRows } from "@/components/connect/pair-rows";
 import { errorText } from "@/lib/api";
 import { type ApiTestResult, type EditorOptions, useApiKeyActions, useApiTest } from "./queries";
+import { cleanName, SavedParts, TickParts } from "./saved-parts";
 import { savedValues } from "./saved-values";
 import { InputWithVariables, TextWithVariables } from "./text-with-variables";
 
@@ -51,7 +49,6 @@ const methodWords: Record<CallApiConfig["method"], string> = {
 };
 const methodOptions = httpMethods.map((m) => ({ value: m, label: methodWords[m] }));
 const exampleBody = '{\n  "name": "{{contact.name}}",\n  "phone": "{{contact.phone}}"\n}';
-const cleanName = (v: string) => v.toLowerCase().replace(/[^a-z0-9_]/g, "_");
 
 export function ApiForm({ config, set, def, options, readOnly }: FormProps) {
   const c = {
@@ -181,7 +178,12 @@ export function ApiForm({ config, set, def, options, readOnly }: FormProps) {
         />
       </Field>
       <TestCall config={c} set={set} def={def} options={options} readOnly={readOnly} />
-      <Picks config={c} set={set} />
+      <SavedParts
+        label="Saved from the answer"
+        empty="Nothing yet. Run a test and tick what you need, or add it by hand."
+        pick={c.pick}
+        onChange={(pick) => set({ pick })}
+      />
     </>
   );
 }
@@ -193,70 +195,6 @@ const methodHint: Record<CallApiConfig["method"], string> = {
   PATCH: "Relay never sends it twice by itself.",
   DELETE: "Relay never sends it twice by itself.",
 };
-
-// ---------------------------------------------------------------- what to keep
-
-function Picks({ config: c, set }: { config: CallApiConfig; set: FormProps["set"] }) {
-  return (
-    <div className="flex flex-col gap-2">
-      <span className="text-sm font-medium">Saved from the answer</span>
-      {c.pick.length ? (
-        c.pick.map((p, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: rows have no id and are edited in place
-          <div key={i} className="flex flex-col gap-1.5 rounded-md border p-2">
-            <div className="flex items-center gap-2">
-              <TextInput
-                aria-label="Name to save it as"
-                className="min-w-0 flex-1 font-mono text-[13px]"
-                placeholder="status"
-                maxLength={40}
-                value={p.name}
-                onChange={(e) =>
-                  set({
-                    pick: c.pick.map((x, j) => (j === i ? { ...x, name: cleanName(e.target.value) } : x)),
-                  })
-                }
-              />
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                aria-label={`Don't save ${p.name || "this"}`}
-                onClick={() => set({ pick: c.pick.filter((_, j) => j !== i) })}
-              >
-                <Icon name="close" size="sm" />
-              </Button>
-            </div>
-            <TextInput
-              aria-label="Where it is in the answer"
-              className="font-mono text-[13px]"
-              placeholder="order.status"
-              value={p.path}
-              onChange={(e) =>
-                set({ pick: c.pick.map((x, j) => (j === i ? { ...x, path: e.target.value } : x)) })
-              }
-            />
-          </div>
-        ))
-      ) : (
-        <p className="text-[13px] text-muted-foreground">
-          Nothing yet. Run a test and tick what you need, or add it by hand.
-        </p>
-      )}
-      {c.pick.length < apiCallLimits.picks ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="-ml-2 self-start"
-          onClick={() => set({ pick: [...c.pick, { name: "", path: "" }] })}
-        >
-          <Icon name="add" size="sm" /> Add by hand
-        </Button>
-      ) : null}
-    </div>
-  );
-}
 
 // ---------------------------------------------------------------- test
 
@@ -351,13 +289,6 @@ function Answer({
       </div>
     );
   const parts = result.paths.length ? result.paths : result.answer === null ? [] : ["$"];
-  const toggle = (path: string, on: boolean) =>
-    set({
-      pick: on
-        ? [...c.pick, { path, name: pickNameFor(path, new Set(c.pick.map((p) => p.name))) }]
-        : c.pick.filter((p) => p.path !== path),
-    });
-  const full = c.pick.length >= apiCallLimits.picks;
   return (
     <div className="flex flex-col gap-2" role="status">
       <div className="flex items-center gap-2 text-[13px]">
@@ -369,33 +300,7 @@ function Answer({
         </span>
       </div>
       {parts.length ? (
-        <>
-          <span className="text-[13px] font-medium">Tick what later steps need</span>
-          <div className="flex max-h-72 flex-col overflow-y-auto">
-            {parts.map((p) => {
-              const on = c.pick.some((x) => x.path === p);
-              return (
-                <CheckboxRow
-                  key={p}
-                  className="py-1.5"
-                  label={
-                    <span className="font-mono text-[13px] break-all">
-                      {p === "$" ? "The whole answer" : p}
-                    </span>
-                  }
-                  description={
-                    <span className="line-clamp-2 break-all">
-                      {String(readAnswerPart(result.answer, p) ?? "empty")}
-                    </span>
-                  }
-                  checked={on}
-                  disabled={!on && full}
-                  onCheckedChange={(v) => toggle(p, v)}
-                />
-              );
-            })}
-          </div>
-        </>
+        <TickParts data={result.answer} paths={parts} pick={c.pick} onChange={(pick) => set({ pick })} />
       ) : (
         <p className="text-[13px] text-muted-foreground">It worked, and sent nothing back.</p>
       )}

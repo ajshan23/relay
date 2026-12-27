@@ -55,6 +55,7 @@ const sourceLabel: Record<string, string> = {
   channel: "Wrote in",
   manual: "Added by hand",
   import: "Imported",
+  webhook: "Added by a webhook",
 };
 
 /** Everything about one contact, beside the table. Every value edits in place. */

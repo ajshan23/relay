@@ -43,10 +43,12 @@ import {
   type UtilityValue,
   type VariableScope,
   type WaitConfig,
+  type WebhookResult,
   zonedDate,
 } from "@relay/core/automations";
 import { bookingReplyOf, bookingTimeLabel } from "@relay/core/bookings";
 import { type TemplateContent, templateMessageContent, templateVariables } from "@relay/core/templates";
+import { webhookPerson, webhookValues } from "@relay/core/webhook";
 import {
   activeFields,
   and,
@@ -99,6 +101,14 @@ import { nextTimeOfDay, readAnswer, readLocation, withinBusinessHours } from "./
 type Db = ReturnType<typeof createDb>["db"];
 const finished = new Set(["completed", "failed", "cancelled"]);
 const isLive = (r: RunRow | null | undefined) => !!r && !finished.has(r.status);
+/** Why a webhook's person wasn't let in, as the Requests tab knows it. */
+const webhookSkips = new Set<WebhookResult>([
+  "chat_in_automation",
+  "chat_assigned",
+  "in_another_run",
+  "already_entered",
+  "cooldown",
+]);
 
 export type RouterInput =
   | { kind: "message"; event: InboundEventPayload; matched: string[] }
@@ -121,6 +131,14 @@ export type RouterInput =
       startsAt: string;
       /** "starts_soon" is per automation (each has its own "minutes before"). */
       automationId?: string;
+    }
+  | {
+      /** Another system sent data to an automation's link (stored in webhook_request by the API). */
+      kind: "webhook";
+      organizationId: string;
+      branchId: string;
+      automationId: string;
+      requestId: string;
     };
 
 export function createAutomations({
@@ -223,7 +241,9 @@ export function createAutomations({
           ? routeTag(input)
           : input.kind === "meeting"
             ? routeMeeting(input)
-            : route(input),
+            : input.kind === "webhook"
+              ? routeWebhook(input)
+              : route(input),
       ),
   );
 
@@ -359,65 +379,167 @@ export function createAutomations({
         continue;
       }
       for (const g of guests) {
-        const key = `${r.a.id}:${g.id}`;
-        let [conv] = await db
-          .select()
-          .from(schema.conversation)
-          .where(
-            and(
-              eq(schema.conversation.contactId, g.id),
-              eq(schema.conversation.channelAccountId, channel.id),
-              eq(schema.conversation.kind, "direct"),
-            ),
-          )
-          .orderBy(sql`${schema.conversation.lastMessageAt} desc nulls last`)
-          .limit(1);
-        if (!conv && channel.type === "whatsapp") {
-          const fallbackScope = (channel.providerMeta as { wabaId?: string }).wabaId ?? channel.externalId;
-          const opened = await openDirectChat(db, {
-            orgId: m.organizationId,
-            branchId: m.branchId,
-            channel,
-            contactId: g.id,
-            assignedUserId: null,
-            // Nobody needs to look at it until the guest answers.
-            newChatStatus: "closed",
-            scope: identityScope(channel.providerMeta, fallbackScope),
-            fallbackScope,
-          });
-          if (!opened.ok) {
-            results[key] = opened.code;
-            continue;
-          }
-          conv = (await conversationOf(opened.conversationId)) ?? undefined;
-        }
-        if (!conv) {
-          results[key] = "no_chat_on_this_number";
-          continue;
-        }
-        const controller = conv.automationRunId ? await kairos.getRun(conv.automationRunId) : null;
-        if (isLive(controller?.run)) {
-          results[key] = "chat_in_automation";
-          continue;
-        }
-        const skip = await ruleBlocks(def, r.a.id, g.id, conv.assignedUserId);
-        if (skip) {
-          results[key] = skip;
-          continue;
-        }
-        results[key] =
-          (await startRun({
-            def,
-            versionId: r.v.id,
-            automationId: r.a.id,
-            conversation: conv,
-            contactId: g.id,
-            idempotencyKey: `meeting:${r.a.id}:${meeting.id}:${m.event}:${m.startsAt}:${g.id}`,
-            trigger: { kind: "meeting", meetingId: meeting.id, meetingEvent: m.event, text: meeting.title },
-          })) ?? "chat_in_automation";
+        const entered = await enter({
+          def,
+          automationId: r.a.id,
+          versionId: r.v.id,
+          branchId: m.branchId,
+          channel,
+          contactId: g.id,
+          idempotencyKey: `meeting:${r.a.id}:${meeting.id}:${m.event}:${m.startsAt}:${g.id}`,
+          trigger: { kind: "meeting", meetingId: meeting.id, meetingEvent: m.event, text: meeting.title },
+        });
+        results[`${r.a.id}:${g.id}`] = entered.runId ?? entered.reason;
       }
     }
     return { action: "meeting", event: m.event, results };
+  }
+
+  /**
+   * Starts an automation for someone who didn't write just now (a meeting's guest, a person in a
+   * webhook): in their chat on the automation's number, when the run rules allow it. Without a chat,
+   * one is opened for a contact with a phone number.
+   */
+  async function enter(o: {
+    def: AutomationDefinition;
+    automationId: string;
+    versionId: string;
+    branchId: string;
+    channel: typeof schema.channelAccount.$inferSelect;
+    /** A contact, or a phone number that becomes one. */
+    contactId?: string;
+    newContact?: { phone: string; name: string | null };
+    idempotencyKey: string;
+    trigger: AutomationRunInput["trigger"];
+  }): Promise<
+    | { runId: string; contactId: string; reason?: never }
+    | { runId: null; contactId: string | null; reason: string }
+  > {
+    const { channel } = o;
+    let conv: typeof schema.conversation.$inferSelect | null | undefined;
+    if (o.contactId)
+      [conv] = await db
+        .select()
+        .from(schema.conversation)
+        .where(
+          and(
+            eq(schema.conversation.contactId, o.contactId),
+            eq(schema.conversation.channelAccountId, channel.id),
+            eq(schema.conversation.kind, "direct"),
+          ),
+        )
+        .orderBy(sql`${schema.conversation.lastMessageAt} desc nulls last`)
+        .limit(1);
+    if (!conv && channel.type === "whatsapp") {
+      const fallbackScope = (channel.providerMeta as { wabaId?: string }).wabaId ?? channel.externalId;
+      const opened = await openDirectChat(db, {
+        orgId: channel.organizationId,
+        branchId: o.branchId,
+        channel,
+        ...(o.contactId
+          ? { contactId: o.contactId }
+          : { phone: o.newContact?.phone, name: o.newContact?.name ?? undefined, source: "webhook" }),
+        assignedUserId: null,
+        // Nobody needs to look at it until they answer.
+        newChatStatus: "closed",
+        scope: identityScope(channel.providerMeta, fallbackScope),
+        fallbackScope,
+      });
+      if (!opened.ok) return { runId: null, contactId: o.contactId ?? null, reason: opened.code };
+      conv = await conversationOf(opened.conversationId);
+    }
+    // The chat's contact: their number may belong to another contact here (an older chat).
+    const contactId = conv?.contactId ?? o.contactId;
+    if (!conv || !contactId)
+      return { runId: null, contactId: contactId ?? null, reason: "no_chat_on_this_number" };
+    const controller = conv.automationRunId ? await kairos.getRun(conv.automationRunId) : null;
+    if (controller && isLive(controller.run))
+      return controller.run.idempotency_key === o.idempotencyKey
+        ? { runId: controller.run.id, contactId } // started a moment ago, before a crash
+        : { runId: null, contactId, reason: "chat_in_automation" };
+    const skip = await ruleBlocks(o.def, o.automationId, contactId, conv.assignedUserId);
+    if (skip) return { runId: null, contactId, reason: skip };
+    const runId = await startRun({
+      def: o.def,
+      versionId: o.versionId,
+      automationId: o.automationId,
+      conversation: conv,
+      contactId,
+      idempotencyKey: o.idempotencyKey,
+      trigger: o.trigger,
+    });
+    return runId ? { runId, contactId } : { runId: null, contactId, reason: "chat_in_automation" };
+  }
+
+  /**
+   * Data came in on an automation's link: find the person by the phone number in it (or add them), and
+   * start. What became of it is written on the request, for the automation's Requests tab.
+   */
+  async function routeWebhook(w: Extract<RouterInput, { kind: "webhook" }>) {
+    const R = schema.webhookRequest;
+    const done = async (result: WebhookResult, ids: { contactId?: string | null; runId?: string } = {}) => {
+      await db
+        .update(R)
+        .set({ result, contactId: ids.contactId ?? null, runId: ids.runId ?? null })
+        .where(eq(R.id, w.requestId));
+      return { action: "webhook", result, ...ids };
+    };
+    try {
+      const [request] = await db.select().from(R).where(eq(R.id, w.requestId)).limit(1);
+      if (!request) return { action: "webhook", reason: "request_gone" };
+      const [row] = await db
+        .select({ a: schema.automation, v: schema.automationVersion, channel: schema.channelAccount })
+        .from(schema.automation)
+        .innerJoin(schema.automationVersion, eq(schema.automationVersion.id, schema.automation.liveVersionId))
+        .leftJoin(schema.channelAccount, eq(schema.channelAccount.id, schema.automation.channelAccountId))
+        .where(
+          and(
+            eq(schema.automation.id, w.automationId),
+            eq(schema.automation.organizationId, w.organizationId),
+          ),
+        )
+        .limit(1);
+      if (row?.a.status !== "live") return await done("paused");
+      const def = migrateDefinition(row.v.definition);
+      const t = def.trigger;
+      if (t.type !== "webhook") return await done("other_start");
+      if (row.channel?.status !== "active") return await done("number_unavailable");
+      const person = webhookPerson(t, request.data);
+      if (person.phone === null) return await done(person.reason);
+      const c = schema.contact;
+      const [known] = await db
+        .select({ id: c.id, name: c.name })
+        .from(c)
+        .where(
+          and(eq(c.organizationId, w.organizationId), eq(c.branchId, w.branchId), eq(c.phone, person.phone)),
+        )
+        .orderBy(c.createdAt)
+        .limit(1);
+      if (!known && t.addContacts === false) return await done("not_a_contact");
+      // A contact without a name gets the one that came in; one that has a name keeps it.
+      if (known && !known.name && person.name)
+        await db
+          .update(c)
+          .set({ name: person.name, updatedAt: new Date() })
+          .where(and(eq(c.id, known.id), sql`${c.name} is null`));
+      const entered = await enter({
+        def,
+        automationId: row.a.id,
+        versionId: row.v.id,
+        branchId: w.branchId,
+        channel: row.channel,
+        ...(known ? { contactId: known.id } : { newContact: { phone: person.phone, name: person.name } }),
+        idempotencyKey: `webhook:${w.requestId}`,
+        trigger: { kind: "webhook", requestId: w.requestId, data: webhookValues(t, request.data) },
+      });
+      if (entered.runId) return await done("started", entered);
+      const reason = entered.reason as WebhookResult;
+      return await done(webhookSkips.has(reason) ? reason : "no_chat", { contactId: entered.contactId });
+    } catch (err) {
+      // Tried again a few times; the log says so meanwhile.
+      await done("failed").catch(() => {});
+      throw err;
+    }
   }
 
   async function route({ event: ev, matched }: Extract<RouterInput, { kind: "message" }>) {
@@ -1308,6 +1430,7 @@ export function createAutomations({
       },
       trigger: { text: input.trigger.text ?? "" },
       meeting: input.trigger.meetingId ? await meetingScope(input) : {},
+      webhook: input.trigger.data ?? {},
       answers: memory.answers,
       values: memory.values,
       chat: { assignee: assignee?.name ?? "" },
@@ -1510,6 +1633,21 @@ export function createAutomations({
       )
       .limit(1);
     if (row?.copy.status !== "ready") return { ok: false, reason: "template_not_ready" };
+    // Like broadcasts: no marketing to someone who opted out on this number, or everywhere.
+    if (row.template.purpose === "marketing") {
+      const o = schema.contactOptOut;
+      const [out] = await db
+        .select({ id: o.id })
+        .from(o)
+        .where(
+          and(
+            eq(o.contactId, input.contactId),
+            sql`(${o.channelAccountId} is null or ${o.channelAccountId} = ${conv.channelAccountId})`,
+          ),
+        )
+        .limit(1);
+      if (out) return { ok: false, reason: "opted_out" };
+    }
     const scope = await scopeOf(input, memory);
     const values: Record<string, string> = {};
     for (const v of templateVariables(row.template.content as unknown as TemplateContent)) {

@@ -28,10 +28,12 @@
     "./learn": "./src/learn.ts",
     "./net": "./src/net.ts",
     "./permissions": "./src/permissions.ts",
+    "./phone": "./src/phone.ts",
     "./plans": "./src/plans.ts",
     "./system-health": "./src/system-health.ts",
     "./try-link": "./src/try-link.ts",
-    "./unsubscribe": "./src/unsubscribe.ts"
+    "./unsubscribe": "./src/unsubscribe.ts",
+    "./webhook": "./src/webhook.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -40,6 +42,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1169.0",
     "@aws-sdk/s3-request-presigner": "^3.1169.0",
+    "libphonenumber-js": "^1.13.19",
     "ulid": "^3.0.2",
     "undici": "7.30.2",
     "xlsx": "file:vendor/xlsx-0.20.3.tgz",

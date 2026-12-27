@@ -1,4 +1,4 @@
-import type { AutomationDefinition } from "@relay/core/automations";
+import type { AutomationDefinition, WebhookResult } from "@relay/core/automations";
 import type { Tone } from "@relay/ui/components/tag";
 import type { AutomationStatus, EditorOptions } from "./queries";
 
@@ -40,6 +40,91 @@ export const triggerLabels: Record<AutomationDefinition["trigger"]["type"], stri
   tag_added: "A tag is added",
   run_from_chat: "A team member runs it from a chat",
   google_meeting: "A Google Meet meeting",
+  webhook: "A webhook arrives",
+};
+
+/** What became of a request to an automation's link, and what to do about it. */
+export const webhookResultWords: Record<WebhookResult, { label: string; tone: Tone; help: string }> = {
+  received: { label: "Starting", tone: "primary", help: "Relay has it and is about to start." },
+  started: { label: "Started", tone: "good", help: "The automation started for this person." },
+  not_published: {
+    label: "Not published yet",
+    tone: "plain",
+    help: "It arrived fine. Publish the automation, and the next one starts it.",
+  },
+  paused: { label: "Paused", tone: "plain", help: "The automation is paused, so nothing started." },
+  other_start: {
+    label: "Not published yet",
+    tone: "plain",
+    help: "The published version starts another way. Publish your changes to start from this link.",
+  },
+  repeat: {
+    label: "Sent twice",
+    tone: "plain",
+    help: "The same event had already arrived, so it didn't start again.",
+  },
+  no_phone: {
+    label: "No phone number",
+    tone: "warning",
+    help: "There was nothing where the phone number should be. Check that place in the trigger.",
+  },
+  bad_phone: {
+    label: "Phone number not clear",
+    tone: "warning",
+    help: "The number couldn't be read. Send it with its country code, or choose the country in the trigger.",
+  },
+  not_a_contact: {
+    label: "Not a contact",
+    tone: "plain",
+    help: "This person isn't a contact, and adding new people is switched off in the trigger.",
+  },
+  number_unavailable: {
+    label: "Channel not connected",
+    tone: "danger",
+    help: "The WhatsApp number this runs on isn't connected right now.",
+  },
+  no_chat: { label: "No chat", tone: "warning", help: "A chat with this person couldn't be opened." },
+  chat_in_automation: {
+    label: "Already in an automation",
+    tone: "plain",
+    help: "Another automation was running in their chat.",
+  },
+  chat_assigned: {
+    label: "With your team",
+    tone: "plain",
+    help: "A team member has this chat. You can change that in the automation's settings.",
+  },
+  in_another_run: {
+    label: "Already in an automation",
+    tone: "plain",
+    help: "They were in another automation. You can change that in the automation's settings.",
+  },
+  already_entered: {
+    label: "Went through before",
+    tone: "plain",
+    help: "The settings say once per person, and they already went through it.",
+  },
+  cooldown: {
+    label: "Too soon again",
+    tone: "plain",
+    help: "They went through it a short time ago. You can change the time in the settings.",
+  },
+  wrong_header: {
+    label: "Refused",
+    tone: "danger",
+    help: "The secret header was missing or wrong, so Relay didn't take it.",
+  },
+  unreadable: {
+    label: "Couldn't be read",
+    tone: "danger",
+    help: "It was empty, or not JSON or form fields.",
+  },
+  too_big: { label: "Too big", tone: "danger", help: "Relay takes at most 256 KB at a time." },
+  failed: {
+    label: "Didn't work",
+    tone: "danger",
+    help: "Something went wrong at Relay. It's tried again for a short while.",
+  },
 };
 
 export const meetingEventLabels = {
@@ -75,6 +160,8 @@ export function triggerSummary(def: AutomationDefinition, options?: EditorOption
       return t.minutesBefore ? `${minutesLabel(t.minutesBefore)} before a meeting` : "Pick how long before";
     return `A meeting ${meetingEventLabels[t.event].toLowerCase()}`;
   }
+  if (t.type === "webhook")
+    return t.phonePath ? "Another system sends data" : "Copy its link and send a test";
   return "Started from a chat by a team member";
 }
 

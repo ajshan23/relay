@@ -37,6 +37,7 @@ export const idPrefixes = {
   quickReply: "qr",
   apiKey: "key",
   savedApiKey: "sak",
+  webhookRequest: "whr",
   storedFile: "file",
   broadcast: "bc",
   broadcastRecipient: "bcr",
