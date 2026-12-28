@@ -12,6 +12,7 @@ import {
   type TemplateLimits,
   type TemplatePurpose,
   type TemplateVariable,
+  templateNameKey,
   templatePurposes,
   templateVariables,
 } from "@relay/core/templates";
@@ -40,7 +41,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { type Problem, ProblemList, useProblems } from "./form-problems";
-import { ChannelStatus, MessagePreview, statusLook } from "./parts";
+import { ChannelStatus, languages, MessagePreview, statusLook } from "./parts";
 import {
   NotPublished,
   type Template,
@@ -71,16 +72,6 @@ const fallbackLimits: TemplateLimits = {
 
 const emptyContent: TemplateContent = { header: null, body: "", footer: null, buttons: [] };
 const defaultAuth: AuthSettings = { securityNote: true, expiresInMinutes: 10, buttonText: "Copy code" };
-
-const languages = [
-  { value: "en", label: "English" },
-  { value: "ar", label: "Arabic" },
-  { value: "hi", label: "Hindi" },
-  { value: "ml", label: "Malayalam" },
-  { value: "ur", label: "Urdu" },
-  { value: "fr", label: "French" },
-  { value: "es", label: "Spanish" },
-];
 
 type Draft = {
   name: string;
@@ -130,6 +121,8 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
   const [uploading, setUploading] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [customName, setCustomName] = useState("");
+  /** The name the server refused: it also knows templates on numbers this person doesn't see. */
+  const [refused, setRefused] = useState<{ name: string; language: string; message: string } | null>(null);
   const body = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   /** The button just added, to type in once its menu has closed. */
@@ -211,7 +204,29 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
   const names = useMemo(() => (draft ? templateVariables(draft.content) : []), [draft]);
   const variables: TemplateVariable[] = names.map((n) => ({ name: n, example: draft?.examples[n] ?? "" }));
   const issues = draft ? checkTemplate({ name: draft.name, content: draft.content, variables }, limits) : [];
+  // Another template with this name in this language. Not looked for while saving: the list may then
+  // already have the one being saved.
+  const savedId = save.data?.id ?? (save.error instanceof NotPublished ? save.error.template?.id : null);
+  const nameKey = templateNameKey(draft?.name ?? "");
+  const renamed =
+    !template || templateNameKey(template.name) !== nameKey || template.language !== draft?.language;
+  const twin =
+    nameKey && renamed && !save.isPending
+      ? data.data?.templates.find(
+          (t) =>
+            t.id !== id &&
+            t.id !== savedId &&
+            t.language === draft?.language &&
+            templateNameKey(t.name) === nameKey,
+        )
+      : undefined;
+  const nameTaken = twin
+    ? `You already have a template called “${twin.name}”. Choose another name, or open that one to change it or send it to another number.`
+    : refused && refused.name === draft?.name.trim() && refused.language === draft.language
+      ? refused.message
+      : null;
   const problems: Problem[] = [
+    ...(nameTaken ? [{ key: "name", message: nameTaken }] : []),
     ...issues.map(({ key, message }) =>
       key === "header" && uploading
         ? { key, message: "The file is still uploading. Wait a moment." }
@@ -334,7 +349,7 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
       return;
     }
     // A draft can be half done; it only needs a name to be found again.
-    if (!draft.name.trim()) {
+    if (!draft.name.trim() || nameTaken) {
       form.show("name");
       return;
     }
@@ -368,6 +383,11 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
           if (err instanceof NotPublished) {
             notify.error("Saved as a draft, not sent yet", { description: err.message });
             if (err.template && !id) router.replace(`/settings/templates/${err.template.id}`);
+            return;
+          }
+          if (err instanceof ApiError && err.code === "name_taken") {
+            setRefused({ name: draft.name.trim(), language: draft.language, message: err.message });
+            form.show("name");
             return;
           }
           notify.error("Couldn't save it", {
@@ -416,7 +436,8 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                   ? `Published as ${template?.slug}. The name can change; channels keep the original.`
                   : "Only your team sees this."
               }
-              error={errorFor("name")}
+              // A ready-made template brings its name along: say at once that it's taken.
+              error={errorFor("name") ?? (fromKey && nameTaken ? nameTaken : undefined)}
             >
               <TextInput
                 value={draft.name}

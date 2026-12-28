@@ -1,6 +1,6 @@
 "use client";
 
-import { templatePurposes } from "@relay/core/templates";
+import { templateNameKey, templatePurposes } from "@relay/core/templates";
 import { FilterPills } from "@relay/ui/components/choice";
 import { useConfirm } from "@relay/ui/components/confirm-dialog";
 import { Icon } from "@relay/ui/components/icon";
@@ -22,7 +22,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { LibraryCards } from "./library";
-import { ChannelStatus, previewLine } from "./parts";
+import { ChannelStatus, languages, previewLine } from "./parts";
 import { type Template, useTemplateActions, useTemplates } from "./queries";
 import { RefreshStatus } from "./refresh-status";
 
@@ -86,6 +86,18 @@ export function TemplatesList() {
       return has(t, filter);
     });
   }, [templates, q, filter]);
+
+  /** Names more than one template has, from before names had to be unique, or in several languages. */
+  const shared = useMemo(() => {
+    const seen = new Set<string>();
+    const twice = new Set<string>();
+    for (const t of templates) {
+      const key = templateNameKey(t.name);
+      if (seen.has(key)) twice.add(key);
+      seen.add(key);
+    }
+    return twice;
+  }, [templates]);
 
   async function onDelete(t: Template) {
     const ok = await confirm({
@@ -249,6 +261,11 @@ export function TemplatesList() {
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {templatePurposes[t.purpose].label}
                   </span>
+                  {shared.has(templateNameKey(t.name)) ? (
+                    <span className="min-w-0 truncate text-xs text-muted-foreground">
+                      {languages.find((l) => l.value === t.language)?.label ?? t.language} · {t.slug}
+                    </span>
+                  ) : null}
                 </div>
                 <p className="mt-0.5 line-clamp-1 text-[13px] text-muted-foreground">
                   {previewLine(t.content, t.variables)}

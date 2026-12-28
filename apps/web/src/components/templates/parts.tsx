@@ -186,3 +186,14 @@ export function previewLine(content: TemplateContent, variables: TemplateVariabl
   const examples = Object.fromEntries(variables.map((v) => [v.name, v.example]));
   return fillVariables(content.body, examples).replace(/\s+/g, " ").trim();
 }
+
+/** Languages a template can be written in. */
+export const languages = [
+  { value: "en", label: "English" },
+  { value: "ar", label: "Arabic" },
+  { value: "hi", label: "Hindi" },
+  { value: "ml", label: "Malayalam" },
+  { value: "ur", label: "Urdu" },
+  { value: "fr", label: "French" },
+  { value: "es", label: "Spanish" },
+];

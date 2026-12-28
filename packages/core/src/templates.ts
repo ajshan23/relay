@@ -196,6 +196,18 @@ export function slugify(name: string) {
   return slug || "template";
 }
 
+/**
+ * Two names with the same key read as the same name, so a business can't have both in one language:
+ * "Trial ended", "trial_ended" and "Trial ended!" are one name. Letters of every script count.
+ */
+export function templateNameKey(name: string) {
+  const plain = name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return plain.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim() || plain.trim();
+}
+
 /** The text with details filled in. Missing values stay as {{name}} so the gap is visible. */
 export function fillVariables(text: string, values: Record<string, string>) {
   return text.replace(variablePattern, (whole, name: string) => {

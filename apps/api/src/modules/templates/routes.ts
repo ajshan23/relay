@@ -8,6 +8,7 @@ import {
   type TemplateContent,
   type TemplateDefinition,
   type TemplateLimits,
+  templateNameKey,
   templateVariables,
 } from "@relay/core/templates";
 import { and, asc, eq, followChannelPurpose, inArray, isNotNull, schema, sql } from "@relay/db";
@@ -62,6 +63,7 @@ const templateBody = z.object({
 
 type Template = typeof schema.messageTemplate.$inferSelect;
 type Account = typeof schema.channelAccount.$inferSelect;
+type Tx = Parameters<Parameters<AppContext["db"]["transaction"]>[0]>[0];
 
 export function templateRoutes(ctx: AppContext) {
   const app = new Hono<AccessEnv>();
@@ -157,17 +159,61 @@ export function templateRoutes(ctx: AppContext) {
     return t ?? null;
   }
 
-  /** A slug not used yet in this business and language: appointment_reminder, appointment_reminder_2… */
-  async function freeSlug(orgId: string, base: string, language: string, except?: string) {
-    const taken = await ctx.db
-      .select({ slug: schema.messageTemplate.slug, id: schema.messageTemplate.id })
-      .from(schema.messageTemplate)
-      .where(
-        and(eq(schema.messageTemplate.organizationId, orgId), eq(schema.messageTemplate.language, language)),
-      );
-    const used = new Set(taken.filter((t) => t.id !== except).map((t) => t.slug));
+  type Named = { id: string; name: string; slug: string; language: string };
+  /**
+   * Saves a template while nobody else in the business can save one, so two people (or a double click)
+   * can't both take a name. `save` gets the templates there are now.
+   */
+  async function whileNamesHold<T>(orgId: string, save: (tx: Tx, rows: Named[]) => Promise<T>) {
+    return ctx.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`template-names:${orgId}`}))`);
+      const t = schema.messageTemplate;
+      const rows = await tx
+        .select({ id: t.id, name: t.name, slug: t.slug, language: t.language })
+        .from(t)
+        .where(eq(t.organizationId, orgId));
+      return save(tx, rows);
+    });
+  }
+
+  /**
+   * The other templates with this name in this language: it's free when there are none. One name in two
+   * languages is fine: that's how translations of a template are kept.
+   */
+  function sameName(rows: Named[], name: string, language: string, except?: string) {
+    const key = templateNameKey(name);
+    return rows.filter((r) => r.id !== except && r.language === language && templateNameKey(r.name) === key);
+  }
+
+  /** What to say when a name is taken. A template they can't see isn't described. */
+  async function nameTaken(access: Access, same: Named[]) {
+    for (const r of same)
+      if (await mayTouch(access, "templates.view", r.id))
+        return `You already have a template called “${r.name}”. Choose another name, or open that one to change it or send it to another number.`;
+    return "Your business already has a template with this name, on a number you don't manage. Choose another name.";
+  }
+
+  /**
+   * A slug not used yet in this language. Names are unique, but a renamed template keeps its slug, and
+   * names without Latin letters all start from "template": then a number is added.
+   */
+  function freeSlug(rows: Named[], name: string, language: string, except?: string) {
+    const base = slugify(name);
+    const used = new Set(rows.filter((r) => r.id !== except && r.language === language).map((r) => r.slug));
     if (!used.has(base)) return base;
     for (let i = 2; ; i++) if (!used.has(`${base}_${i}`)) return `${base}_${i}`;
+  }
+
+  /** The first free name for a copy: "Trial ended (copy)", "Trial ended (copy 2)"… */
+  function copyName(rows: Named[], t: Template) {
+    const base = t.name
+      .replace(/ \(copy(?: \d+)?\)$/, "")
+      .slice(0, 68)
+      .trim();
+    for (let i = 1; ; i++) {
+      const name = `${base} (copy${i > 1 ? ` ${i}` : ""})`;
+      if (!sameName(rows, name, t.language).length) return name;
+    }
   }
 
   /** Keep only examples for details the content uses, adding empty ones for new details. */
@@ -294,20 +340,27 @@ export function templateRoutes(ctx: AppContext) {
         ? { ...parsed.data, content: authContent(parsed.data.content.auth) as typeof parsed.data.content }
         : parsed.data;
     const id = newId("template");
-    const [template] = await ctx.db
-      .insert(schema.messageTemplate)
-      .values({
-        id,
-        organizationId: access.orgId,
-        name: b.name,
-        slug: await freeSlug(access.orgId, slugify(b.name), b.language),
-        language: b.language,
-        purpose: b.purpose,
-        content: b.content as unknown as Record<string, unknown>,
-        variables: tidyVariables(b.content as TemplateContent, b.variables),
-        createdByUserId: access.userId,
-      })
-      .returning();
+    const saved = await whileNamesHold(access.orgId, async (tx, rows) => {
+      const same = sameName(rows, b.name, b.language);
+      if (same.length) return { same };
+      const [template] = await tx
+        .insert(schema.messageTemplate)
+        .values({
+          id,
+          organizationId: access.orgId,
+          name: b.name,
+          slug: freeSlug(rows, b.name, b.language),
+          language: b.language,
+          purpose: b.purpose,
+          content: b.content as unknown as Record<string, unknown>,
+          variables: tidyVariables(b.content as TemplateContent, b.variables),
+          createdByUserId: access.userId,
+        })
+        .returning();
+      return { template };
+    });
+    if (saved.same) return fail(c, 409, "name_taken", await nameTaken(access, saved.same));
+    const { template } = saved;
     if (!template) return fail(c, 500, "internal_error");
     if (b.channelIds?.length) {
       const result = await publish(access, template, b.channelIds);
@@ -356,20 +409,28 @@ export function templateRoutes(ctx: AppContext) {
         "purpose_fixed",
         "An approved template can't change to or from Authentication. Duplicate it and send the copy.",
       );
-    const [template] = await ctx.db
-      .update(schema.messageTemplate)
-      .set({
-        name: b.name,
-        purpose: settled ? t.purpose : b.purpose,
-        content: b.content as unknown as Record<string, unknown>,
-        variables: tidyVariables(b.content as TemplateContent, b.variables),
-        ...(fixed
-          ? {}
-          : { language: b.language, slug: await freeSlug(access.orgId, slugify(b.name), b.language, t.id) }),
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.messageTemplate.id, t.id))
-      .returning();
+    // Templates that shared a name before names had to be unique can still be changed under it.
+    const language = fixed ? t.language : b.language;
+    const named = templateNameKey(b.name) !== templateNameKey(t.name) || language !== t.language;
+    const saved = await whileNamesHold(access.orgId, async (tx, rows) => {
+      const same = named ? sameName(rows, b.name, language, t.id) : [];
+      if (same.length) return { same };
+      const [template] = await tx
+        .update(schema.messageTemplate)
+        .set({
+          name: b.name,
+          purpose: settled ? t.purpose : b.purpose,
+          content: b.content as unknown as Record<string, unknown>,
+          variables: tidyVariables(b.content as TemplateContent, b.variables),
+          ...(fixed ? {} : { language, slug: freeSlug(rows, b.name, language, t.id) }),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.messageTemplate.id, t.id))
+        .returning();
+      return { template };
+    });
+    if (saved.same) return fail(c, 409, "name_taken", await nameTaken(access, saved.same));
+    const { template } = saved;
     if (!template) return fail(c, 500, "internal_error");
     const targets = [...new Set([...published.map((p) => p.channelId), ...(b.channelIds ?? [])])];
     if (targets.length) {
@@ -499,21 +560,24 @@ export function templateRoutes(ctx: AppContext) {
     if (!t) return fail(c, 404, "not_found");
     if (!(await mayTouch(access, "templates.manage", t.id)))
       return fail(c, 403, "forbidden", "This template is on a number you don't manage.");
-    const name = `${t.name} (copy)`;
-    const [copy] = await ctx.db
-      .insert(schema.messageTemplate)
-      .values({
-        id: newId("template"),
-        organizationId: access.orgId,
-        name,
-        slug: await freeSlug(access.orgId, slugify(name), t.language),
-        language: t.language,
-        purpose: t.purpose,
-        content: t.content,
-        variables: t.variables,
-        createdByUserId: access.userId,
-      })
-      .returning();
+    const copy = await whileNamesHold(access.orgId, async (tx, rows) => {
+      const name = copyName(rows, t);
+      const [row] = await tx
+        .insert(schema.messageTemplate)
+        .values({
+          id: newId("template"),
+          organizationId: access.orgId,
+          name,
+          slug: freeSlug(rows, name, t.language),
+          language: t.language,
+          purpose: t.purpose,
+          content: t.content,
+          variables: t.variables,
+          createdByUserId: access.userId,
+        })
+        .returning();
+      return row;
+    });
     if (!copy) return fail(c, 500, "internal_error");
     await announce(access.orgId, copy.id);
     const [one] = await withChannels([copy]);
