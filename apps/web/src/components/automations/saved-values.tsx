@@ -28,10 +28,14 @@ export type SavedValue = {
   kind: ValueKind;
   /** From another system, so it may as well be a number or a date: offered everywhere but for places. */
   any?: boolean;
+  /** Only for the business's own system: offered in "Call an API" and nowhere else. */
+  forApi?: boolean;
 };
 export type SavedGroup =
   | "Answers"
   | "From an API"
+  | "Arrived later"
+  | "Link to answer on"
   | "Worked out"
   | "Contact"
   | "Meeting"
@@ -39,9 +43,11 @@ export type SavedGroup =
   | "Message"
   | "Other";
 export const savedGroups: SavedGroup[] = [
+  "Link to answer on",
   "Webhook",
   "Answers",
   "From an API",
+  "Arrived later",
   "Worked out",
   "Contact",
   "Meeting",
@@ -116,6 +122,24 @@ export function savedValues(def: AutomationDefinition, options?: EditorOptions):
           kind: "text",
         },
       );
+    } else if (n.type === "wait_webhook") {
+      for (const p of (c.pick ?? []) as { name: string }[])
+        if (p.name)
+          out.push({
+            path: `values.${name}.${p.name}`,
+            label: `${name}: ${p.name.replace(/_/g, " ")}`,
+            group: "Arrived later",
+            kind: "text",
+            any: true,
+          });
+      if (c.by !== "match")
+        out.push({
+          path: `callback.${name}`,
+          label: `Link for “${name}”`,
+          group: "Link to answer on",
+          kind: "text",
+          forApi: true,
+        });
     } else if (n.type === "utility") {
       const u = c as UtilityConfig;
       const d = utilityDef(String(u.fn));
@@ -217,7 +241,7 @@ export function ValuePicker({
   "aria-label"?: string;
 }) {
   const all = savedValues(def, options).filter(
-    (v) => !kinds || kinds.includes(v.kind) || (v.any && kinds.some((k) => k !== "location")),
+    (v) => !v.forApi && (!kinds || kinds.includes(v.kind) || (v.any && kinds.some((k) => k !== "location"))),
   );
   const groups = savedGroups
     .map((g) => ({ group: g, items: all.filter((v) => v.group === g) }))

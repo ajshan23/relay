@@ -9,6 +9,8 @@
  *   answers.<name>.map_link (.latitude .longitude .name .address)  a location shared with "Ask for location"
  *   values.<name>       what a Utility step worked out (values.dist reads "4.2 km"; values.dist.km is 4.2)
  *   values.<name>.<part>  a part of an answer saved by "Call an API" (also .http_status and .error)
+ *   values.<name>.<part>  a part of what arrived at "Wait for a webhook"
+ *   callback.<name>     this customer's own link for the "Wait for a webhook" step of that name
  *   chat.assignee       the assigned team member's name
  *   business.name       the business's name
  *   meeting.title, meeting.when, meeting.date, meeting.time, meeting.meet_link, meeting.organizer
@@ -28,6 +30,8 @@ export type VariableScope = {
   meeting?: Record<string, unknown>;
   /** What another system sent to start the run; empty for other triggers. */
   webhook?: Record<string, unknown>;
+  /** This run's own links, by the name of the step that waits for the answer. */
+  callback?: Record<string, unknown>;
 };
 
 export const variablePattern = /\{\{\s*([a-zA-Z][\w]*(?:\.[\w-]+)*)\s*(?:\|([^}]*))?\}\}/g;
@@ -41,6 +45,7 @@ export const variableRoots = [
   "business",
   "meeting",
   "webhook",
+  "callback",
 ] as const;
 
 /** Every variable path a text uses, like ["contact.first_name", "answers.city"]. */

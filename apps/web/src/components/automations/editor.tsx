@@ -219,7 +219,11 @@ export function AutomationEditor({ id }: { id: string }) {
   const { automation, versions, liveVersion, canManage } = detail.data;
   const readOnly = !canManage;
   // What came in on its link: customers' details, so only for people who edit automations.
-  const showRequests = canManage && (def.trigger.type === "webhook" || tab === "requests");
+  const showRequests =
+    canManage &&
+    (def.trigger.type === "webhook" ||
+      tab === "requests" ||
+      def.nodes.some((n) => n.type === "wait_webhook"));
   const errors = issues.filter((i) => i.level === "error");
 
   async function publish(acknowledgeWarnings: boolean) {
@@ -498,7 +502,9 @@ export function AutomationEditor({ id }: { id: string }) {
             ? newUtilityConfig(utility, def)
             : type === "call_api"
               ? { ...nodeSpecs.call_api.defaults(), saveAs: freeName("api", def) }
-              : undefined;
+              : type === "wait_webhook"
+                ? { ...nodeSpecs.wait_webhook.defaults(), saveAs: freeName("payment", def) }
+                : undefined;
           const { def: next, nodeId } = insertStep(def, picker.source, picker.handle, type, seed);
           change(next);
           setSelected(nodeId);

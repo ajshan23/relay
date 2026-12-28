@@ -21,6 +21,7 @@ import {
 } from "./nodes";
 import { type UtilityConfig, utilityDef } from "./utilities";
 import { variableRoots, variablesUsed } from "./variables";
+import type { WaitWebhookConfig } from "./wait-webhook";
 
 /*
  * Checks a definition before publishing (and live in the editor). Errors block publishing; warnings
@@ -184,6 +185,8 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
   const saved = new Map<string, string>(); // answer name → node id
   const locations = new Set<string>(); // answers that are shared locations (they have parts)
   const values = new Map<string, { nodeId: string; parts: readonly string[] }>(); // utility results
+  const ownLinks = new Map<string, string>(); // names of {{callback.*}} → the step that waits
+  const linksGiven = new Set<string>();
   /** Rules of a Condition or a Branch path: what each kind needs besides its schema. */
   const checkRules = (rules: ConditionRule[], nodeId: string) => {
     for (const r of rules) {
@@ -363,6 +366,33 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
         );
       values.set(a.saveAs, { nodeId: n.id, parts: [...names, ...apiCallParts] });
     }
+    if (n.type === "wait_webhook") {
+      const w = c as WaitWebhookConfig;
+      if (!wired.has("none"))
+        err(
+          "NOTHING_CAME_PATH",
+          "Connect “Nothing came”: what happens if your system never answers? (Use an End step to stop.)",
+          n.id,
+        );
+      if (!wired.has("arrived")) warn("ARRIVED_UNWIRED", "Nothing happens after it arrives.", n.id);
+      const names = w.pick.map((p) => p.name);
+      const twice = names.find((x, i) => names.indexOf(x) !== i);
+      if (twice) err("API_PICK_TWICE", `Two saved values are called “${twice}”.`, n.id);
+      // Two of these may share a name: wait, remind them, then wait for the same thing again.
+      const before = values.get(w.saveAs);
+      const alsoWaits = !!before && nodes.get(before.nodeId)?.type === "wait_webhook";
+      if (before && !alsoWaits)
+        warn(
+          "VALUE_NAME_REUSED",
+          `Another step also saves its result as “${w.saveAs}”; the later one wins.`,
+          n.id,
+        );
+      values.set(w.saveAs, {
+        nodeId: n.id,
+        parts: alsoWaits ? [...new Set([...before.parts, ...names])] : names,
+      });
+      if (w.by === "link" && !ownLinks.has(w.saveAs)) ownLinks.set(w.saveAs, n.id);
+    }
     if (n.type === "send_message") {
       const m = c as { text: string; media: unknown };
       if (m.media && m.text.length > 1024)
@@ -396,7 +426,7 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
   // What utilities read, and names saved twice over
   for (const n of def.nodes) {
     const c = configs.get(n.id);
-    if (!c || (n.type !== "utility" && n.type !== "call_api")) continue;
+    if (!c || !["utility", "call_api", "wait_webhook"].includes(n.type)) continue;
     const u = c as UtilityConfig;
     for (const ref of (n.type === "utility" ? utilityDef(u.fn)?.refs(u as never) : null) ?? []) {
       if (!ref.path) {
@@ -456,10 +486,32 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
             : `{{${path}}} only exists when the automation starts from a webhook.`,
           n.id,
         );
-      else if (root === "contact" && key && !coreContactVars.has(key) && ctx.fields && !ctx.fields.has(key))
+      else if (root === "callback") {
+        if (!key || path !== `callback.${key}` || !ownLinks.has(key))
+          err(
+            "CALLBACK_MISSING",
+            `{{${path}}}: add a “Wait for a webhook” step called “${key ?? ""}” that uses a link for each customer.`,
+            n.id,
+          );
+        else if (n.type === "call_api") linksGiven.add(key);
+        else
+          err(
+            "CALLBACK_SHOWN",
+            `{{${path}}} is only for your own system, in a “Call an API” step. Anyone who has this link can answer for the customer.`,
+            n.id,
+          );
+      } else if (root === "contact" && key && !coreContactVars.has(key) && ctx.fields && !ctx.fields.has(key))
         warn("FIELD_MISSING", `The contact field “${key}” doesn't exist; {{${path}}} will be empty.`, n.id);
     }
   }
+
+  for (const [name, nodeId] of ownLinks)
+    if (!linksGiven.has(name))
+      err(
+        "CALLBACK_UNUSED",
+        `Your system doesn't get this link yet: put {{callback.${name}}} in a “Call an API” step before this one.`,
+        nodeId,
+      );
 
   // A loop must pause somewhere (a question or a wait), or one message would spin it to the limit.
   const pauses = (id: string) => {
@@ -468,6 +520,7 @@ export function validateDefinition(def: AutomationDefinition, ctx: ValidationCon
       t === "ask_question" ||
       t === "ask_location" ||
       t === "wait" ||
+      t === "wait_webhook" ||
       (t === "send_link" && !!configs.get(id)?.waitForTap)
     );
   };
@@ -522,6 +575,7 @@ function textsOf(type: string, c: Record<string, unknown>): string[] {
   if (type === "set_field") return [String(c.value ?? "")];
   if (type === "handoff") return [String(c.note ?? "")];
   if (type === "call_api") return apiCallTexts(c as CallApiConfig);
+  if (type === "wait_webhook") return c.by === "match" ? [String(c.matchValue ?? "")] : [];
   // Values a rule or a utility reads, as {{paths}}, so they're checked like any variable.
   const rulePaths = (rules: ConditionRule[]) =>
     rules.flatMap((r) =>
@@ -582,6 +636,9 @@ function windowRisks(
       } else if ((type === "ask_question" || type === "ask_location") && c) {
         if (handle === "no_reply") next += Number(c.timeoutMinutes ?? 0) / 60;
         else if (handle !== "failed") next = 0;
+      } else if (type === "wait_webhook" && c) {
+        // Their system answered, not the customer, and it can take until the last minute.
+        next += Number(c.timeoutMinutes ?? 0) / 60;
       } else if (type === "send_link" && c?.waitForTap) {
         // A tap doesn't reopen the window (it isn't a message), and can come any time before the timeout.
         if (handle !== "failed") next += Number(c.timeoutMinutes ?? 0) / 60;

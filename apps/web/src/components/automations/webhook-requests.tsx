@@ -26,10 +26,17 @@ export function WebhookRequests({ id }: { id: string }) {
         id: "result",
         header: "What happened",
         cell: ({ row }) => (
-          <button type="button" className="text-left" onClick={() => setOpenId(row.original.id)}>
+          <button
+            type="button"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-left"
+            onClick={() => setOpenId(row.original.id)}
+          >
             <Tag size="sm" tone={webhookResultWords[row.original.result].tone}>
               {webhookResultWords[row.original.result].label}
             </Tag>
+            {row.original.waitName ? (
+              <span className="text-[13px] text-muted-foreground">for “{row.original.waitName}”</span>
+            ) : null}
           </button>
         ),
       }),
@@ -71,7 +78,7 @@ export function WebhookRequests({ id }: { id: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
       <p className="text-sm text-muted-foreground">
-        Everything that arrived on this automation's link in the last {list.data?.pages[0]?.keepDays ?? 7}{" "}
+        Everything other systems sent to this automation in the last {list.data?.pages[0]?.keepDays ?? 7}{" "}
         days.
       </p>
       <DataTable
@@ -84,7 +91,7 @@ export function WebhookRequests({ id }: { id: string }) {
           <EmptyState
             icon={<Icon name="integrations" />}
             title="Nothing has arrived yet"
-            description="Copy the link from the trigger into your other system. What it sends shows up here."
+            description="Copy the address from the trigger or the waiting step into your other system. What it sends shows up here."
           />
         }
       />

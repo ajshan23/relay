@@ -33,7 +33,8 @@ const nextConfig: NextConfig = {
       // Automations' tracked links (link buttons): counted by the API, which forwards to the page.
       { source: "/l/:code", destination: `${api}/l/:code` },
       // Automations' own links, for other systems. On the server nginx already sends /webhooks/ to the API.
-      { source: "/webhooks/in/:secret", destination: `${api}/webhooks/in/:secret` },
+      { source: "/webhooks/in/:path*", destination: `${api}/webhooks/in/:path*` },
+      { source: "/webhooks/answer/:token", destination: `${api}/webhooks/answer/:token` },
       // Unsubscribe links in email broadcasts: the API shows the page and records the choice.
       { source: "/u/:token", destination: `${api}/u/:token` },
     ];

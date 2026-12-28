@@ -20,6 +20,11 @@ describe("what may leave in an error's text", () => {
       `Unexpected token 'H', "Hello, I am Asha" is not valid JSON`,
       `Unexpected token 'H', "…" is not valid JSON`,
     ],
+    [
+      "a link other systems answer on",
+      "POST https://relay.example/webhooks/answer/run_01abc.payment.xKMgValGZQ3lLctGsEFpKriK7ai failed",
+      "POST https://relay.example/webhooks/answer/… failed",
+    ],
     ["a name in quotes", 'No template for "Asha Rao"', 'No template for "…"'],
     [
       "our own names in quotes",

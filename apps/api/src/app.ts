@@ -35,7 +35,7 @@ import { startRoutes } from "./modules/start/routes";
 import { roleRoutes, teamRoutes } from "./modules/team/routes";
 import { templateRoutes } from "./modules/templates/routes";
 import { unsubscribeRoutes } from "./modules/unsubscribe/routes";
-import { automationWebhookRoutes } from "./modules/webhooks/automations";
+import { automationAnswerRoutes, automationWebhookRoutes } from "./modules/webhooks/automations";
 import { googleCalendarWebhookRoutes } from "./modules/webhooks/google-calendar";
 import { metaWebhookRoutes } from "./modules/webhooks/meta";
 import { sesWebhookRoutes } from "./modules/webhooks/ses";
@@ -59,7 +59,7 @@ export function createApp(ctx: AppContext) {
       path = new URL(c.req.url).pathname;
     } catch {}
     // The secret of an automation's link is in its path.
-    path = path.replace(/^(\/webhooks\/in\/).+/, "$1…");
+    path = path.replace(/^(\/webhooks\/(?:in|answer)\/).+/, "$1…");
     console.log(`${c.req.method} ${path} ${c.res.status} ${Date.now() - started}ms`);
   });
   app.use(cors({ origin: ctx.config.WEB_URL, credentials: true }));
@@ -87,6 +87,7 @@ export function createApp(ctx: AppContext) {
   app.route("/webhooks/ses", sesWebhookRoutes(ctx));
   app.route("/webhooks/google-calendar", googleCalendarWebhookRoutes(ctx));
   app.route("/webhooks/in", automationWebhookRoutes(ctx));
+  app.route("/webhooks/answer", automationAnswerRoutes(ctx));
   // Tracked links from automations' link buttons (public: customers' phones open them).
   app.route("/l", linkRoutes(ctx));
   // Unsubscribe links in email broadcasts (public).

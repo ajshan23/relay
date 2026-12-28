@@ -43,6 +43,30 @@ starts for the person whose phone number is in it. Picked values are `{{webhook.
 - **A test run** from the editor uses the data of the last request.
 - **Limits** are in `webhookLimits`. Every plan has the trigger.
 
+## Wait for a webhook (`wait_webhook`)
+
+The run pauses until the business's own system answers ("payment received") or the time is up (5 minutes to
+30 days). Exits: Arrived, Nothing came. Picked values are `{{values.<name>.…}}`.
+
+- **Which customer it's for**, one of two ways:
+  - *A link for each customer*: `{{callback.<name>}}`, given to their system in a "Call an API" step. It is
+    `WEB_URL/webhooks/answer/<run>.<name>.<signature>`, signed with `CHANNEL_SECRET_KEY`
+    (`packages/core/src/webhook-answer.ts`). Nothing is stored for it, and a run always gets the same one.
+    The editor refuses it in messages: whoever has it can answer for the customer.
+  - *A value in it*: one address for everybody, the automation's own link with the step's name after it
+    (`/webhooks/in/<secret>/<name>`). The value at `matchPath` has to equal `matchValue` of the run. The secret
+    header applies here too. Changing the step's name changes the address.
+- **Receiving** follows the rules of the start link (size, limit per minute, same event once). It announces
+  `webhook.answered` with only the values the step keeps. For the fixed address it reads the step as it was in
+  every published version, because runs finish on the version they started with.
+- **Waiting** (`apps/worker/src/automations/runtime.ts`) looks back to the start of the run (`sinceStart`), so an
+  early answer counts. An answer is used once, so a loop waits for the next one. Two steps may share a name:
+  wait, send a reminder, wait again.
+- **Pausing** an automation lets waiting runs finish. Archiving stops them.
+- **The test address** in the editor is the fixed address, also for a step with a link for each customer. "Run
+  test" in "Call an API" fills it in for `{{callback.<name>}}`.
+- **Requests** shows answers too, with the step's name (`webhook_request.wait_name`).
+
 ## Marketing templates and opting out
 
 "Send template" doesn't send a marketing template to someone who opted out on that number or everywhere. The

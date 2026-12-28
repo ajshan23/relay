@@ -26,6 +26,7 @@ const groups: { category: NodeCategory; label: string }[] = [
 /** Other words people look for a step by. */
 const alsoCalled: Partial<Record<NodeType, string>> = {
   call_api: "http request webhook integration connect crm shopify sheet",
+  wait_webhook: "callback payment received stripe razorpay integration connect",
 };
 
 /** Every typed word has to be there; a match at the start of the name comes first. */

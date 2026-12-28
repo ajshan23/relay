@@ -310,6 +310,7 @@ function stepLabel(name: string): string {
     branch: "Branch",
     utility: "Utility",
     call_api: "Call an API",
+    wait_webhook: "Wait for a webhook",
     send_link: "Send link button",
     ask_location: "Ask for location",
     send_location: "Send location",

@@ -3,6 +3,7 @@ import type { AutomationDefinition } from "./definition";
 import { type BranchConfig, locationAnswer, nodeSpec, type TapTarget } from "./nodes";
 import type { AutomationRunInput } from "./runtime";
 import { type UtilityResult, type UtilityValue, utilityDef } from "./utilities";
+import { type WaitWebhookConfig, type WebhookAnsweredPayload, waitWebhookValue } from "./wait-webhook";
 
 /*
  * A run's history in plain words, for the Runs tab: what started it, what was sent, what the customer
@@ -261,6 +262,53 @@ export function describeRun(o: {
           ? { at, tone: "warn", text: `Didn't tap ${button} in time`, nodeId: node }
           : { at, tone: "customer", text: `Tapped ${button}`, nodeId: node },
       );
+      return;
+    }
+
+    // Waiting for the business's own system.
+    if (type === "wait_webhook") {
+      const w = cfg as Partial<WaitWebhookConfig>;
+      const what = quote(w.saveAs ?? "a webhook", 40);
+      if (part === "match" && s.status === "completed" && !s.result)
+        out.push({
+          at,
+          tone: "warn",
+          text: `Didn't wait for ${what}: the value to recognise it by was empty`,
+          nodeId: node,
+        });
+      else if (s.error?.message)
+        out.push({ at, tone: "bad", text: `Waiting for ${what}: ${s.error.message}`, nodeId: node });
+      if (part !== "answer") return;
+      if (s.status === "waiting") {
+        out.push({
+          at: iso(s.startedAt),
+          tone: "muted",
+          text: ended
+            ? `Was waiting for ${what} from your system when it ${o.status === "cancelled" ? "was stopped" : "ended"}`
+            : `Waiting for ${what} from your system`,
+          nodeId: node,
+          ...(s.wakeAt && !ended ? { until: iso(s.wakeAt) ?? undefined } : {}),
+        });
+        return;
+      }
+      const r = result as { timedOut?: boolean; event?: { payload?: WebhookAnsweredPayload } } | null;
+      if (r?.timedOut) {
+        out.push({ at, tone: "warn", text: `${what} didn't come in time`, nodeId: node });
+        return;
+      }
+      const pick = w.pick ?? [];
+      const value = waitWebhookValue(pick, r?.event?.payload?.parts ?? {});
+      const said = pick.filter((x) => value[x.name] !== null && value[x.name] !== "");
+      const shown = said
+        .slice(0, 3)
+        .map((x) => `${x.name.replace(/_/g, " ")} ${quote(String(value[x.name]), 30)}`);
+      out.push({
+        at,
+        tone: "normal",
+        text: `${what} arrived${shown.length ? `: ${shown.join(", ")}${said.length > 3 ? "…" : ""}` : ""}`,
+        nodeId: node,
+        ...(w.saveAs && value.text ? { saved: { name: w.saveAs, value: value.text } } : {}),
+      });
       return;
     }
 

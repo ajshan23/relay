@@ -43,12 +43,16 @@ import {
   type UtilityValue,
   type VariableScope,
   type WaitConfig,
+  type WaitWebhookConfig,
+  type WebhookAnsweredPayload,
   type WebhookResult,
+  waitWebhookValue,
   zonedDate,
 } from "@relay/core/automations";
 import { bookingReplyOf, bookingTimeLabel } from "@relay/core/bookings";
 import { type TemplateContent, templateMessageContent, templateVariables } from "@relay/core/templates";
 import { webhookPerson, webhookValues } from "@relay/core/webhook";
+import { answerLink, answerScope, matchScope } from "@relay/core/webhook-answer";
 import {
   activeFields,
   and,
@@ -837,7 +841,7 @@ export function createAutomations({
       const def = migrateDefinition(version.definition);
       const nodes = new Map(def.nodes.map((n) => [n.id, n]));
       const next = new Map(def.edges.map((e) => [`${e.source}:${e.sourceHandle}`, e.target]));
-      const memory: RunMemory = { answers: {}, values: {}, path: [] };
+      const memory: RunMemory = { answers: {}, values: {}, callback: ownLinks(def, ctx.runId), path: [] };
       const visits = new Map<string, number>();
       let executed = 0;
       let current = next.get("trigger:next");
@@ -888,8 +892,20 @@ export function createAutomations({
   type RunMemory = {
     answers: Record<string, string | LocationAnswer>;
     values: Record<string, UtilityValue>;
+    /** {{callback.<name>}}: the same on every replay. */
+    callback: Record<string, string>;
     path: string[];
   };
+  /** This run's own link for each step that waits for the business's system. */
+  const ownLinks = (def: AutomationDefinition, runId: string) =>
+    Object.fromEntries(
+      apiCalls
+        ? def.nodes
+            .filter((n) => n.type === "wait_webhook" && n.config.by !== "match")
+            .map((n) => String(n.config.saveAs))
+            .map((name) => [name, answerLink(linkBase, apiCalls.secretKey, runId, name)])
+        : [],
+    );
   const answerText = (v: string | LocationAnswer | undefined) => (typeof v === "object" ? v.text : (v ?? ""));
   /** An exit, the end (null), or a jump to where an older button of this automation leads. */
   type Exit = string | null | { jump: TapTarget };
@@ -1039,6 +1055,35 @@ export function createAutomations({
         );
         memory.values[a.saveAs] = r.value;
         return r.ok ? "next" : "failed";
+      }
+      case "wait_webhook": {
+        const w = config as WaitWebhookConfig;
+        let scope = answerScope(ctx.runId, w.saveAs);
+        if (w.by === "match") {
+          const mine = await ctx.step(`${name}:match`, async () =>
+            matchScope(input.automationId, w.saveAs, resolveText(w.matchValue, await scopeOf(input, memory))),
+          );
+          // Nothing to recognise an answer by, so none can come.
+          if (!mine) return "none";
+          scope = mine;
+        }
+        const got = await ctx.waitForEvent<WebhookAnsweredPayload>(`${name}:answer`, {
+          key: automationEvents.webhookAnswered,
+          scope,
+          timeoutMs: w.timeoutMinutes * 60_000,
+          // Their system may be quicker than the messages before this step.
+          sinceStart: true,
+        });
+        if (got.timedOut) return "none";
+        const { requestId, parts } = got.event.payload;
+        memory.values[w.saveAs] = waitWebhookValue(w.pick, parts);
+        await ctx.step(`${name}:log`, async () => {
+          await db
+            .update(schema.webhookRequest)
+            .set({ result: "answered", runId: ctx.runId, contactId: input.contactId })
+            .where(eq(schema.webhookRequest.id, requestId));
+        });
+        return "arrived";
       }
       case "wait": {
         const w = config as WaitConfig;
@@ -1433,6 +1478,7 @@ export function createAutomations({
       webhook: input.trigger.data ?? {},
       answers: memory.answers,
       values: memory.values,
+      callback: memory.callback,
       chat: { assignee: assignee?.name ?? "" },
       business: { name: org?.name ?? "" },
     };

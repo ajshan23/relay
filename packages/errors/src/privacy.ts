@@ -17,8 +17,8 @@ const rules: [RegExp, string][] = [
   [/\b(bearer|basic)\s+[\w.~+/=-]+/gi, "$1 …"],
   [/\beyJ[\w-]+\.[\w-]+(?:\.[\w-]*)?/g, "[token]"],
   [/\b(?:sk|pk|rk|key|EAA)[-_]?[A-Za-z0-9][\w-]{15,}/g, "[key]"],
-  // An automation's own link: whoever has it can start the automation.
-  [/(\/webhooks\/in\/)[\w-]+/g, "$1…"],
+  // An automation's own link (whoever has it can start it), and a customer's own link for an answer.
+  [/(\/webhooks\/(?:in|answer)\/)[\w.-]+/g, "$1…"],
   // Everything after ? in an address, and the user and password in one.
   [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]*:[^\s/@]*@/gi, "$1…@"],
   [/(\/[^\s?"'<>]*)\?[^\s"'<>]*/g, "$1?…"],

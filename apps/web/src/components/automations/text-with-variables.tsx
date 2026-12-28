@@ -40,14 +40,17 @@ function InsertDetail({
   options,
   onInsert,
   compact,
+  forApi,
 }: {
   def: AutomationDefinition;
   options?: EditorOptions;
   onInsert: (token: string) => void;
   /** Only the icon, inside a one-line field. */
   compact?: boolean;
+  /** Also what only the business's own system may see: links to answer on. */
+  forApi?: boolean;
 }) {
-  const saved = savedValues(def, options);
+  const saved = savedValues(def, options).filter((v) => forApi || !v.forApi);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -101,6 +104,7 @@ export function TextWithVariables({
   optional,
   mono,
   placeholder,
+  forApi,
 }: {
   label: string;
   hint?: string;
@@ -114,6 +118,7 @@ export function TextWithVariables({
   /** For addresses and JSON. */
   mono?: boolean;
   placeholder?: string;
+  forApi?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   return (
@@ -132,7 +137,12 @@ export function TextWithVariables({
             onChange={(e) => onChange(e.target.value)}
           />
           <div className="flex items-center justify-between">
-            <InsertDetail def={def} options={options} onInsert={(t) => insertAt(ref, value, onChange, t)} />
+            <InsertDetail
+              def={def}
+              options={options}
+              forApi={forApi}
+              onInsert={(t) => insertAt(ref, value, onChange, t)}
+            />
             {max ? (
               <span className="text-xs text-muted-foreground tabular-nums">
                 {value.length}/{max}
@@ -153,6 +163,7 @@ export function InputWithVariables({
   options,
   placeholder,
   control,
+  forApi,
   "aria-label": ariaLabel,
 }: {
   value: string;
@@ -161,6 +172,7 @@ export function InputWithVariables({
   options?: EditorOptions;
   placeholder?: string;
   control?: FieldControlProps;
+  forApi?: boolean;
   "aria-label"?: string;
 }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -176,6 +188,7 @@ export function InputWithVariables({
       trailing={
         <InsertDetail
           compact
+          forApi={forApi}
           def={def}
           options={options}
           onInsert={(t) => insertAt(ref, value, onChange, t)}

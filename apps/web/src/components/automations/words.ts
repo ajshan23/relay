@@ -125,6 +125,19 @@ export const webhookResultWords: Record<WebhookResult, { label: string; tone: To
     tone: "danger",
     help: "Something went wrong at Relay. It's tried again for a short while.",
   },
+  answered: { label: "Arrived", tone: "good", help: "The automation was waiting for this and carried on." },
+  early: {
+    label: "Nobody waiting yet",
+    tone: "plain",
+    help: "No automation was waiting for this. It still counts if one that's already running gets to the step.",
+  },
+  no_match: {
+    label: "Can't tell who it's for",
+    tone: "warning",
+    help: "The value that says which customer it's for wasn't in it. Check that place in the step.",
+  },
+  ended: { label: "Too late", tone: "plain", help: "This customer's automation had already ended." },
+  test: { label: "Test", tone: "plain", help: "It came in on the step's test address." },
 };
 
 export const meetingEventLabels = {

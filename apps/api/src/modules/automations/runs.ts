@@ -7,7 +7,7 @@ import {
   migrateDefinition,
 } from "@relay/core/automations";
 import { webhookValues } from "@relay/core/webhook";
-import { and, desc, eq, schema, sql, sqlExecutor } from "@relay/db";
+import { and, desc, eq, isNull, schema, sql, sqlExecutor } from "@relay/db";
 import type { RunRow } from "@relay/kairos";
 import type { AppContext } from "../../context";
 
@@ -73,7 +73,7 @@ export async function startRunInChat(
     const [last] = await ctx.db
       .select({ data: r.data })
       .from(r)
-      .where(and(eq(r.automationId, o.automationId), sql`${r.data} is not null`))
+      .where(and(eq(r.automationId, o.automationId), isNull(r.waitName), sql`${r.data} is not null`))
       .orderBy(desc(r.id))
       .limit(1);
     if (last) data = webhookValues(def.trigger, last.data);

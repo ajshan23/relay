@@ -22,7 +22,13 @@ import { Button } from "@relay/ui/ui/button";
 import { useState } from "react";
 import { PairRows } from "@/components/connect/pair-rows";
 import { errorText } from "@/lib/api";
-import { type ApiTestResult, type EditorOptions, useApiKeyActions, useApiTest } from "./queries";
+import {
+  type ApiTestResult,
+  type EditorOptions,
+  useApiKeyActions,
+  useApiTest,
+  useWebhookLink,
+} from "./queries";
 import { cleanName, SavedParts, TickParts } from "./saved-parts";
 import { savedValues } from "./saved-values";
 import { InputWithVariables, TextWithVariables } from "./text-with-variables";
@@ -33,6 +39,7 @@ import { InputWithVariables, TextWithVariables } from "./text-with-variables";
  */
 
 type FormProps = {
+  automationId: string;
   config: Record<string, unknown>;
   set: (patch: Partial<CallApiConfig>) => void;
   def: AutomationDefinition;
@@ -50,7 +57,7 @@ const methodWords: Record<CallApiConfig["method"], string> = {
 const methodOptions = httpMethods.map((m) => ({ value: m, label: methodWords[m] }));
 const exampleBody = '{\n  "name": "{{contact.name}}",\n  "phone": "{{contact.phone}}"\n}';
 
-export function ApiForm({ config, set, def, options, readOnly }: FormProps) {
+export function ApiForm({ automationId, config, set, def, options, readOnly }: FormProps) {
   const c = {
     query: [],
     headers: [],
@@ -64,6 +71,7 @@ export function ApiForm({ config, set, def, options, readOnly }: FormProps) {
   const pairInput =
     (placeholder: string) => (value: string, onChange: (v: string) => void, label: string) => (
       <InputWithVariables
+        forApi
         aria-label={label}
         value={value}
         onChange={onChange}
@@ -90,6 +98,7 @@ export function ApiForm({ config, set, def, options, readOnly }: FormProps) {
         />
       </Field>
       <TextWithVariables
+        forApi
         label="Address"
         mono
         rows={2}
@@ -139,6 +148,7 @@ export function ApiForm({ config, set, def, options, readOnly }: FormProps) {
           </Field>
           {c.bodyType === "json" ? (
             <TextWithVariables
+              forApi
               label="JSON"
               mono
               rows={7}
@@ -177,7 +187,14 @@ export function ApiForm({ config, set, def, options, readOnly }: FormProps) {
           onChange={(e) => set({ saveAs: cleanName(e.target.value) })}
         />
       </Field>
-      <TestCall config={c} set={set} def={def} options={options} readOnly={readOnly} />
+      <TestCall
+        automationId={automationId}
+        config={c}
+        set={set}
+        def={def}
+        options={options}
+        readOnly={readOnly}
+      />
       <SavedParts
         label="Saved from the answer"
         empty="Nothing yet. Run a test and tick what you need, or add it by hand."
@@ -207,6 +224,7 @@ const samples: Record<string, string> = {
 };
 
 function TestCall({
+  automationId,
   config: c,
   set,
   def,
@@ -218,7 +236,12 @@ function TestCall({
   const [result, setResult] = useState<ApiTestResult | null>(null);
   const known = savedValues(def, options);
   const paths = [...new Set(variablesUsed(apiCallTexts(c).join("\n")))];
-  const sampleOf = (p: string) => typed[p] ?? samples[p] ?? "";
+  // A test really gives their system an address to answer on: what comes back shows in the waiting step.
+  const answersOn = paths.some((p) => p.startsWith("callback."));
+  const link = useWebhookLink(automationId, answersOn && !readOnly);
+  const testAddress = (p: string) =>
+    p.startsWith("callback.") && link.data ? `${link.data.webhook.url}/${p.slice(9)}` : undefined;
+  const sampleOf = (p: string) => typed[p] ?? samples[p] ?? testAddress(p) ?? "";
   if (readOnly) return null;
   return (
     <div className="flex flex-col gap-3 rounded-lg border p-3">

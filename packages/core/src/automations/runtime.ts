@@ -15,6 +15,8 @@ export const automationEvents = {
   messageReceived: "message.received",
   /** A tap on a "Send link button" link (scope: the step's key; only the first tap counts). */
   linkTapped: "link.tapped",
+  /** Data for a "Wait for a webhook" step (scope: ../webhook-answer). */
+  webhookAnswered: "webhook.answered",
 } as const;
 
 /** What an automation run starts with. */
@@ -141,5 +143,15 @@ export const webhookResults = [
   "unreadable",
   "too_big",
   "failed",
+  /** For a "Wait for a webhook" step: the run went on with it. */
+  "answered",
+  /** The run hasn't come to the step yet; it counts when it does. */
+  "early",
+  /** The value that says who it's for wasn't in it. */
+  "no_match",
+  /** That customer's run had already ended. */
+  "ended",
+  /** Sent to a step's test address. */
+  "test",
 ] as const;
 export type WebhookResult = (typeof webhookResults)[number];

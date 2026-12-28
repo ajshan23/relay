@@ -1,0 +1,1 @@
+ALTER TABLE "webhook_request" ADD COLUMN "wait_name" text;

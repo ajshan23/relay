@@ -12,7 +12,10 @@ process.env.CHANNEL_SECRET_KEY = Buffer.alloc(32, 7).toString("base64");
 assert.match(process.env.DATABASE_URL, /localhost|127\.0\.0\.1/, "these tests only run on a local database");
 
 const { newId } = await import("@relay/core");
-const { automationWorkflows, emptyDefinition, webhookLimits } = await import("@relay/core/automations");
+const { automationEvents, automationWorkflows, emptyDefinition, webhookLimits } = await import(
+  "@relay/core/automations"
+);
+const { answerLink, answerScope, matchScope } = await import("@relay/core/webhook-answer");
 const { createDb, ensureBuiltInRoles, eq, schema } = await import("@relay/db");
 const { createApp } = await import("../src/app");
 const { createContext } = await import("../src/context");
@@ -132,6 +135,7 @@ beforeEach(async () => {
   await db.delete(schema.automation).where(eq(schema.automation.organizationId, org));
 });
 after(async () => {
+  await sql`delete from kairos.event where tenant_id = ${org}`;
   await sql`delete from kairos.wakeup where tenant_id = ${org}`;
   await sql`delete from kairos.run where tenant_id = ${org}`;
   await db.delete(schema.organization).where(eq(schema.organization.id, org));
@@ -181,6 +185,7 @@ describe("the link", () => {
     assert.equal((await send(url, "", {}, "GET")).status, 200);
     assert.equal((await send(`http://x/webhooks/in/${"a".repeat(32)}`, {})).status, 404);
     assert.equal((await send("http://x/webhooks/in/short", {})).status, 404);
+    assert.equal((await send(`http://x/webhooks/in/${"a".repeat(32)}`, "", {}, "GET")).status, 404);
   });
 });
 
@@ -292,6 +297,167 @@ describe("what comes in", () => {
       assert.equal(full.status, 429);
       assert.equal(full.headers.get("retry-after"), "60");
     }
+  });
+});
+
+describe("answers for a step that waits", () => {
+  const step = (config: object, id = "wait") => ({
+    id,
+    type: "wait_webhook",
+    version: 1,
+    config: { timeoutMinutes: 60, saveAs: "payment", pick: [{ name: "status", path: "status" }], ...config },
+  });
+  const byOrder = { by: "match", matchPath: "order.id", matchValue: "{{values.order.id}}" };
+  /** An automation with these steps, and its versions' ids. */
+  async function waiting(nodes: object[], older: object[] = []) {
+    const made = await automation("live", { type: "run_from_chat" });
+    const [version] = await db
+      .select()
+      .from(schema.automationVersion)
+      .where(eq(schema.automationVersion.automationId, made.id));
+    assert.ok(version);
+    await db
+      .update(schema.automationVersion)
+      .set({ definition: { ...version.definition, nodes: nodes as never } })
+      .where(eq(schema.automationVersion.id, version.id));
+    const before = newId("automationVersion");
+    await db.insert(schema.automationVersion).values({
+      ...version,
+      id: before,
+      number: 2,
+      definition: { ...version.definition, nodes: older as never },
+    });
+    return { ...made, versionId: version.id, older: before };
+  }
+  const flow = ctx.kairos.workflow(automationWorkflows.run, async () => null);
+  /** A run of it; with a scope, one that is waiting there right now. */
+  async function run(a: { id: string; versionId: string }, scope?: (runId: string) => string | null) {
+    const { runId } = await ctx.kairos.start(
+      flow,
+      { automationId: a.id, versionId: a.versionId, contactId: "ct_x" },
+      { tenantId: org },
+    );
+    if (scope)
+      await sql`insert into kairos.wait (id, run_id, seq, tenant_id, event_key, scope, status)
+        values (${`w_${runId}`}, ${runId}, 1, ${org}, ${automationEvents.webhookAnswered}, ${scope(runId)}, 'open')`;
+    return runId;
+  }
+  const own = (runId: string, name = "payment") =>
+    answerLink("http://x", process.env.CHANNEL_SECRET_KEY ?? "", runId, name);
+  const announced = (scope: string | null) =>
+    sql`select payload, matched_runs from kairos.event where tenant_id = ${org} and scope = ${scope} order by created_at`;
+
+  it("on a customer's own link wakes that customer's run, and nobody else's", async () => {
+    const a = await waiting([step({})]);
+    const scope = (id: string) => answerScope(id, "payment");
+    const [asha, ravi] = [await run(a, scope), await run(a, scope)];
+    assert.equal((await send(own(asha), "", {}, "GET")).status, 200);
+    // The same words for two customers are two answers.
+    const first = await send(own(asha), { status: "paid", card: "4242" });
+    const second = await send(own(ravi), { status: "paid", card: "4242" });
+    assert.deepEqual([first.status, second.status, second.body.repeat], [202, 202, undefined]);
+    assert.ok((await send(own(asha), { status: "paid", card: "4242" })).body.repeat);
+    const events = await announced(scope(asha));
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0]?.matched_runs, [asha]);
+    // Only what the step keeps is passed on.
+    assert.deepEqual(events[0]?.payload.parts, { status: "paid" });
+    assert.deepEqual(
+      (await stored(a.id)).map((r) => [r.result, r.waitName, r.runId]),
+      [
+        ["answered", "payment", asha],
+        ["answered", "payment", ravi],
+        ["repeat", "payment", null],
+      ],
+    );
+  });
+
+  it("is kept when the run isn't there yet, taken without data, and noted when it's too late", async () => {
+    const a = await waiting([step({})]);
+    const runId = await run(a);
+    assert.equal((await send(own(runId), "")).status, 202);
+    assert.equal((await send(own(runId), "{oops")).status, 400);
+    assert.equal((await announced(answerScope(runId, "payment"))).length, 1);
+    await sql`update kairos.run set status = 'completed', finished_at = now() where id = ${runId}`;
+    assert.equal((await send(own(runId), { status: "late" })).status, 202);
+    assert.deepEqual(
+      (await stored(a.id)).map((r) => [r.result, r.contactId]),
+      [
+        ["early", null],
+        ["unreadable", null],
+        ["ended", "ct_x"],
+      ],
+    );
+    assert.equal((await announced(answerScope(runId, "payment"))).length, 1);
+  });
+
+  it("is refused on a made-up or changed link", async () => {
+    const a = await waiting([step({})]);
+    const runId = await run(a);
+    const mac = own(runId).split(".").at(-1);
+    for (const bad of [`${runId}.refund.${mac}`, `${runId}x.payment.${mac}`, "x", `${runId}.payment.`]) {
+      assert.equal((await send(`http://x/webhooks/answer/${bad}`, {})).status, 404, bad);
+      assert.equal((await send(`http://x/webhooks/answer/${bad}`, "", {}, "GET")).status, 404, bad);
+    }
+    assert.equal((await send(own("run_gone"), {})).status, 404);
+    assert.equal((await stored(a.id)).length, 0);
+  });
+
+  it("finds the customer by a value, also for a run on an older version", async () => {
+    const a = await waiting([step(byOrder)], [step({ ...byOrder, matchPath: "ref" })]);
+    const scope = (v: unknown) => () => matchScope(a.id, "payment", v);
+    const now = await run(a, scope("1001"));
+    const old = await run({ id: a.id, versionId: a.older }, scope("R-7"));
+    await run(a, scope("1002"));
+    const to = `${a.url}/payment`;
+    assert.equal((await send(to, "", {}, "GET")).status, 200);
+    const one = await send(to, { order: { id: 1001 }, status: "paid" });
+    const two = await send(to, { ref: "R-7", status: "paid" });
+    const none = await send(to, { order: { id: 9 }, status: "paid" });
+    const lost = await send(to, { status: "paid" });
+    const rows = await stored(a.id);
+    const of = (id: string) => rows.find((r) => r.id === id);
+    assert.deepEqual(
+      [one, two, none, lost].map((r) => [of(r.body.id)?.result, of(r.body.id)?.runId]),
+      [
+        ["answered", now],
+        ["answered", old],
+        ["early", null],
+        ["no_match", null],
+      ],
+    );
+  });
+
+  it("goes by the same rules as the automation's own link", async () => {
+    const a = await waiting([step(byOrder)]);
+    const to = `${a.url}/payment`;
+    await call("PATCH", `/${a.id}/webhook`, { header: { name: "X-Key", value: "a-long-secret" } });
+    assert.equal((await send(to, { order: { id: 1 } })).status, 401);
+    assert.equal((await send(to, { order: { id: 1 } }, { "x-key": "a-long-secret" })).status, 202);
+    assert.equal((await send(`${a.url}/Not-A-Name`, {})).status, 404);
+    assert.equal((await send(`http://x/webhooks/in/${"a".repeat(32)}/payment`, {})).status, 404);
+  });
+
+  it("shows a test in the step, apart from what starts the automation", async () => {
+    const { id, url } = await waiting([step({})]);
+    await send(`${url}/payment`, { status: "paid" });
+    await send(`${url}/refund`, { status: "back" });
+    await send(url, { phone: "0501234567" });
+    assert.deepEqual(
+      (await stored(id)).map((r) => [r.result, r.waitName]),
+      [
+        ["test", "payment"],
+        ["not_published", "refund"],
+        ["other_start", null],
+      ],
+    );
+    const latest = async (q = "") => (await call("GET", `/${id}/webhook/latest${q}`)).body.request?.data;
+    assert.deepEqual(await latest("?wait=payment"), { status: "paid" });
+    assert.deepEqual(await latest("?wait=refund"), { status: "back" });
+    assert.equal(await latest("?wait=other"), undefined);
+    assert.deepEqual(await latest(), { phone: "0501234567" });
+    const { requests } = (await call("GET", `/${id}/webhook/requests`)).body;
+    assert.equal(requests.at(-1).waitName, "payment");
   });
 });
 

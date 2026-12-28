@@ -43,6 +43,11 @@ export type WaitOptions = {
    * Events this run already used never count twice.
    */
   lookbackFrom?: string;
+  /**
+   * Look back to the start of the run. For events with a scope only this run waits on, or that say what
+   * they're about, where an early one is as good as one that comes while waiting.
+   */
+  sinceStart?: boolean;
 };
 
 export type WaitResult<P = Json> =

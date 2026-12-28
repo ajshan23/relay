@@ -4,6 +4,7 @@ import { apiOrigin, type CallApiConfig, callApiSchema } from "./api-call";
 import type { AutomationDefinition } from "./definition";
 import { dateOps, valueOps } from "./eval";
 import { type UtilityConfig, utilityConfigSchema, utilityDef } from "./utilities";
+import { type WaitWebhookConfig, waitWebhookSchema } from "./wait-webhook";
 
 /*
  * The step catalogue. Each step type has a versioned config schema, the handles (exits) it offers for a
@@ -462,6 +463,37 @@ export const nodeSpecs = {
       return `${c.method} ${new URL(origin).host}${path === "/" ? "" : path}`;
     },
   } satisfies NodeSpec<CallApiConfig>,
+
+  wait_webhook: {
+    type: "wait_webhook",
+    version: 1,
+    category: "connect",
+    label: "Wait for a webhook",
+    description: "Pause until your own system answers, like “payment received”.",
+    config: waitWebhookSchema as unknown as z.ZodType<WaitWebhookConfig>,
+    defaults: () => ({
+      by: "link",
+      matchPath: "",
+      matchValue: "",
+      timeoutMinutes: 1440,
+      saveAs: "answer_back",
+      pick: [],
+    }),
+    handles: () => [
+      { id: "arrived", label: "Arrived" },
+      { id: "none", label: "Nothing came" },
+    ],
+    summary: (c) => {
+      const m = c.timeoutMinutes;
+      const time =
+        m % 1440 === 0
+          ? `${m / 1440} day${m === 1440 ? "" : "s"}`
+          : m % 60 === 0
+            ? `${m / 60} hour${m === 60 ? "" : "s"}`
+            : `${m} minutes`;
+      return c.saveAs ? `${c.saveAs}, up to ${time}` : "Give it a name";
+    },
+  } satisfies NodeSpec<WaitWebhookConfig>,
 
   wait: {
     type: "wait",

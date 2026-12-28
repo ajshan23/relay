@@ -29,6 +29,7 @@ import type { EditorOptions } from "./queries";
 import { BranchForm, ConditionForm } from "./rules-editor";
 import { TextWithVariables } from "./text-with-variables";
 import { UtilityForm } from "./utility-form";
+import { WaitWebhookForm } from "./wait-webhook-form";
 import { meetingEventLabels, minutesLabel, triggerLabels } from "./words";
 
 /*
@@ -139,7 +140,24 @@ export function StepPanel(p: StepPanelProps) {
           ) : node?.type === "utility" ? (
             <UtilityForm config={config} set={set} def={p.def} options={p.options} />
           ) : node?.type === "call_api" ? (
-            <ApiForm config={config} set={set} def={p.def} options={p.options} readOnly={p.readOnly} />
+            <ApiForm
+              automationId={p.automationId}
+              config={config}
+              set={set}
+              def={p.def}
+              options={p.options}
+              readOnly={p.readOnly}
+            />
+          ) : node?.type === "wait_webhook" ? (
+            <WaitWebhookForm
+              key={node.id}
+              automationId={p.automationId}
+              config={config}
+              set={set}
+              def={p.def}
+              options={p.options}
+              readOnly={p.readOnly}
+            />
           ) : node?.type === "wait" ? (
             <WaitForm config={config as unknown as WaitConfig} onChange={p.onConfig} />
           ) : node?.type === "add_tag" || node?.type === "remove_tag" ? (

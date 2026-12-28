@@ -402,6 +402,8 @@ export type WebhookSample = { id: string; data: unknown; receivedAt: string };
 export type WebhookRequestRow = {
   id: string;
   result: WebhookResult;
+  /** The "Wait for a webhook" step it was for; null for data that starts the automation. */
+  waitName: string | null;
   runId: string | null;
   receivedAt: string;
   contact: { id: string; name: string | null; phone: string | null } | null;
@@ -424,15 +426,18 @@ export function useWebhookLink(id: string, enabled: boolean) {
   });
 }
 
-/** The newest request, with what was in it. Asked for often while someone listens for a test. */
-export function useWebhookSample(id: string, enabled: boolean, listening: boolean) {
+/**
+ * The newest request, with what was in it: for the start, or for the "Wait for a webhook" step called
+ * `wait`. Asked for often while someone listens for a test.
+ */
+export function useWebhookSample(id: string, enabled: boolean, listening: boolean, wait = "") {
   const branch = useBranchId();
   return useQuery({
-    queryKey: webhookKey(branch, id, "latest"),
+    queryKey: [...webhookKey(branch, id, "latest"), wait],
     queryFn: () =>
-      api<{ request: WebhookSample | null }>(inBranch(`/automations/${id}/webhook/latest`, branch)).then(
-        (r) => r.request,
-      ),
+      api<{ request: WebhookSample | null }>(
+        inBranch(`/automations/${id}/webhook/latest${wait ? `?wait=${wait}` : ""}`, branch),
+      ).then((r) => r.request),
     enabled: !!branch && enabled,
     refetchInterval: listening ? 1500 : false,
   });

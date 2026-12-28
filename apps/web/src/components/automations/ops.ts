@@ -24,6 +24,7 @@ const prefix: Partial<Record<NodeType, string>> = {
   branch: "split",
   utility: "calc",
   wait: "wait",
+  wait_webhook: "await",
   add_tag: "tag",
   remove_tag: "untag",
   set_field: "field",

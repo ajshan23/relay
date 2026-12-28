@@ -149,6 +149,8 @@ export const webhookRequest = pgTable(
     automationId: text("automation_id")
       .notNull()
       .references(() => automation.id, { onDelete: "cascade" }),
+    /** The "Wait for a webhook" step it was sent to; null for data that starts the automation. */
+    waitName: text("wait_name"),
     data: jsonb("data").$type<unknown>(),
     /** "id:<the sender's event id>" or "data:<sha256>", to notice the same event sent twice. */
     eventKey: text("event_key"),
