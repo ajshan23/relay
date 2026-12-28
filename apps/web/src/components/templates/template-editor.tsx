@@ -37,7 +37,7 @@ import { Skeleton } from "@relay/ui/ui/skeleton";
 import { Spinner } from "@relay/ui/ui/spinner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { type Problem, ProblemList, useProblems } from "./form-problems";
@@ -114,6 +114,11 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
   const existing = useTemplate(id);
   const library = useLibrary();
   const save = useSaveTemplate(id);
+  /** Saved, and on the way to the template's own page. */
+  const [leaving, startLeaving] = useTransition();
+  /** Set at the click itself: a second click can come before the button shows as busy. */
+  const sending = useRef(false);
+  const busy = save.isPending || leaving;
   const [confirm, confirmElement] = useConfirm();
 
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -343,7 +348,7 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
   }
 
   async function submit(publish: boolean) {
-    if (!draft) return;
+    if (!draft || busy || sending.current) return;
     if (publish && problems.length) {
       form.showAll();
       return;
@@ -353,13 +358,17 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
       form.show("name");
       return;
     }
+    sending.current = true;
     if (publish && published && limits.editNote) {
       const ok = await confirm({
         title: "Send the changes for review?",
         description: `${limits.editNote} Until it's approved again, the channel decides whether the earlier version can still be sent.`,
         confirmLabel: "Send for review",
       });
-      if (!ok) return;
+      if (!ok) {
+        sending.current = false;
+        return;
+      }
     }
     save.mutate(
       {
@@ -377,12 +386,13 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
               description: `This usually takes ${estimate ?? "a little while"}. You can keep working; we'll update it here.`,
             });
           else notify.success(publish ? "Template saved and ready" : "Draft saved");
-          router.replace(`/settings/templates/${t.id}${publish ? "?sent=1" : ""}`);
+          startLeaving(() => router.replace(`/settings/templates/${t.id}${publish ? "?sent=1" : ""}`));
         },
         onError: (err) => {
           if (err instanceof NotPublished) {
             notify.error("Saved as a draft, not sent yet", { description: err.message });
-            if (err.template && !id) router.replace(`/settings/templates/${err.template.id}`);
+            const made = err.template;
+            if (made && !id) startLeaving(() => router.replace(`/settings/templates/${made.id}`));
             return;
           }
           if (err instanceof ApiError && err.code === "name_taken") {
@@ -393,6 +403,9 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
           notify.error("Couldn't save it", {
             description: err instanceof ApiError ? err.message : "Check your connection.",
           });
+        },
+        onSettled: () => {
+          sending.current = false;
         },
       },
     );
@@ -906,12 +919,12 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
                 <Link href="/settings/templates">Cancel</Link>
               </Button>
               {!published ? (
-                <Button variant="outline" disabled={save.isPending} onClick={() => void submit(false)}>
+                <Button variant="outline" disabled={busy} onClick={() => void submit(false)}>
                   Save draft
                 </Button>
               ) : null}
-              <Button disabled={save.isPending} onClick={() => void submit(true)}>
-                {save.isPending ? <Spinner /> : <Icon name="send" />}
+              <Button disabled={busy} onClick={() => void submit(true)}>
+                {busy ? <Spinner /> : <Icon name="send" />}
                 {published
                   ? needsReview
                     ? "Save and send for review"

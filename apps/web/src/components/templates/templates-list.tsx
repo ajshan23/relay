@@ -17,9 +17,10 @@ import {
 } from "@relay/ui/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@relay/ui/ui/empty";
 import { Skeleton } from "@relay/ui/ui/skeleton";
+import { Spinner } from "@relay/ui/ui/spinner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { ApiError } from "@/lib/api";
 import { LibraryCards } from "./library";
 import { ChannelStatus, languages, previewLine } from "./parts";
@@ -59,6 +60,10 @@ export function TemplatesList() {
   const router = useRouter();
   const data = useTemplates();
   const actions = useTemplateActions();
+  /** A copy was made, and its page is opening. */
+  const [opening, startOpening] = useTransition();
+  /** Set at the click itself: a second click can come before the menu shows as busy. */
+  const copying = useRef(false);
   const [confirm, confirmElement] = useConfirm();
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
@@ -98,6 +103,27 @@ export function TemplatesList() {
     }
     return twice;
   }, [templates]);
+
+  /** The template being copied, until the copy's page is open. */
+  const copyingId = actions.duplicate.isPending || opening ? actions.duplicate.variables : null;
+
+  function onDuplicate(t: Template) {
+    if (copying.current || opening) return;
+    copying.current = true;
+    actions.duplicate.mutate(t.id, {
+      onSuccess: (r) => {
+        notify.success("Copy made", { description: `It's called “${r.template.name}”.` });
+        startOpening(() => router.push(`/settings/templates/${r.template.id}`));
+      },
+      onError: (err) =>
+        notify.error("Couldn't make a copy", {
+          description: err instanceof ApiError ? err.message : "Check your connection and try again.",
+        }),
+      onSettled: () => {
+        copying.current = false;
+      },
+    });
+  }
 
   async function onDelete(t: Template) {
     const ok = await confirm({
@@ -288,7 +314,7 @@ export function TemplatesList() {
                       aria-label={`More for ${t.name}`}
                       className="relative z-10"
                     >
-                      <Icon name="more" />
+                      {copyingId === t.id ? <Spinner aria-label="Making a copy" /> : <Icon name="more" />}
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
@@ -296,13 +322,7 @@ export function TemplatesList() {
                       <Icon name="edit" size="sm" />
                       Edit
                     </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        actions.duplicate.mutate(t.id, {
-                          onSuccess: (r) => router.push(`/settings/templates/${r.template.id}`),
-                        })
-                      }
-                    >
+                    <DropdownMenuItem disabled={!!copyingId} onSelect={() => onDuplicate(t)}>
                       <Icon name="copy" size="sm" />
                       Duplicate
                     </DropdownMenuItem>
