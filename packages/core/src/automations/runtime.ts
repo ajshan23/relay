@@ -103,6 +103,8 @@ export type InboundEventPayload = {
   location?: { latitude: number; longitude: number; name: string | null; address: string | null } | null;
   /** An email: whether the AI agent may answer it itself, or only write a draft (channels' agentMayAnswer). */
   email?: "answer" | "draft";
+  /** An email that starts a new thread, not a reply to one of ours or theirs. */
+  newTopic?: boolean;
 };
 
 /** The payload of a link.tapped event. */

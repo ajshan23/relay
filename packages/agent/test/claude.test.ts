@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
+import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 import type { AgentTool, RunContext } from "../src";
 import {
   anthropicKey,
+  ClaudeDeclined,
   costMicros,
   createClaudeCaller,
   createModelCaller,
   defaultChatModel,
   defaultClaudeModel,
+  fromClaudeMessages,
   modelFor,
   runTurn,
   toAnthropicMessages,
@@ -196,7 +199,7 @@ describe("Claude for chat replies", () => {
   });
 
   it("fails clearly without a key, and a refusal is an error (the chat goes to the team)", async () => {
-    const caller = createModelCaller({ OPENAI_API_KEY: "sk-test" });
+    const caller = createModelCaller({});
     await assert.rejects(
       caller({
         model: "claude-haiku-5-5",
@@ -216,5 +219,151 @@ describe("Claude for chat replies", () => {
       )({ model: "claude-haiku-5-5", system: "s", messages: [{ role: "user", content: "hi" }], tools: [] }),
       /declined/,
     );
+  });
+});
+
+describe("when Claude can't answer", () => {
+  const usage = { inputTokens: 1, cachedTokens: 0, outputTokens: 1 };
+  const answer = (model: string) => ({ text: "Hi", toolCalls: [], usage, model, latencyMs: 1, messages: [] });
+  const request = {
+    model: "claude-haiku-5-5",
+    system: "s",
+    messages: [{ role: "user", content: "hi" }],
+    tools: [],
+  };
+  /** A GPT that notes which model was asked for and what it was sent. */
+  const gpt = () => {
+    const asked: { model: string; prompt: unknown }[] = [];
+    const languageModel = (id: string) =>
+      new MockLanguageModelV4({
+        doGenerate: async (o: { prompt: unknown }) => {
+          asked.push({ model: id, prompt: o.prompt });
+          return {
+            content: [{ type: "text", text: "From GPT" }],
+            finishReason: { unified: "stop", raw: "stop" },
+            usage: {
+              inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 1, text: 1, reasoning: 0 },
+            },
+            warnings: [],
+          };
+        },
+      } as never) as never;
+    return { asked, languageModel };
+  };
+  const refused = () => new Anthropic.AuthenticationError(401, undefined, "invalid x-api-key", new Headers());
+
+  it("lets GPT write it, and leaves a refused key alone for a while", async () => {
+    const { asked, languageModel } = gpt();
+    let tries = 0;
+    const told: unknown[] = [];
+    const call = createModelCaller(
+      { OPENAI_API_KEY: "o", ANTHROPIC_API_KEY: "dead-key" },
+      {
+        languageModel,
+        claude: async () => {
+          tries++;
+          throw refused();
+        },
+        onFallback: (e) => told.push(e),
+      },
+    );
+    assert.equal((await call(request)).text, "From GPT");
+    assert.equal((await call(request)).text, "From GPT");
+    assert.deepEqual([tries, told.length], [1, 1]);
+    assert.deepEqual(
+      asked.map((a) => a.model),
+      ["gpt-5.4-mini", "gpt-5.4-mini"],
+    );
+  });
+
+  it("asks Claude again after a passing problem, and uses her when she's fine", async () => {
+    const { asked, languageModel } = gpt();
+    let tries = 0;
+    const call = createModelCaller(
+      { OPENAI_API_KEY: "o", ANTHROPIC_API_KEY: "good-key" },
+      {
+        languageModel,
+        claude: async (r) => {
+          if (++tries === 1) throw new Error("overloaded");
+          return answer(r.model);
+        },
+      },
+    );
+    assert.equal((await call(request)).text, "From GPT");
+    assert.equal((await call(request)).model, "claude-haiku-5-5");
+    assert.equal(asked.length, 1);
+  });
+
+  it("doesn't go round a refusal to answer, or hide the problem when there's no GPT", async () => {
+    const { languageModel, asked } = gpt();
+    const declines = createModelCaller(
+      { OPENAI_API_KEY: "o", ANTHROPIC_API_KEY: "k3" },
+      {
+        languageModel,
+        claude: async () => {
+          throw new ClaudeDeclined("no");
+        },
+      },
+    );
+    await assert.rejects(declines(request), ClaudeDeclined);
+    const alone = createModelCaller(
+      { ANTHROPIC_API_KEY: "k4" },
+      {
+        languageModel,
+        claude: async () => {
+          throw refused();
+        },
+      },
+    );
+    await assert.rejects(alone(request), /x-api-key/);
+    assert.equal(asked.length, 0);
+  });
+
+  it("carries a turn she started over to GPT, and back, with its tool calls", async () => {
+    const result = {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "t1",
+          toolName: "search",
+          output: { type: "json", value: { ok: 1 } },
+        },
+      ],
+    };
+    const hers = [
+      { role: "user", content: "hi" },
+      {
+        role: "assistant",
+        content: "",
+        _anthropic: [
+          { type: "thinking", thinking: "…", signature: "s" },
+          { type: "tool_use", id: "t1", name: "search", input: { query: "x" } },
+        ],
+      },
+      result,
+    ];
+    const forGpt = fromClaudeMessages(hers);
+    assert.deepEqual(forGpt[1], {
+      role: "assistant",
+      content: [{ type: "tool-call", toolCallId: "t1", toolName: "search", input: { query: "x" } }],
+    });
+    const { asked, languageModel } = gpt();
+    const call = createModelCaller(
+      { OPENAI_API_KEY: "o", ANTHROPIC_API_KEY: "k5" },
+      {
+        languageModel,
+        claude: async () => {
+          throw refused();
+        },
+      },
+    );
+    assert.equal((await call({ ...request, messages: hers })).text, "From GPT");
+    assert.match(JSON.stringify(asked[0]?.prompt), /tool-call.*tool-result/);
+    const back = toAnthropicMessages(forGpt);
+    assert.deepEqual(back[1]?.content, [
+      { type: "tool_use", id: "t1", name: "search", input: { query: "x" } },
+    ]);
   });
 });

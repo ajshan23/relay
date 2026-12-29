@@ -18,6 +18,7 @@ import { Label } from "@relay/ui/ui/label";
 import { Skeleton } from "@relay/ui/ui/skeleton";
 import { Switch } from "@relay/ui/ui/switch";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { NotificationsPrompt } from "@/components/notifications/controls";
 import { useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
 import { listTime, members, previewLine } from "./format";
@@ -143,6 +144,7 @@ export function ConversationList({ filter, selectedId, onSelect, onViewChange, o
           </p>
         ) : null}
       </header>
+      <NotificationsPrompt />
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-1.5">
         {list.isPending ? (

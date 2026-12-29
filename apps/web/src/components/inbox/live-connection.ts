@@ -17,6 +17,7 @@ const types = [
   "conversation.updated",
   "message.updated",
   "conversation.read",
+  "team.needed",
   "template.updated",
   "mention",
   "call.updated",

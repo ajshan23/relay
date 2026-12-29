@@ -471,7 +471,7 @@ function EmailAgentChoice({
     {
       value: "answer",
       label: "Answer",
-      hint: `${name} answers emails by itself, and hands over when it isn't sure. It writes a draft instead when the sender can't be confirmed, or your team is already in the conversation.`,
+      hint: `${name} answers emails by itself, and hands over when it isn't sure. It writes a draft instead when the sender can't be confirmed, or your team is already writing with them.`,
     },
   ];
   return (

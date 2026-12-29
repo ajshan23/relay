@@ -832,9 +832,23 @@ function createRun(
         heard = true;
         await hooks.onInbound(tx, {
           ...inboundPayload(account, conversation, id, event, sentAt),
-          ...(mayAnswer ? { email: mayAnswer } : {}),
+          ...(mayAnswer && event.kind === "message.received" && event.content.type === "email"
+            ? { email: mayAnswer, newTopic: !event.content.inReplyTo && !event.content.references.length }
+            : {}),
         });
       }
+
+      // Automations and agents don't answer group chats, so a message there is always the team's.
+      if (event.conversation.kind === "group" && !isReaction)
+        changed.push({
+          organizationId: account.organizationId,
+          event: {
+            type: "team.needed",
+            conversationId: conversation.id,
+            branchId: conversation.branchId,
+            messageId: id,
+          },
+        });
 
       if (emailFiles.length) {
         const rows = emailFiles.map((f) => ({

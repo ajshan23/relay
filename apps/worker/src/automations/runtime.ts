@@ -248,9 +248,24 @@ export function createAutomations({
             ? routeMeeting(input)
             : input.kind === "webhook"
               ? routeWebhook(input)
-              : route(input),
+              : route(input).then(async (outcome) => {
+                  if (isForTeam(outcome)) await tellTeam(input.event);
+                  return outcome;
+                }),
       ),
   );
+
+  /** Nothing answers this message by itself, so it's the team's: no automation took it, and no agent. */
+  const isForTeam = (o: Record<string, unknown>) =>
+    (o.action === "none" && o.reason !== "opt_out") || o.action === "skipped" || o.action === "ai_drafting";
+
+  const tellTeam = (ev: InboundEventPayload) =>
+    publishInboxEvent(redis, ev.organizationId, {
+      type: "team.needed",
+      conversationId: ev.conversationId,
+      branchId: ev.branchId,
+      messageId: ev.messageId,
+    });
 
   /** A team member tagged a contact: start each live automation on that tag, in the contact's chat on its number. */
   async function routeTag(t: Extract<RouterInput, { kind: "tag" }>) {

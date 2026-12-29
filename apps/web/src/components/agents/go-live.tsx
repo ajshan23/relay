@@ -124,8 +124,9 @@ export function GoLiveView({ agent, overview }: { agent: Agent; overview: Agents
         <Panel className="flex flex-wrap items-center gap-3 border-warning bg-warning-soft">
           <Icon name="warning" className="text-warning" />
           <p className="min-w-0 flex-1 text-[13px]">
-            <span className="font-medium">{agent.name} doesn't answer new chats.</span> She only takes chats
-            an automation hands to her. If you have no such automation, she answers no one.
+            <span className="font-medium">{agent.name} doesn't answer new chats.</span> On WhatsApp and
+            website chat, she only takes chats an automation hands to her. Email inboxes have their own
+            setting in Settings → Channels.
           </p>
           {canManage && !unclaimedBy ? (
             <Button

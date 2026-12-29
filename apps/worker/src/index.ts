@@ -101,6 +101,9 @@ const automationOutbox = new Queue(queues.outbox, { connection });
 const automationSignals = new Queue(queues.signals, { connection });
 /* Google Calendars for bookings (null without Google or the encryption key: Relay's own book only). */
 const bookingCalendar = calendarDepsFrom(config);
+/** GPT wrote a reply Claude should have: worth knowing, since an expired key looks like nothing's wrong. */
+const claudeFailed = (err: unknown) => reportError(err, { area: "ai agent", group: "claude didn't answer" });
+
 const automations = createAutomations({
   db,
   redis: connection,
@@ -119,7 +122,7 @@ const automations = createAutomations({
     : null,
   ai: aiConfigured(config)
     ? {
-        callModel: createModelCaller(config),
+        callModel: createModelCaller(config, { onFallback: claudeFailed }),
         embed: createEmbedder(config),
         embedCatalog: createEmbedder(config, { dimensions: catalogEmbeddingDimensions }),
         hearVoiceNotes: createVoiceListener({
@@ -188,20 +191,20 @@ watchJobs(knowledge, {
 const askAgent = aiConfigured(config)
   ? createQuestionAsker({
       db: background,
-      callModel: createModelCaller(config),
+      callModel: createModelCaller(config, { onFallback: claudeFailed }),
       embed: createEmbedder(config),
     })
   : null;
 const learnBusiness = createLearnProcessor({
   db: background,
-  callModel: aiConfigured(config) ? createModelCaller(config) : null,
+  callModel: aiConfigured(config) ? createModelCaller(config, { onFallback: claudeFailed }) : null,
   models: learnModels(process.env),
   index: indexKnowledge,
   ask: askAgent,
 });
 const learnFromChats = createChatLessonProcessor({
   db: background,
-  callModel: aiConfigured(config) ? createModelCaller(config) : null,
+  callModel: aiConfigured(config) ? createModelCaller(config, { onFallback: claudeFailed }) : null,
   models: learnModels(process.env),
   embed: aiConfigured(config) ? createEmbedder(config, { dimensions: lessonDimensions }) : null,
   ask: askAgent,
@@ -567,7 +570,7 @@ const callFiles = createCallFiles({
   db: background,
   redis: connection,
   mediaQueue,
-  callModel: anthropicKey(config) ? createModelCaller(config) : null,
+  callModel: anthropicKey(config) ? createModelCaller(config, { onFallback: claudeFailed }) : null,
   model: modelFor("fast", process.env, "claude"),
   monthlyCredits: defaultMonthlyCredits,
 });

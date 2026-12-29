@@ -8,8 +8,15 @@ import {
   type ToolSet,
   tool,
 } from "ai";
-import { createClaudeCaller, isClaudeModel } from "./claude";
-import { cloudflareCostMicros, costMicros, embeddingModel } from "./models";
+import {
+  anthropicKey,
+  ClaudeDeclined,
+  createClaudeCaller,
+  fromClaudeMessages,
+  isClaudeModel,
+  keyRefused,
+} from "./claude";
+import { cloudflareCostMicros, costMicros, embeddingModel, modelFor } from "./models";
 import type { AgentTool, ModelCaller, ModelResponse, Usage } from "./types";
 
 /*
@@ -50,13 +57,54 @@ function toolSet(tools: AgentTool<unknown>[]): ToolSet {
   );
 }
 
+/** Claude keys that were refused, and until when they aren't tried again. */
+const refusedUntil = new Map<string, number>();
+const REFUSED_FOR_MS = 5 * 60_000;
+
+/**
+ * Claude models go to Claude; when it can't answer (its key was refused, it's down or too slow), GPT
+ * writes that reply instead, so a customer never waits because of one provider.
+ */
 export function createModelCaller(
   env: ProviderEnv = process.env,
-  opts: { cacheKey?: string; languageModel?: (id: string) => LanguageModel } = {},
+  opts: {
+    cacheKey?: string;
+    /** Tests: the GPT model and the Claude caller to use. */
+    languageModel?: (id: string) => LanguageModel;
+    claude?: ModelCaller;
+    /** Told when GPT had to step in for Claude, once per refused key and time. */
+    onFallback?: (err: unknown) => void;
+  } = {},
 ): ModelCaller {
-  const claude = createClaudeCaller(env);
+  const claude = opts.claude ?? (opts.languageModel ? null : createClaudeCaller(env));
+  const gpt = createGptCaller(env, opts);
   return async (request) => {
-    if (isClaudeModel(request.model) && !opts.languageModel) return claude(request);
+    if (!claude || !isClaudeModel(request.model)) return gpt(request);
+    const key = anthropicKey(env) ?? "";
+    const instead = () =>
+      gpt({
+        ...request,
+        model: modelFor("fast", env as Record<string, string | undefined>),
+        messages: fromClaudeMessages(request.messages),
+      });
+    if ((refusedUntil.get(key) ?? 0) > Date.now()) return instead();
+    try {
+      return await claude(request);
+    } catch (err) {
+      if (err instanceof ClaudeDeclined || !env.OPENAI_API_KEY) throw err;
+      if (keyRefused(err)) refusedUntil.set(key, Date.now() + REFUSED_FOR_MS);
+      console.warn("[ai] Claude didn't answer, so GPT does:", (err as Error).message);
+      opts.onFallback?.(err);
+      return instead();
+    }
+  };
+}
+
+function createGptCaller(
+  env: ProviderEnv,
+  opts: { cacheKey?: string; languageModel?: (id: string) => LanguageModel },
+): ModelCaller {
+  return async (request) => {
     const model = opts.languageModel ? opts.languageModel(request.model) : openaiProvider(env)(request.model);
     const started = Date.now();
     const result = await generateText({

@@ -461,7 +461,6 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     ev: InboundEventPayload,
   ) {
     if (ev.email !== "answer") return "sender_not_checked";
-    if (conv.assignedUserId) return "chat_assigned";
     const m = schema.message;
     const ours = await db
       .select({ by: m.senderType, at: m.sentAt })
@@ -476,13 +475,31 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       )
       .orderBy(desc(m.sentAt))
       .limit(agentLimits.emailsPerDay);
-    // Someone on the team is writing with this person: it's their thread.
-    if (ours[0]?.by === "user") return "team_in_thread";
-    // Two automatic systems answering each other, or someone trying her out: a person has to look.
     const dayAgo = Date.now() - 24 * 3_600_000;
+    if (ev.newTopic) {
+      // A fresh email about something new, maybe months later: only somebody writing with them now keeps it.
+      if (ours.some((x) => x.by === "user" && x.at.getTime() > dayAgo)) return "team_in_thread";
+    } else {
+      // A reply goes to whoever wrote last: a person on the team keeps their thread, she keeps hers.
+      if (ours[0]?.by === "user") return "team_in_thread";
+      if (conv.assignedUserId && (ours[0]?.by !== "ai_agent" || (await lastHandedOver(conv.id))))
+        return "chat_assigned";
+    }
+    // Two automatic systems answering each other, or someone trying her out: a person has to look.
     if (ours.filter((x) => x.by === "ai_agent" && x.at.getTime() > dayAgo).length >= agentLimits.emailsPerDay)
       return "many_in_a_day";
     return whyNotTake(agent, conv.id, conv.contactId);
+  }
+
+  /** Her last run in this chat gave it to a person. */
+  async function lastHandedOver(conversationId: string) {
+    const [last] = await kairos.listRuns({
+      workflow: agentWorkflow.name,
+      labels: { conversationId },
+      withoutLabels: ["test", "draft"],
+      limit: 1,
+    });
+    return (last?.output as { ended?: Ended } | null)?.ended === "handoff";
   }
 
   /** The sender is itself an inbox in Relay (this business's or another's): two agents would never stop. */
@@ -1884,8 +1901,22 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
   /** Email: one turn whose words are kept on the customer's email, for the team to check and send. */
   async function writeDraft(ctx: WorkflowContext, input: AgentRunInput, agent: LoadedAgent) {
     const outcome = await oneTurn(ctx, input, agent, 1);
-    // No credits or the AI failed: there is nothing to offer, and nobody was promised anything.
-    if (outcome.kind === "handoff" && couldNotAnswer.has(outcome.reason)) return;
+    // Nothing was promised to the customer, but the team would otherwise wait for a draft that isn't coming.
+    if (outcome.kind === "handoff" && couldNotAnswer.has(outcome.reason)) {
+      const why =
+        outcome.reason === "AI credits used up"
+          ? "this month's AI credits are used up"
+          : "the AI didn't answer";
+      await ctx.step("no draft", () =>
+        addNote(
+          input,
+          agent,
+          `${ctx.runId}:nodraft`,
+          `${agent.name} couldn't write a reply to this email: ${why}.`,
+        ),
+      );
+      return;
+    }
     const { text, note } = draftOf(outcome, agent.name);
     const messageId = input.trigger?.messageId;
     if (!text || outcome.kind === "close" || !messageId) return;
@@ -2286,7 +2317,14 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       })
       .where(eq(schema.conversation.id, input.conversationId))
       .returning();
-    if (c) await announce(c);
+    if (!c) return;
+    await announce(c);
+    await publishInboxEvent(d.redis, c.organizationId, {
+      type: "team.needed",
+      conversationId: c.id,
+      branchId: c.branchId,
+      messageId: null,
+    });
   }
 
   async function closeChat(

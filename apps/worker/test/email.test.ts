@@ -32,9 +32,11 @@ const registry = createChannelRegistry({
 });
 /** What the AI agent was told about each email, by its text. */
 const heard = new Map<string, string | undefined>();
+const topics = new Map<string, boolean | undefined>();
 const { ingest } = createIngest(db, registry, {
   onInbound: async (_tx, ev) => {
     heard.set(ev.text, ev.email);
+    topics.set(ev.text, ev.newTopic);
   },
 });
 
@@ -321,6 +323,13 @@ describe("email channel", () => {
         ["Receipt", undefined],
       ],
     );
+    await receive(
+      mail(`v7${T}`, "Re: Checked", people, `In-Reply-To: <ours${T}@x>\r\n`),
+      `t/${T}-v7.eml`,
+      INBOX,
+      { dmarcVerdict: pass },
+    );
+    assert.deepEqual([topics.get("Checked\nHello"), topics.get("Re: Checked\nHello")], [true, false]);
   });
 });
 

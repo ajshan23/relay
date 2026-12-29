@@ -46,6 +46,9 @@ function keyOf(event: InboxEvent): string {
       return `r:${event.conversationId}:${event.userId}`;
     case "presence":
       return `p:${event.conversationId}:${event.userId}`;
+    // Several messages in a moment make one notification: the newest.
+    case "team.needed":
+      return `w:${event.conversationId}`;
     case "mention":
       return `n:${event.messageId}:${event.userId}`;
     // Every step of a call counts: ringing, picked up, ended.

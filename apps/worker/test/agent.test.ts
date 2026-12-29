@@ -115,6 +115,7 @@ let slowStarted: () => void = () => {};
 /** A pretend model that reacts to what the customer said. */
 const brain: ModelCaller = async (req) => {
   calls.push(req);
+  if (lastCustomerTexts(req.messages).join(" ").includes("break the ai")) throw new Error("both are down");
   if (lastCustomerTexts(req.messages).join(" ").includes("think slowly")) {
     slowStarted();
     await new Promise((res) => setTimeout(res, 2500));
@@ -267,9 +268,17 @@ const brain: ModelCaller = async (req) => {
   return r({ text: `You said: ${said.join(" / ")}` });
 };
 
+/** The "somebody should look" updates open browsers got. */
+const told: { conversationId: string; messageId: string | null }[] = [];
 const automations = createAutomations({
   db,
-  redis: { publish: async () => 0 },
+  redis: {
+    publish: async (_channel: string, text: string) => {
+      const e = JSON.parse(text);
+      if (e.type === "team.needed") told.push({ conversationId: e.conversationId, messageId: e.messageId });
+      return 0;
+    },
+  },
   outbox: outbox as never,
   outboxJobOptions: {},
   databaseUrl: URL,
@@ -1917,6 +1926,23 @@ describe("Mira in the chat on a business's website", () => {
   });
 });
 
+describe("telling the team", () => {
+  const about = (conversationId: string) =>
+    told.filter((t) => t.conversationId === conversationId).map((t) => t.messageId);
+  it("says when a message is the team's, or she hands over, and not while she's answering", async () => {
+    const hers = await newChat();
+    await customerSays(hers, "What are your timings?");
+    await until("the answer", async () => ((await agentMessages(hers.conversationId)).length ? true : null));
+    assert.deepEqual(about(hers.conversationId), []);
+    await customerSays(hers, "I want to talk to a person");
+    await until("the hand-over", async () => (about(hers.conversationId).length ? true : null));
+    assert.deepEqual(about(hers.conversationId), [null]);
+    await customerSays(hers, "hello?");
+    await until("the next message", async () => (about(hers.conversationId).length > 1 ? true : null));
+    assert.deepEqual(about(hers.conversationId), [null, `msg_${T}_${msgSeq}`]);
+  });
+});
+
 describe("Mira on email", () => {
   const inbox = `ch_m${T}`;
   const setMode = (emailAgent: "off" | "draft" | "answer") =>
@@ -1939,6 +1965,7 @@ describe("Mira on email", () => {
     text: string,
     may: "answer" | "draft" = "answer",
     subject = "A question",
+    newTopic = false,
   ) {
     const messageId = `msg_${T}_${++msgSeq}`;
     await db.transaction(async (tx) => {
@@ -1974,6 +2001,7 @@ describe("Mira on email", () => {
         adId: null,
         optOut: null,
         email: may,
+        newTopic,
       });
     });
     return messageId;
@@ -2088,6 +2116,61 @@ describe("Mira on email", () => {
     const b = await emails(theirs, "What are your opening hours?");
     assert.ok((await drafted(b)).text);
     assert.equal((await sent(theirs.conversationId)).length, 1, "only what the team sent");
+  });
+
+  it("answers a new topic in an old assigned chat, and keeps that thread afterwards", async () => {
+    await setMode("answer");
+    const [person] = await db.select({ id: schema.user.id }).from(schema.user).limit(1);
+    assert.ok(person, "any person will do");
+    const teamWrote = (chat: { conversationId: string }, hoursAgo: number) =>
+      db.insert(schema.message).values({
+        id: `msg_${T}_${++msgSeq}`,
+        organizationId: ids.org,
+        conversationId: chat.conversationId,
+        channelAccountId: inbox,
+        direction: "outbound",
+        senderType: "user",
+        type: "email",
+        content: { type: "email", subject: "Hello", text: "Hi Asha" },
+        status: "delivered",
+        sentAt: new Date(Date.now() - hoursAgo * 3_600_000),
+      });
+    const assign = (chat: { conversationId: string }) =>
+      db
+        .update(schema.conversation)
+        .set({ assignedUserId: person.id })
+        .where(eq(schema.conversation.id, chat.conversationId));
+
+    const old = await emailChat();
+    await teamWrote(old, 24 * 21);
+    await assign(old);
+    await emails(old, "What are your opening hours?", "answer", "Hours", true);
+    await settled(old.conversationId);
+    assert.equal((await sent(old.conversationId)).length, 2, "she answered");
+    await emails(old, "And on Sunday?", "answer", "Re: Hours");
+    await settled(old.conversationId);
+    assert.equal((await sent(old.conversationId)).length, 3, "and their reply to her");
+
+    const busy = await emailChat();
+    await teamWrote(busy, 2);
+    await assign(busy);
+    assert.ok((await drafted(await emails(busy, "One more thing", "answer", "New", true))).text);
+    assert.equal((await sent(busy.conversationId)).length, 1, "somebody is writing with them today");
+  });
+
+  it("tells the team when it couldn't write a draft", async () => {
+    await setMode("draft");
+    const chat = await emailChat();
+    const id = await emails(chat, "please break the ai");
+    await settled(chat.conversationId);
+    assert.equal(await draftOn(id), undefined);
+    const [note] = await db
+      .select({ content: schema.message.content })
+      .from(schema.message)
+      .where(
+        sql`${schema.message.conversationId} = ${chat.conversationId} and ${schema.message.type} = 'note'`,
+      );
+    assert.match(textOf(note as never), /couldn't write a reply to this email: the AI didn't answer/);
   });
 
   it("in Draft only, writes the reply on their email and sends nothing", async () => {

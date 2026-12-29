@@ -33,7 +33,7 @@ export function toAnthropicMessages(messages: unknown[]): Out[] {
     else if (m.role === "assistant") {
       if (m._anthropic)
         out.push({ role: "assistant", content: m._anthropic as Anthropic.ContentBlockParam[] });
-      else out.push({ role: "assistant", content: textOf(m.content) || "…" });
+      else out.push({ role: "assistant", content: toolUses(m.content) ?? (textOf(m.content) || "…") });
     } else if (m.role === "tool") {
       out.push({
         role: "user",
@@ -58,6 +58,26 @@ export function toAnthropicMessages(messages: unknown[]): Out[] {
   return out;
 }
 
+/** A reply GPT wrote earlier in this turn that called a tool: the call has to be there for its result. */
+function toolUses(content: unknown): Anthropic.ContentBlockParam[] | null {
+  if (!Array.isArray(content)) return null;
+  const parts = content as {
+    type?: string;
+    text?: string;
+    toolCallId?: string;
+    toolName?: string;
+    input?: unknown;
+  }[];
+  if (!parts.some((p) => p?.type === "tool-call")) return null;
+  return parts.flatMap((p): Anthropic.ContentBlockParam[] =>
+    p.type === "text" && p.text
+      ? [{ type: "text", text: p.text }]
+      : p.type === "tool-call"
+        ? [{ type: "tool_use", id: p.toolCallId ?? "", name: p.toolName ?? "", input: p.input ?? {} }]
+        : [],
+  );
+}
+
 function textOf(content: unknown): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content))
@@ -75,6 +95,31 @@ function toolDefinitions(tools: AgentTool<unknown>[]): Anthropic.Tool[] {
   });
 }
 
+/** Claude read the chat and chose not to answer. Another model isn't asked instead. */
+export class ClaudeDeclined extends Error {}
+
+/** Its key was refused: asking again before somebody changes the key is pointless. */
+export const keyRefused = (err: unknown) =>
+  err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError;
+
+/**
+ * A turn Claude started, in the shape GPT takes: her tool calls are in Claude's own blocks, and a tool's
+ * result means nothing to another model without the call before it.
+ */
+export function fromClaudeMessages(messages: unknown[]): unknown[] {
+  return (messages as AnyMessage[]).map((m) => {
+    if (!m._anthropic) return m;
+    const content = (m._anthropic as Anthropic.ContentBlock[]).flatMap((b): unknown[] =>
+      b.type === "text" && b.text
+        ? [{ type: "text", text: b.text }]
+        : b.type === "tool_use"
+          ? [{ type: "tool-call", toolCallId: b.id, toolName: b.name, input: b.input }]
+          : [],
+    );
+    return { role: m.role, content: content.length ? content : textOf(m.content) || "…" };
+  });
+}
+
 /** Calls a Claude model. Effort low, like GPT's low reasoning effort: Mira answers chats, not puzzles. */
 export function createClaudeCaller(env: ClaudeEnv, opts: { client?: Anthropic } = {}): ModelCaller {
   let client = opts.client ?? null;
@@ -85,18 +130,23 @@ export function createClaudeCaller(env: ClaudeEnv, opts: { client?: Anthropic } 
       client = new Anthropic({ apiKey, maxRetries: 2 });
     }
     const started = Date.now();
-    const res = await client.messages.create({
-      model: request.model,
-      max_tokens: request.maxTokens ?? 4000,
-      output_config: { effort: "low" },
-      // Cached: the system prompt (and the tools before it) are the same on every call for an agent.
-      system: [{ type: "text", text: request.system, cache_control: { type: "ephemeral" } }],
-      tools: toolDefinitions(request.tools),
-      tool_choice: { type: "auto", disable_parallel_tool_use: true },
-      messages: toAnthropicMessages(request.messages),
-    });
+    const res = await client.messages.create(
+      {
+        model: request.model,
+        max_tokens: request.maxTokens ?? 4000,
+        output_config: { effort: "low" },
+        // Cached: the system prompt (and the tools before it) are the same on every call for an agent.
+        system: [{ type: "text", text: request.system, cache_control: { type: "ephemeral" } }],
+        tools: toolDefinitions(request.tools),
+        tool_choice: { type: "auto", disable_parallel_tool_use: true },
+        messages: toAnthropicMessages(request.messages),
+      },
+      // Somebody is waiting for a chat reply, and GPT can still write it: don't hang on a slow answer.
+      // Long reading jobs set maxTokens and may take their time.
+      request.maxTokens ? {} : { timeout: 40_000, maxRetries: 1 },
+    );
     if (res.stop_reason === "refusal")
-      throw new Error(`Claude declined to answer (${res.stop_details?.category ?? "safety"})`);
+      throw new ClaudeDeclined(`Claude declined to answer (${res.stop_details?.category ?? "safety"})`);
     const text = res.content
       .filter((b): b is Anthropic.TextBlock => b.type === "text")
       .map((b) => b.text)

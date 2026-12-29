@@ -125,6 +125,8 @@ export function mayHear(a: Access, event: InboxEvent, info: ChatInfo | null): bo
   if (event.type === "presence" && event.userId === a.userId) return false;
   // Only chats they may see: their branches and numbers, and (by role) only their own or unassigned.
   if (!info || info.orgId !== a.orgId || !canSeeChat(a, info)) return false;
+  // Somebody's chat is theirs to answer, so only they get a notification about it.
+  if (event.type === "team.needed") return !info.assignedUserId || info.assignedUserId === a.userId;
   // A call rings for whoever may answer it: they see the chat and may reply on that number.
   if (event.type === "call.updated")
     return can(a, "chats.reply", { branchId: info.branchId, channelId: info.channelId });

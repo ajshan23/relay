@@ -34,6 +34,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useState, useSyncExternalStore } from "react";
 import { ContactsNav } from "@/components/contacts/contacts-nav";
 import { InboxNav } from "@/components/inbox/inbox-nav";
+import { NotificationsMenuItems } from "@/components/notifications/controls";
 import { BranchLogo } from "@/components/settings/branch-logo";
 import { signOut } from "@/lib/auth-client";
 import { useMe } from "@/lib/me";
@@ -184,6 +185,7 @@ function AccountMenu({ side, showName }: { side: "top" | "right"; showName: bool
             <DropdownMenuSeparator />
           </>
         ) : null}
+        <NotificationsMenuItems />
         <DropdownMenuItem asChild>
           <Link href="/settings/branches">
             <Settings className="size-3.5" />

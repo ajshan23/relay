@@ -124,6 +124,17 @@ export type InboxEvent =
       /** Only its ticks moved, to this: the browser changes them on screen without asking again. */
       tick?: MessageTick;
     }
+  /**
+   * The team has something to look at: a customer wrote and nobody but the team will answer, or the AI
+   * agent handed the chat over. For browser notifications; the browser asks for the words itself.
+   */
+  | {
+      type: "team.needed";
+      conversationId: string;
+      branchId: string | null;
+      /** The customer's message; null for a hand-over. */
+      messageId: string | null;
+    }
   /** One person read a conversation. Only that person's unread count changes. */
   | { type: "conversation.read"; conversationId: string; branchId: string | null; userId: string }
   /** A teammate opened, is typing in, or left a conversation. Only shown inside Relay. */
