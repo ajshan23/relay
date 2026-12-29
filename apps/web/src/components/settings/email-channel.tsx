@@ -7,9 +7,12 @@ import { Tag } from "@relay/ui/components/tag";
 import { TextInput } from "@relay/ui/components/text-input";
 import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
+import { RadioGroup, RadioGroupItem } from "@relay/ui/ui/radio-group";
 import { Textarea } from "@relay/ui/ui/textarea";
 import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useAgents } from "@/components/agents/queries";
 import { keys } from "@/components/inbox/queries";
 import type { ChannelSummary } from "@/components/inbox/types";
 import { useBranch } from "@/components/shell/branch-context";
@@ -48,6 +51,8 @@ export function emailFacts(ch: ChannelSummary): string[] {
   if (!m.firstReceivedAt) facts.push("Waiting for the first email");
   if (m.fromAddress && m.domainStatus !== "verified")
     facts.push("Replies from the Relay address until DNS checks out");
+  if (ch.settings?.emailAgent === "draft") facts.push("Your AI agent drafts replies");
+  if (ch.settings?.emailAgent === "answer") facts.push("Your AI agent answers");
   return facts;
 }
 
@@ -192,6 +197,7 @@ export function EmailSettingsDialog({
   const [fromName, setFromName] = useState("");
   const [fromAddress, setFromAddress] = useState("");
   const [signature, setSignature] = useState("");
+  const [emailAgent, setEmailAgent] = useState<EmailAgentMode>("off");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"save" | "check" | null>(null);
 
@@ -201,6 +207,7 @@ export function EmailSettingsDialog({
     setFromName(meta.fromName ?? channel.displayName);
     setFromAddress(meta.fromAddress ?? "");
     setSignature(meta.signature ?? "");
+    setEmailAgent(channel.settings?.emailAgent ?? "off");
     setError(null);
   }, [channel]);
 
@@ -217,7 +224,12 @@ export function EmailSettingsDialog({
     try {
       const res = await api<{ channel: ChannelSummary }>(`/channels/email/${channel.id}`, {
         method: "PATCH",
-        json: { fromName, fromAddress: fromAddress.trim() || null, signature: signature.trim() || null },
+        json: {
+          fromName,
+          fromAddress: fromAddress.trim() || null,
+          signature: signature.trim() || null,
+          emailAgent,
+        },
       });
       update(res.channel);
       notify.success("Saved", { description: res.channel.displayName });
@@ -416,8 +428,94 @@ export function EmailSettingsDialog({
             />
           </Field>
         </section>
+
+        <EmailAgentChoice value={emailAgent} onChange={setEmailAgent} disabled={!canManage} />
       </div>
     </Modal>
+  );
+}
+
+type EmailAgentMode = NonNullable<NonNullable<ChannelSummary["settings"]>["emailAgent"]>;
+
+/** What the branch's AI agent does with emails to this inbox, and what's missing before it works. */
+function EmailAgentChoice({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: EmailAgentMode;
+  onChange: (value: EmailAgentMode) => void;
+  disabled: boolean;
+}) {
+  const agents = useAgents();
+  const list = agents.data?.agents ?? [];
+  const live = list.find((a) => a.status === "live");
+  const agent = live ?? list.find((a) => a.status !== "paused") ?? list[0];
+  const name = agent?.name ?? "Your AI agent";
+  const missing = !agents.data
+    ? null
+    : !agent
+      ? "This branch has no AI agent yet, so nothing is written until you create one."
+      : value === "answer" && !live
+        ? `${name} isn't live, so emails aren't answered or drafted until you put it live.`
+        : value === "draft" && agent.status === "paused"
+          ? `${name} is paused, so no replies are drafted until you start it again.`
+          : null;
+  const options: { value: EmailAgentMode; label: string; hint: string }[] = [
+    { value: "off", label: "Off", hint: "Your team writes every reply." },
+    {
+      value: "draft",
+      label: "Draft only",
+      hint: `${name} writes a reply to each new email. A person checks it and sends it.`,
+    },
+    {
+      value: "answer",
+      label: "Answer",
+      hint: `${name} answers emails by itself, and hands over when it isn't sure. It writes a draft instead when the sender can't be confirmed, or your team is already in the conversation.`,
+    },
+  ];
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h3 className="font-medium">4. AI agent</h3>
+        <p className="text-muted-foreground">
+          What {name} does with new emails. Out-of-office replies, newsletters and no-reply addresses are
+          always left alone.
+        </p>
+      </div>
+      <RadioGroup
+        value={value}
+        onValueChange={(v) => onChange(v as EmailAgentMode)}
+        disabled={disabled}
+        aria-label="What the AI agent does with emails"
+      >
+        {options.map((o) => (
+          <div key={o.value} className="flex items-start gap-3">
+            <RadioGroupItem id={`email-agent-${o.value}`} value={o.value} className="mt-0.5" />
+            <div className="flex flex-col gap-0.5">
+              <label htmlFor={`email-agent-${o.value}`} className="text-sm font-medium">
+                {o.label}
+              </label>
+              <p className="text-[13px] text-muted-foreground">{o.hint}</p>
+            </div>
+          </div>
+        ))}
+      </RadioGroup>
+      {value !== "off" && missing ? (
+        <p className="flex items-start gap-2 rounded-md bg-warning-soft px-3 py-2 text-[13px] text-warning">
+          <Icon name="alert" size="sm" className="mt-px shrink-0" />
+          <span>
+            {missing}{" "}
+            <Link href="/agents" className="font-medium underline underline-offset-2">
+              Open AI agent
+            </Link>
+          </span>
+        </p>
+      ) : null}
+      {value !== "off" ? (
+        <p className="text-xs text-muted-foreground">Each reply or draft uses 1 AI credit.</p>
+      ) : null}
+    </section>
   );
 }
 

@@ -1,5 +1,6 @@
 import { type EmailProviderMeta, emailDomain, inboundLocalPart, normalizeEmail } from "@relay/channels";
 import { encryptSecret, newId } from "@relay/core";
+import { emailAgentModes } from "@relay/core/agents";
 import { and, eq, schema, sql } from "@relay/db";
 import { reportError } from "@relay/errors";
 import { Hono } from "hono";
@@ -30,6 +31,8 @@ const patchBody = z.object({
   fromName: z.string().trim().min(1).max(80).optional(),
   fromAddress: z.string().trim().max(254).nullable().optional(),
   signature: z.string().max(2000).nullable().optional(),
+  /** What the AI agent does with emails to this inbox. */
+  emailAgent: z.enum(emailAgentModes).optional(),
 });
 
 /** Free mailboxes can't be verified as a domain: their emails would land in spam or be refused. */
@@ -180,6 +183,9 @@ export function emailChannelRoutes(ctx: AppContext) {
         providerMeta: meta,
         displayName: meta.fromName ?? account.displayName,
         displayPhone: meta.fromAddress ?? null,
+        ...(body.emailAgent
+          ? { settings: sql`${ca.settings} || ${JSON.stringify({ emailAgent: body.emailAgent })}::jsonb` }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(ca.id, account.id))

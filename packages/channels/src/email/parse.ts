@@ -9,6 +9,7 @@ import type {
 } from "../types";
 import { cleanMessageId, messageIdList, normalizeEmail, sesMessageIdOf } from "./address";
 import { htmlToText, replyPart } from "./reply";
+import { senderChecked } from "./reply-email";
 
 /*
  * Inbound email, in two steps:
@@ -218,6 +219,11 @@ function received(p: SesReceivedPayload): NormalizedEvent[] {
     inReplyTo: parsed.inReplyTo,
     references: parsed.references,
     automatic: parsed.automatic,
+    senderChecked: senderChecked(
+      { spf: p.receipt.spfVerdict?.status, dmarc: p.receipt.dmarcVerdict?.status },
+      p.mail.source,
+      parsed.from.address,
+    ),
     attachments: where
       ? parsed.attachments.map((a) => ({
           providerMediaId: emailMediaId(where, a.index),

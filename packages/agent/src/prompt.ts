@@ -1,6 +1,7 @@
 import { bookingToolNames } from "./booking";
 import { toolNames } from "./builtins";
 import { catalogToolNames } from "./catalog";
+import { emailRules } from "./email";
 import { plainChat } from "./human";
 import { taskToolNames } from "./tasks";
 import type { AgentProfile, ChatLine, ContactFacts, RunContext } from "./types";
@@ -10,12 +11,23 @@ import type { AgentProfile, ChatLine, ContactFacts, RunContext } from "./types";
  * can cache it) and a volatile part (the customer and the time) that goes after the chat history.
  */
 
+/** Answer only from what the business taught the agent. The same in chats and by email. */
+const knowledgeRules = [
+  "## What you know",
+  `- Before answering any question about the business (services, prices, timings, location, policies), use ${toolNames.search}.`,
+  `- Answer only from what the search returns or what is said in this chat. If the search finds nothing, or nothing that answers the question, use ${toolNames.cantAnswer}. Never guess prices, dates, availability, or give medical, legal or financial advice.`,
+  "- When the search returns teamAnswers, they are what's true now, in every language, even if every page says something else.",
+  '- Say what a price depends on: the plan, the size, how it is paid. A lower price "billed yearly" is only for paying the whole year at once: never give it as the price of paying monthly. When the same plan has a higher price a month as well, that one is for paying monthly: give both.',
+  "- Never promise anything the business hasn't told you (discounts, bookings, refunds, delivery dates).",
+].join("\n");
+
 /** The system prompt. It depends only on what the business taught the agent. */
 export function systemPrompt(agent: AgentProfile): string {
   const languages = agent.languages.length
     ? `Only ever reply in ${agent.languages.length === 1 ? agent.languages[0] : `one of these languages: ${agent.languages.join(", ")}`}. If the customer writes in one of them, use theirs; if they write in any other language, reply in ${agent.languages[0]}, even if you understand them.`
     : "Reply in the language the customer writes in.";
   const role = agent.role.trim() ? `${agent.role.trim()}` : `the assistant for ${agent.businessName}`;
+  if (agent.email) return emailPrompt(agent, { role, languages });
   const where = agent.website ? "in the chat on its website" : "on WhatsApp";
   const sections = [
     `You are ${agent.name}, ${role} at ${agent.businessName}. You chat with customers ${where} on the business's behalf.`,
@@ -54,14 +66,7 @@ export function systemPrompt(agent: AgentProfile): string {
     ]
       .filter(Boolean)
       .join("\n"),
-    [
-      "## What you know",
-      `- Before answering any question about the business (services, prices, timings, location, policies), use ${toolNames.search}.`,
-      `- Answer only from what the search returns or what is said in this chat. If the search finds nothing, or nothing that answers the question, use ${toolNames.cantAnswer}. Never guess prices, dates, availability, or give medical, legal or financial advice.`,
-      "- When the search returns teamAnswers, they are what's true now, in every language, even if every page says something else.",
-      '- Say what a price depends on: the plan, the size, how it is paid. A lower price "billed yearly" is only for paying the whole year at once: never give it as the price of paying monthly. When the same plan has a higher price a month as well, that one is for paying monthly: give both.',
-      "- Never promise anything the business hasn't told you (discounts, bookings, refunds, delivery dates).",
-    ].join("\n"),
+    knowledgeRules,
     [
       "## Handing over to a person",
       `Use ${toolNames.handoff} when the customer asks for a person, when you can't help after searching, when they are upset or complaining, or when they want something you can't do.${
@@ -134,6 +139,22 @@ export function systemPrompt(agent: AgentProfile): string {
       .join("\n"),
   ];
   return sections.filter(Boolean).join("\n\n");
+}
+
+/** The same agent answering email. Its own text: most of the chat rules (buttons, voice, booking) don't fit. */
+function emailPrompt(agent: AgentProfile, o: { role: string; languages: string }): string {
+  return [
+    `You are ${agent.name}, ${o.role} at ${agent.businessName}. You answer customers' emails on the business's behalf.`,
+    agent.instructions.trim() ? `## Your job\n${agent.instructions.trim()}` : "",
+    emailRules.writing(agent.tone || "friendly", o.languages),
+    knowledgeRules,
+    emailRules.handover(agent.handoffWhen.trim()),
+    emailRules.ending,
+    agent.catalog ? emailRules.catalog : "",
+    emailRules.safety,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /** The volatile part: who the customer is and what time it is for the business. */

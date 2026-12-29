@@ -7,6 +7,23 @@ import { z } from "zod";
 
 export const agentWorkflow = { name: "relay.mira", version: 1 } as const;
 
+/**
+ * What the AI agent does with emails to an inbox: nothing, write a reply for a person to check and send,
+ * or answer by itself (and write a draft instead whenever a person should look first).
+ */
+export const emailAgentModes = ["off", "draft", "answer"] as const;
+export type EmailAgentMode = (typeof emailAgentModes)[number];
+
+/** A reply waiting in an email conversation, kept on the customer's email it answers. */
+export type EmailDraft = {
+  text: string;
+  agentId: string;
+  agentName: string;
+  /** What to check before sending it, if anything. */
+  note: string | null;
+  at: string;
+};
+
 /** What starts an agent run in a chat. */
 export type AgentRunInput = {
   agentId: string;
@@ -22,6 +39,8 @@ export type AgentRunInput = {
   trigger: { messageId: string; text: string } | null;
   /** A tester's chat, on an agent that isn't answering customers yet. */
   test?: true;
+  /** Email: only write a reply for the team. The run doesn't hold the chat and sends nothing. */
+  draft?: true;
   /** From the automation step (or a new tester's welcome): said first instead of answering the last message. */
   greeting?: string;
 };
@@ -34,6 +53,8 @@ export type AgentRunLabels = {
   ai: true;
   /** A tester's chat: it doesn't count for the "handed over in the last day" rule. */
   test?: true;
+  /** It only wrote a draft, so it says nothing about who has the chat. */
+  draft?: true;
   stopOnAgentReply: true;
   stopOnOptOut: true;
 };
@@ -55,6 +76,10 @@ export const agentLimits = {
    * turn answered again with everything; at most this many times in a row, so a reply always goes out.
    */
   maxRethinks: 2,
+  /** An email is answered on its own: the run ends unless another one arrived while it was writing. */
+  emailWaitMs: 1_500,
+  /** Emails the agent sends in one conversation in a day; after that a person has to look. */
+  emailsPerDay: 8,
 } as const;
 
 export const agentHandoffSchema = z.object({

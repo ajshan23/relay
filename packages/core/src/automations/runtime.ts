@@ -101,6 +101,8 @@ export type InboundEventPayload = {
   sentAt?: string;
   /** A shared location (missing on events from before locations were read). */
   location?: { latitude: number; longitude: number; name: string | null; address: string | null } | null;
+  /** An email: whether the AI agent may answer it itself, or only write a draft (channels' agentMayAnswer). */
+  email?: "answer" | "draft";
 };
 
 /** The payload of a link.tapped event. */

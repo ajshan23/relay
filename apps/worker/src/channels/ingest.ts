@@ -1,6 +1,7 @@
 import {
   type AccountEvent,
   type AccountHealthEvent,
+  agentMayAnswer,
   type CallConnectEvent,
   type CallRecordingEvent,
   type CallStatusEvent,
@@ -815,16 +816,24 @@ function createRun(
         .where(eq(schema.conversation.id, conversation.id));
 
       // Automations hear about the message in the same transaction (Kairos rows commit with it).
-      // Not on email yet: automations and the AI agent answer WhatsApp chats only for now.
+      // An email only goes to the AI agent (automations don't run on email yet), and only when somebody
+      // is waiting for an answer: not out-of-office replies, newsletters or no-reply addresses.
+      const mayAnswer =
+        !isReaction && event.content.type === "email"
+          ? agentMayAnswer(event.content, event.from.externalId)
+          : null;
       if (
         hooks.onInbound &&
         !isReaction &&
         event.conversation.kind !== "group" &&
-        account.type !== "email" &&
+        (account.type !== "email" || mayAnswer) &&
         conversation.contactId
       ) {
         heard = true;
-        await hooks.onInbound(tx, inboundPayload(account, conversation, id, event, sentAt));
+        await hooks.onInbound(tx, {
+          ...inboundPayload(account, conversation, id, event, sentAt),
+          ...(mayAnswer ? { email: mayAnswer } : {}),
+        });
       }
 
       if (emailFiles.length) {
@@ -1971,14 +1980,19 @@ function createRun(
 
 /** The words of a customer's message: typed, tapped, or under a photo. */
 function saidIn(event: MessageReceived): string {
+  if (event.content.type === "email")
+    return [event.content.subject, event.content.text].filter(Boolean).join("\n");
   const c = event.content as { type: string; text?: string; caption?: string; title?: string };
   if (c.type === "text" || c.type === "button") return c.text ?? "";
   return (c.type === "interactive" ? c.title : c.caption) ?? "";
 }
 
-/** "STOP" and "START", where they mean marketing. Nothing is ever sent first on a website chat. */
+/**
+ * "STOP" and "START", where they mean marketing. Nothing is ever sent first on a website chat, and
+ * marketing emails have unsubscribe links instead.
+ */
 const optOutOf = (account: Account, event: MessageReceived) =>
-  account.type === "webchat" ? null : optOutReply(saidIn(event));
+  account.type === "webchat" || account.type === "email" ? null : optOutReply(saidIn(event));
 
 /** The ad id of a click-to-WhatsApp referral (Meta's source_id). */
 function adIdOf(referral: Record<string, unknown> | null): string | null {

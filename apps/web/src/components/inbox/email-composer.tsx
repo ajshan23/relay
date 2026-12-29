@@ -9,8 +9,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@relay/ui/ui/tooltip";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { fileSize } from "./format";
-import { upload as uploadFile, useMessages, useSendEmail } from "./queries";
-import type { ConversationDetail, Upload } from "./types";
+import { upload as uploadFile, useDraftReply, useMessages, useSendEmail } from "./queries";
+import type { ConversationDetail, Message, Upload } from "./types";
 
 /*
  * Writing an email: the subject starts as "Re: <their subject>", cc/bcc open on demand, and files go
@@ -20,6 +20,18 @@ import type { ConversationDetail, Upload } from "./types";
 
 const MAX_FILES = 10;
 const MAX_TOTAL = 25 * 1024 * 1024;
+
+/** A reply the AI agent wrote when the customer's latest email arrived, unless somebody has answered it. */
+function waitingDraft(messages: Message[]) {
+  const last = messages.filter((m) => m.type === "email").at(-1);
+  const d = last?.direction === "inbound" ? (last.content.draft as WaitingDraft | undefined) : undefined;
+  return last && d?.text ? { id: last.id, ...d } : null;
+}
+type WaitingDraft = { text: string; agentName: string; note: string | null };
+
+/** Drafts the person cleared or sent, so they don't come back when they return to the chat. */
+const clearedKey = (messageId: string) => `relay.email-draft-cleared.${messageId}`;
+const cleared = (messageId: string) => !!sessionStorage.getItem(clearedKey(messageId));
 
 type Pending = { key: string; file: File; upload: Upload | null; error: string | null };
 
@@ -50,11 +62,10 @@ export function EmailComposer({
   const id = detail.conversation.id;
   const send = useSendEmail(id);
   const history = useMessages(id);
+  const messages = history.data?.pages.flatMap((p) => p.messages) ?? [];
   const lastSubject =
-    history.data?.pages
-      .flatMap((p) => p.messages)
-      .filter((m) => m.type === "email" && typeof m.content.subject === "string")
-      .at(-1)?.content.subject ?? "";
+    messages.filter((m) => m.type === "email" && typeof m.content.subject === "string").at(-1)?.content
+      .subject ?? "";
   const defaultSubject = replySubject(String(lastSubject));
 
   const [subject, setSubject] = useState<string | null>(null);
@@ -62,6 +73,11 @@ export function EmailComposer({
   const [cc, setCc] = useState("");
   const [bcc, setBcc] = useState("");
   const [showCc, setShowCc] = useState(false);
+  const draft = useDraftReply(id);
+  /** The AI agent's words are in the box: its caveat, and what was there before (Undo). */
+  const [drafted, setDrafted] = useState<{ agentName: string; note: string | null; previous: string } | null>(
+    null,
+  );
   const [files, setFiles] = useState<Pending[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLTextAreaElement>(null);
@@ -74,7 +90,23 @@ export function EmailComposer({
     setBcc("");
     setShowCc(false);
     setFiles([]);
+    setDrafted(null);
   }, [id]);
+
+  // The draft written when the email arrived goes in the box by itself, but never over somebody's words,
+  // and not again once they cleared it.
+  const waiting = waitingDraft(messages);
+  const waitingId = waiting?.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when a draft appears or the chat changes
+  useEffect(() => {
+    if (!waiting || cleared(waiting.id) || sessionStorage.getItem(`relay.email-draft.${id}`)) return;
+    setText(waiting.text);
+  }, [id, waitingId]);
+  /** The words in the box are the agent's, just written or from when the email arrived. */
+  const showing = drafted ?? (waiting && text === waiting.text ? { ...waiting, previous: "" } : null);
+  const offer = !showing && waiting && !cleared(waiting.id) ? waiting : null;
+  const clearWaiting = () => waiting && sessionStorage.setItem(clearedKey(waiting.id), "1");
+
   useEffect(() => {
     try {
       if (text) sessionStorage.setItem(`relay.email-draft.${id}`, text);
@@ -117,6 +149,22 @@ export function EmailComposer({
     onDroppedHandled();
   }, [dropped]);
 
+  function requestDraft() {
+    if (draft.isPending) return;
+    draft.mutate(undefined, {
+      onSuccess: ({ draft: d }) => {
+        clearWaiting();
+        setDrafted({ agentName: d.agentName, note: d.note, previous: drafted ? drafted.previous : text });
+        setText(d.text);
+        requestAnimationFrame(() => body.current?.focus());
+      },
+      onError: (err) =>
+        notify.error("No draft this time", {
+          description: err instanceof ApiError ? err.message : "Check your connection and try again.",
+        }),
+    });
+  }
+
   const uploading = files.some((f) => !f.upload && !f.error);
   const broken = files.some((f) => f.error);
   const canSend = !send.isPending && !uploading && !broken && (!!text.trim() || files.length > 0);
@@ -132,7 +180,9 @@ export function EmailComposer({
     };
     send.mutate(input, {
       onSuccess: () => {
+        clearWaiting();
         setText("");
+        setDrafted(null);
         setFiles([]);
         setCc("");
         setBcc("");
@@ -177,6 +227,32 @@ export function EmailComposer({
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
           />
         </label>
+        {showing || offer ? (
+          <div className="mx-3 mt-2 flex items-start gap-2 rounded-md bg-ai px-2.5 py-1.5 text-xs text-ai-foreground">
+            <Icon name="sparkles" size="sm" className="mt-px shrink-0" />
+            <p className="min-w-0 flex-1">
+              <span className="font-medium">{(showing ?? offer)?.agentName} drafted a reply.</span>{" "}
+              {showing ? (showing.note ?? "Read it and change anything before you send it.") : null}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                if (offer) {
+                  setDrafted({ agentName: offer.agentName, note: offer.note, previous: text });
+                  setText(offer.text);
+                } else {
+                  clearWaiting();
+                  setText(showing?.previous ?? "");
+                  setDrafted(null);
+                }
+                body.current?.focus();
+              }}
+              className="shrink-0 rounded-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              {offer ? "Use it" : showing?.previous ? "Undo" : "Clear"}
+            </button>
+          </div>
+        ) : null}
         <label htmlFor="email-body" className="sr-only">
           Email
         </label>
@@ -184,7 +260,12 @@ export function EmailComposer({
           id="email-body"
           ref={body}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            // Edited, it's theirs: the original isn't offered again.
+            if (showing) clearWaiting();
+            setDrafted(e.target.value ? showing : null);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
@@ -256,7 +337,23 @@ export function EmailComposer({
             </TooltipTrigger>
             <TooltipContent>Attach files (up to 25 MB together)</TooltipContent>
           </Tooltip>
-          <Button type="button" size="sm" className="ml-auto" disabled={!canSend} onClick={submit}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="ml-auto text-ai-foreground hover:bg-ai hover:text-ai-foreground"
+                disabled={draft.isPending}
+                onClick={requestDraft}
+              >
+                {draft.isPending ? <Spinner /> : <Icon name="sparkles" />}
+                <span className="hidden sm:inline">{draft.isPending ? "Drafting…" : "Draft with AI"}</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Your AI agent writes a reply for you to check. Uses 1 AI credit.</TooltipContent>
+          </Tooltip>
+          <Button type="button" size="sm" disabled={!canSend} onClick={submit}>
             {send.isPending ? <Spinner /> : <Icon name="send" />}
             Send email
           </Button>

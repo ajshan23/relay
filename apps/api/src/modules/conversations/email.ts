@@ -1,4 +1,4 @@
-import { type EmailProviderMeta, htmlToText, normalizeEmail, textToHtml } from "@relay/channels";
+import { type EmailProviderMeta, htmlToText, normalizeEmail, replyEmail } from "@relay/channels";
 import { and, desc, eq, inArray, isNull, schema } from "@relay/db";
 import { z } from "zod";
 import type { AppContext } from "../../context";
@@ -49,13 +49,6 @@ async function lastInboundEmail(ctx: AppContext, conversationId: string) {
   } | null;
 }
 
-/** "Re: Invoice" once, never "Re: Re: Invoice". */
-export function replySubject(subject: string): string {
-  const s = subject.trim();
-  if (!s) return "";
-  return /^(re|aw|sv|antw)\s*:/i.test(s) ? s : `Re: ${s}`;
-}
-
 export type EmailCompose =
   | { ok: true; content: Record<string, unknown>; uploads: string[] }
   | { ok: false; code: string; message: string };
@@ -68,7 +61,6 @@ export async function composeEmail(
 ): Promise<EmailCompose> {
   const meta = account.providerMeta as Partial<EmailProviderMeta>;
   const last = await lastInboundEmail(ctx, conversation.id);
-  const subject = body.subject?.trim() || replySubject(last?.subject ?? "") || "(no subject)";
 
   const cc: Addr[] = [];
   for (const raw of body.cc ?? []) {
@@ -81,15 +73,6 @@ export async function composeEmail(
     const address = normalizeEmail(raw);
     if (!address) return { ok: false, code: "invalid_bcc", message: `"${raw}" isn't an email address.` };
     bcc.push({ address, name: null });
-  }
-
-  // The body: from the editor's HTML, or plain text made into simple HTML. The signature goes under.
-  const signature = meta.signature?.trim() || null;
-  let html = body.html?.trim() || textToHtml(body.text?.trim() ?? "");
-  let text = body.html?.trim() ? htmlToText(body.html) : (body.text?.trim() ?? "");
-  if (signature) {
-    html += `<br><div style="color:#555;font-family:Arial,Helvetica,sans-serif;font-size:13px">${textToHtml(signature)}</div>`;
-    text += `\n\n${signature}`;
   }
 
   const uploads = body.uploadIds ?? [];
@@ -122,20 +105,18 @@ export async function composeEmail(
     if (identity) to.push({ address: identity.address, name: identity.name });
   }
 
-  const references = last?.messageId ? [...(last.references ?? []), last.messageId].slice(-20) : [];
   return {
     ok: true,
     uploads,
-    content: {
-      type: "email",
-      subject,
-      text,
-      html,
+    content: replyEmail({
+      last,
       to,
       cc,
       bcc,
-      inReplyTo: last?.messageId ?? null,
-      references,
-    },
+      subject: body.subject,
+      text: body.text,
+      html: body.html,
+      signature: meta.signature,
+    }),
   };
 }

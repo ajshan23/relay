@@ -47,6 +47,8 @@ export type AgentProfile = {
   booking?: boolean;
   /** The chat is the one on the business's website, not WhatsApp. */
   website?: boolean;
+  /** The conversation is by email: longer, one answer per email, and no buttons, cards or bookings. */
+  email?: boolean;
 };
 
 /** What the agent knows about the customer (volatile; placed after the history). */

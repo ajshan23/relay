@@ -13,6 +13,7 @@ import {
   SES_TAGS,
   type SesReceivedPayload,
 } from "./parse";
+import { textToHtml } from "./reply";
 import { composeRawEmail, type SesClient } from "./ses";
 
 /*
@@ -123,15 +124,4 @@ export function emailAdapter(ses: SesClient): ChannelAdapter & {
       return { action: "final", reason: m || "Not sent" };
     },
   };
-}
-
-/** A plain-text email body as simple HTML (line breaks kept, links clickable). */
-export function textToHtml(text: string): string {
-  const escaped = text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-  const linked = escaped.replace(/\bhttps?:\/\/[^\s<]+/g, (url) => `<a href="${url}">${url}</a>`);
-  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5">${linked.replace(/\n/g, "<br>")}</div>`;
 }

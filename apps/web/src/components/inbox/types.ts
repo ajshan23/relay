@@ -212,6 +212,8 @@ export type ChannelSummary = {
     readReceipts?: boolean;
     calling?: boolean;
     callRecording?: { enabled: boolean; purpose: string; language: string };
+    /** Email: what the AI agent does with emails to this inbox. Missing means off. */
+    emailAgent?: "off" | "draft" | "answer";
   };
   /** Whether this kind of channel can show customers read receipts and "typing…". */
   canShowRead?: boolean;

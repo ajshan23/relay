@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { emailAdapter, textToHtml } from "../src/email/adapter";
+import { emailAdapter } from "../src/email/adapter";
 import {
   cleanMessageId,
   inboundLocalPart,
@@ -21,7 +21,8 @@ import {
   rawEmailAttachment,
   type SesReceivedPayload,
 } from "../src/email/parse";
-import { htmlToText, replyPart } from "../src/email/reply";
+import { htmlToText, replyPart, textToHtml } from "../src/email/reply";
+import { agentMayAnswer, replyEmail, senderChecked } from "../src/email/reply-email";
 import { composeRawEmail, createSesClient } from "../src/email/ses";
 import {
   checkSnsMessage,
@@ -32,6 +33,7 @@ import {
   snsTopics,
   verifySnsMessage,
 } from "../src/email/sns";
+import type { EmailContent } from "../src/types";
 
 const crlf = (s: string) => s.replace(/\r?\n/g, "\r\n");
 
@@ -321,6 +323,69 @@ describe("SES notifications", () => {
         .length,
       0,
     );
+  });
+});
+
+describe("which emails the AI agent may answer", () => {
+  const email = (from: string, extra: Partial<EmailContent> = {}) =>
+    ({
+      from: { address: from, name: null },
+      automatic: false,
+      senderChecked: true,
+      ...extra,
+    }) as EmailContent;
+  it("answers a checked sender, and only drafts when it isn't sure who wrote", () => {
+    assert.equal(agentMayAnswer(email("asha@example.com"), "asha@example.com"), "answer");
+    assert.equal(
+      agentMayAnswer(email("asha@example.com", { senderChecked: false }), "asha@example.com"),
+      "draft",
+    );
+    assert.equal(
+      agentMayAnswer(email("asha@example.com", { senderChecked: undefined }), "asha@example.com"),
+      "draft",
+      "an email from before the check was kept",
+    );
+    assert.equal(
+      agentMayAnswer(email("form@shop.com"), "victim@example.com"),
+      "draft",
+      "a different Reply-To",
+    );
+  });
+  it("leaves alone what nobody is waiting on", () => {
+    assert.equal(agentMayAnswer(email("asha@example.com", { automatic: true }), "asha@example.com"), null);
+    for (const a of [
+      "no-reply@bank.com",
+      "noreply@x.com",
+      "donotreply@x.com",
+      "forwarding-noreply@google.com",
+      "notifications@github.com",
+      "bounces+12@mail.x.com",
+      "mailer-daemon@x.com",
+    ])
+      assert.equal(agentMayAnswer(email(a), a), null, a);
+    for (const a of ["noreen@x.com", "alerta.garcia@x.com", "reply@x.com", "bounce.house@x.com"])
+      assert.notEqual(agentMayAnswer(email(a), a), null, a);
+  });
+  it("believes a sender only from checks a forger can't pass", () => {
+    const from = "asha@shop.com";
+    assert.equal(senderChecked({ dmarc: "PASS", spf: "FAIL" }, "x@fwd.com", from), true);
+    assert.equal(senderChecked({ dmarc: "FAIL", spf: "PASS" }, "a@shop.com", from), false);
+    assert.equal(senderChecked({ dmarc: "GRAY", spf: "PASS" }, "bounce@mail.shop.com", from), true);
+    assert.equal(senderChecked({ dmarc: "GRAY", spf: "PASS" }, "a@forger.com", from), false);
+    assert.equal(senderChecked({ dmarc: "GRAY", spf: "PASS" }, "a@notshop.com", from), false);
+    assert.equal(senderChecked({}, "a@shop.com", from), false);
+  });
+  it("threads the reply under their email, once 'Re:', with the signature", () => {
+    const r = replyEmail({
+      last: { subject: "Prices", messageId: "m2", references: ["m1"] },
+      to: [{ address: "asha@example.com", name: "Asha" }],
+      text: "It's <b>$149</b>.",
+      signature: "Mira\nRelay",
+    });
+    assert.deepEqual([r.subject, r.inReplyTo, r.references], ["Re: Prices", "m2", ["m1", "m2"]]);
+    assert.equal(r.text, "It's <b>$149</b>.\n\nMira\nRelay");
+    assert.match(String(r.html), /&lt;b&gt;\$149/);
+    assert.equal(replyEmail({ last: { subject: "RE: Prices" }, to: [], text: "x" }).subject, "RE: Prices");
   });
 });
 

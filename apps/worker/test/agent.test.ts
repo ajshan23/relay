@@ -330,8 +330,10 @@ const automations = createAutomations({
 });
 const worker = automations.worker();
 
+const accountFor = (on: string) =>
+  on === "webchat" ? ids.website : on === "email" ? `ch_m${T}` : ids.channel;
 let seq = 0;
-async function newChat(windowOpen = true, on: "whatsapp" | "webchat" = "whatsapp") {
+async function newChat(windowOpen = true, on: "whatsapp" | "webchat" | "email" = "whatsapp") {
   seq++;
   const contactId = `ct_${T}_${seq}`;
   const identityId = `cid_${T}_${seq}`;
@@ -356,14 +358,14 @@ async function newChat(windowOpen = true, on: "whatsapp" | "webchat" = "whatsapp
     id: conversationId,
     organizationId: ids.org,
     branchId: ids.branch,
-    channelAccountId: on === "webchat" ? ids.website : ids.channel,
+    channelAccountId: accountFor(on),
     kind: "direct",
     contactId,
     contactIdentityId: identityId,
     status: "open",
     windowExpiresAt: windowOpen ? new Date(Date.now() + 86_400_000) : new Date(Date.now() - 1000),
   });
-  return { contactId, conversationId, channelAccountId: on === "webchat" ? ids.website : ids.channel };
+  return { contactId, conversationId, channelAccountId: accountFor(on) };
 }
 
 let msgSeq = 0;
@@ -1912,6 +1914,297 @@ describe("Mira in the chat on a business's website", () => {
     });
     assert.match(textOf(reply as never), /MINE22/);
     assert.doesNotMatch(textOf(reply as never), /OTHER2/);
+  });
+});
+
+describe("Mira on email", () => {
+  const inbox = `ch_m${T}`;
+  const setMode = (emailAgent: "off" | "draft" | "answer") =>
+    db
+      .update(schema.channelAccount)
+      .set({ settings: { emailAgent } })
+      .where(eq(schema.channelAccount.id, inbox));
+  let n = 0;
+  async function emailChat(address?: string) {
+    const chat = await newChat(true, "email");
+    const to = address ?? `asha${++n}.${T}@example.com`;
+    await db
+      .update(schema.contactIdentity)
+      .set({ externalId: to, profileName: "Asha" })
+      .where(eq(schema.contactIdentity.contactId, chat.contactId));
+    return { ...chat, address: to };
+  }
+  async function emails(
+    chat: Awaited<ReturnType<typeof emailChat>>,
+    text: string,
+    may: "answer" | "draft" = "answer",
+    subject = "A question",
+  ) {
+    const messageId = `msg_${T}_${++msgSeq}`;
+    await db.transaction(async (tx) => {
+      await tx.insert(schema.message).values({
+        id: messageId,
+        organizationId: ids.org,
+        conversationId: chat.conversationId,
+        channelAccountId: inbox,
+        direction: "inbound",
+        senderType: "contact",
+        type: "email",
+        content: {
+          type: "email",
+          subject,
+          text,
+          messageId: `${messageId}@mail`,
+          references: [],
+          attachments: [],
+        },
+        status: "received",
+        sentAt: new Date(),
+      });
+      await automations.onInbound(tx as never, {
+        messageId,
+        organizationId: ids.org,
+        branchId: ids.branch,
+        channelAccountId: inbox,
+        conversationId: chat.conversationId,
+        contactId: chat.contactId,
+        type: "email",
+        text: `${subject}\n${text}`,
+        reply: null,
+        adId: null,
+        optOut: null,
+        email: may,
+      });
+    });
+    return messageId;
+  }
+  const sent = (conversationId: string) =>
+    db
+      .select({ type: schema.message.type, content: schema.message.content, by: schema.message.senderType })
+      .from(schema.message)
+      .where(
+        sql`${schema.message.conversationId} = ${conversationId} and ${schema.message.direction} = 'outbound' and ${schema.message.type} <> 'note'`,
+      )
+      .orderBy(schema.message.createdAt);
+  const draftOn = async (messageId: string) => {
+    const [m] = await db
+      .select({ content: schema.message.content })
+      .from(schema.message)
+      .where(eq(schema.message.id, messageId));
+    const content = m?.content as
+      | { draft?: { text: string; note: string | null; agentName: string } }
+      | undefined;
+    return content?.draft;
+  };
+  const drafted = (messageId: string) => until("the draft", async () => (await draftOn(messageId)) ?? null);
+  const free = (conversationId: string) =>
+    until("the chat to be free", async () => {
+      const [c] = await db
+        .select({ run: schema.conversation.automationRunId })
+        .from(schema.conversation)
+        .where(eq(schema.conversation.id, conversationId));
+      return c && !c.run ? true : null;
+    });
+  /** Everything the router and runs had to do for this chat is done. */
+  const settled = (conversationId: string) =>
+    until("the runs to finish", async () => {
+      const rows = (await db.execute(sql`
+        select count(*)::int as n from kairos.run
+        where labels->>'conversationId' = ${conversationId}
+          and status not in ('completed', 'failed', 'cancelled')`)) as unknown as { n: number }[];
+      return rows[0]?.n === 0 ? true : null;
+    });
+
+  before(async () => {
+    await db.insert(schema.channelAccount).values({
+      id: inbox,
+      organizationId: ids.org,
+      type: "email",
+      provider: "ses",
+      externalId: `lumen-${T}@in.relay.test`,
+      displayName: "Support",
+      credentials: "none",
+      status: "active",
+      branchId: ids.branch,
+      providerMeta: { fromName: "Support", fromAddress: `support@${T}.test`, signature: "Lumen\nlumen.test" },
+    });
+  });
+
+  it("does nothing until the inbox is switched on", async () => {
+    const chat = await emailChat();
+    const id = await emails(chat, "What are your opening hours?");
+    await settled(chat.conversationId);
+    assert.equal((await sent(chat.conversationId)).length, 0);
+    assert.equal(await draftOn(id), undefined);
+  });
+
+  it("answers in the same thread, signed, marked automatic, and lets go of the chat", async () => {
+    await setMode("answer");
+    const chat = await emailChat();
+    const id = await emails(chat, "What are your opening hours?");
+    const [mail] = await until("the answer", async () => {
+      const m = await sent(chat.conversationId);
+      return m.length ? m : null;
+    });
+    const c = mail?.content as Record<string, unknown>;
+    assert.equal(mail?.type, "email");
+    assert.equal(mail?.by, "ai_agent");
+    assert.deepEqual([c.subject, c.inReplyTo], ["Re: A question", `${id}@mail`]);
+    assert.deepEqual(c.to, [{ address: chat.address, name: "Asha" }]);
+    assert.match(String(c.text), /\n\nLumen\nlumen\.test$/);
+    assert.equal((c.headers as Record<string, string>)["Auto-Submitted"], "auto-replied");
+    const call = calls.at(-1);
+    assert.match(call?.system ?? "", /You answer customers' emails/);
+    assert.doesNotMatch(call?.system ?? "", /WhatsApp/);
+    const names = (call?.tools ?? []).map((t) => t.name);
+    assert.ok(names.includes(toolNames.search) && names.includes(toolNames.handoff));
+    for (const no of [toolNames.options, toolNames.updateContact, catalogToolNames.show, "book_appointment"])
+      assert.ok(!names.includes(no), no);
+    assert.ok(!names.some((x) => /order_status|stock|booking/i.test(x)), names.join());
+    await free(chat.conversationId);
+  });
+
+  it("only drafts when the sender isn't sure, a person has the chat, or the team is in the thread", async () => {
+    await setMode("answer");
+    const unsure = await emailChat();
+    const a = await emails(unsure, "What are your opening hours?", "draft");
+    const d = await drafted(a);
+    assert.ok(d.text && d.agentName);
+    assert.equal((await sent(unsure.conversationId)).length, 0);
+
+    const theirs = await emailChat();
+    await db.insert(schema.message).values({
+      id: `msg_${T}_${++msgSeq}`,
+      organizationId: ids.org,
+      conversationId: theirs.conversationId,
+      channelAccountId: inbox,
+      direction: "outbound",
+      senderType: "user",
+      type: "email",
+      content: { type: "email", subject: "Hello", text: "Hi Asha" },
+      status: "delivered",
+      sentAt: new Date(Date.now() - 60_000),
+    });
+    const b = await emails(theirs, "What are your opening hours?");
+    assert.ok((await drafted(b)).text);
+    assert.equal((await sent(theirs.conversationId)).length, 1, "only what the team sent");
+  });
+
+  it("in Draft only, writes the reply on their email and sends nothing", async () => {
+    await setMode("draft");
+    const chat = await emailChat();
+    const id = await emails(chat, "What are your opening hours?");
+    const d = await drafted(id);
+    assert.ok(d.text);
+    assert.doesNotMatch(d.text, /lumen\.test/, "the signature is added when it's sent");
+    assert.match(calls.at(-1)?.system ?? "", /drafting the reply/);
+    await settled(chat.conversationId);
+    assert.equal((await sent(chat.conversationId)).length, 0);
+    const [c] = await db
+      .select({ run: schema.conversation.automationRunId, agent: schema.conversation.aiAgentId })
+      .from(schema.conversation)
+      .where(eq(schema.conversation.id, chat.conversationId));
+    assert.deepEqual([c?.run, c?.agent], [null, null], "the chat stays the team's");
+  });
+
+  it("hands over in one email, then leaves the thread to the team", async () => {
+    await setMode("answer");
+    const chat = await emailChat();
+    await emails(chat, "I want to talk to a person");
+    await settled(chat.conversationId);
+    assert.equal((await sent(chat.conversationId)).length, 1, "one email, not two");
+    const again = await emails(chat, "What are your opening hours?");
+    await drafted(again);
+    assert.equal((await sent(chat.conversationId)).length, 1);
+  });
+
+  it("passes what it wasn't taught to the team, and doesn't answer a thank-you", async () => {
+    await setMode("answer");
+    const chat = await emailChat();
+    await emails(chat, "Do you do root canal?");
+    await settled(chat.conversationId);
+    const [only, ...more] = await sent(chat.conversationId);
+    assert.equal(more.length, 0);
+    assert.equal(textOf(only as never), "Let me check that with the team.\n\nLumen\nlumen.test");
+    const notes = await db
+      .select({ content: schema.message.content })
+      .from(schema.message)
+      .where(
+        sql`${schema.message.conversationId} = ${chat.conversationId} and ${schema.message.type} = 'note'`,
+      );
+    assert.ok(
+      notes.some((x) => (x.content as { handoff?: unknown }).handoff),
+      "it shows under Needs you",
+    );
+
+    const thanks = await emailChat();
+    await emails(thanks, "ok bye");
+    await settled(thanks.conversationId);
+    assert.equal((await sent(thanks.conversationId)).length, 0);
+    const [c] = await db
+      .select({ status: schema.conversation.status })
+      .from(schema.conversation)
+      .where(eq(schema.conversation.id, thanks.conversationId));
+    assert.equal(c?.status, "closed");
+  });
+
+  it("answers both when another email arrives while it's writing", async () => {
+    await setMode("answer");
+    const chat = await emailChat();
+    const started = new Promise<void>((res) => {
+      slowStarted = res;
+    });
+    await emails(chat, "think slowly about this");
+    await started;
+    await emails(chat, "and one more thing");
+    await settled(chat.conversationId);
+    const all = await sent(chat.conversationId);
+    assert.equal(all.length, 1, "one email about both");
+    assert.match(textOf(all[0] as never), /think slowly.*one more thing/s);
+  });
+
+  it("stops after a day's worth of emails, and never answers another Relay inbox", async () => {
+    await setMode("answer");
+    const loop = await emailChat();
+    await db.insert(schema.message).values(
+      Array.from({ length: 8 }, (_, i) => ({
+        id: `msg_${T}_${++msgSeq}`,
+        organizationId: ids.org,
+        conversationId: loop.conversationId,
+        channelAccountId: inbox,
+        direction: "outbound" as const,
+        senderType: "ai_agent" as const,
+        type: "email",
+        content: { type: "email", subject: "Re: Hi", text: "Hello" },
+        status: "delivered" as const,
+        sentAt: new Date(Date.now() - (i + 1) * 60_000),
+      })),
+    );
+    await drafted(await emails(loop, "What are your opening hours?"));
+    assert.equal((await sent(loop.conversationId)).length, 8);
+
+    const own = await emailChat(`support@${T}.test`);
+    const id = await emails(own, "What are your opening hours?");
+    await settled(own.conversationId);
+    assert.equal((await sent(own.conversationId)).length, 0);
+    assert.equal(await draftOn(id), undefined);
+  });
+
+  it("does nothing while the agent is paused", async () => {
+    await setMode("draft");
+    const [was] = await db
+      .select({ status: schema.aiAgent.status })
+      .from(schema.aiAgent)
+      .where(eq(schema.aiAgent.id, ids.agent));
+    await db.update(schema.aiAgent).set({ status: "paused" }).where(eq(schema.aiAgent.branchId, ids.branch));
+    const chat = await emailChat();
+    const id = await emails(chat, "What are your opening hours?");
+    await settled(chat.conversationId);
+    assert.equal(await draftOn(id), undefined);
+    await db
+      .update(schema.aiAgent)
+      .set({ status: was?.status ?? "live" })
+      .where(eq(schema.aiAgent.id, ids.agent));
   });
 });
 

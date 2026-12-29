@@ -11,7 +11,6 @@ export {
   type GroupAdapter,
   type TemplateAdapter,
 } from "./adapter";
-export { textToHtml } from "./email/adapter";
 export * from "./email/address";
 export {
   type BroadcastEmailInput,
@@ -29,7 +28,14 @@ export {
   parseSesWebhook,
   type SesReceivedPayload,
 } from "./email/parse";
-export { htmlToText, replyPart } from "./email/reply";
+export { htmlToText, replyPart, textToHtml } from "./email/reply";
+export {
+  agentMayAnswer,
+  automaticReplyHeaders,
+  type EmailToAnswer,
+  replyEmail,
+  replySubject,
+} from "./email/reply-email";
 export {
   awsClientConfig,
   composeRawEmail,

@@ -15,7 +15,12 @@ import {
   creditsFor,
   customTools,
   defaultMonthlyCredits,
+  draftOf,
   type Embedder,
+  emailDraftRule,
+  emailLine,
+  emailText,
+  emailTools,
   envelope,
   type FollowUpInput,
   type ModelCaller,
@@ -35,6 +40,7 @@ import {
   voiceNoteLine,
   voiceReplyLimits,
 } from "@relay/agent";
+import { automaticReplyHeaders, type EmailToAnswer, replyEmail } from "@relay/channels";
 import {
   decryptSecretJson,
   type FileStorage,
@@ -51,6 +57,7 @@ import {
   agentHandoffSchema,
   agentLimits,
   agentWorkflow,
+  type EmailDraft,
 } from "@relay/core/agents";
 import {
   automationEvents,
@@ -146,10 +153,20 @@ const isLive = (r: RunRow | null | undefined) => !!r && !finished.has(r.status);
 
 /** Live answers anyone; testing goes on answering the testers' chats, and no others. */
 const answers = (status: string, input: AgentRunInput) =>
-  status === "live" || (status === "testing" && !!input.test);
+  // A draft goes to the team, so the agent needn't be live for it; pausing it stops drafts too.
+  input.draft ? status !== "paused" : status === "live" || (status === "testing" && !!input.test);
 
 /** How a run ended (its output), read before answering an unclaimed chat again. */
-type Ended = "handoff" | "close" | "idle" | "max_turns" | "send_failed" | "not_live" | "stopped" | "paused";
+type Ended =
+  | "handoff"
+  | "close"
+  | "idle"
+  | "max_turns"
+  | "send_failed"
+  | "not_live"
+  | "stopped"
+  | "paused"
+  | "drafted";
 
 export type AgentRuntimeDeps = {
   db: Db;
@@ -314,7 +331,8 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       workflow: agentWorkflow.name,
       labels: { conversationId },
       // What someone tried before going live mustn't keep her silent for them afterwards.
-      withoutLabels: ["test"],
+      // A draft for the team says nothing about who has the chat.
+      withoutLabels: ["test", "draft"],
       limit: 1,
     });
     const recent = last?.finished_at && Date.now() - new Date(last.finished_at).getTime() < 24 * 3_600_000;
@@ -393,6 +411,138 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
   }
 
   /**
+   * An email to one of the business's inboxes. By the inbox's own setting the agent answers it, writes a
+   * reply for the team to check and send, or leaves it alone. When it may answer but a person should look
+   * first (whyNotEmail), it writes the draft instead, so the team always has a start.
+   */
+  async function takeEmail(conv: Conversation, ev: InboundEventPayload) {
+    if (!d.callModel) return { action: "none", reason: "ai_not_configured" };
+    if (conv.kind !== "direct" || !conv.branchId || !conv.contactId || !conv.contactIdentityId)
+      return { action: "none", reason: "not_direct" };
+    const [inbox] = await db
+      .select({ settings: schema.channelAccount.settings })
+      .from(schema.channelAccount)
+      .where(eq(schema.channelAccount.id, conv.channelAccountId))
+      .limit(1);
+    const mode = inbox?.settings.emailAgent ?? "off";
+    if (mode === "off") return { action: "none", reason: "email_off" };
+    if (await isRelayInbox(conv.contactIdentityId)) return { action: "none", reason: "own_inbox" };
+    const A = schema.aiAgent;
+    const agents = await db
+      .select()
+      .from(A)
+      .where(and(eq(A.branchId, conv.branchId), ne(A.status, "paused")))
+      .orderBy(desc(A.answerUnclaimed), A.createdAt);
+    const live = agents.find((a) => a.status === "live");
+    const source = { conversation: conv, contactId: conv.contactId, ev };
+    if (mode === "draft") {
+      const agent = live ?? agents.find((a) => a.instructions.trim() || a.role.trim());
+      return agent ? startDraft(agent.id, source) : { action: "none", reason: "no_agent" };
+    }
+    if (!live) return { action: "none", reason: "no_agent" };
+    const blocked = await whyNotEmail(live, conv, ev);
+    if (blocked) return { ...(await startDraft(live.id, source)), reason: blocked };
+    const runId = await startRun({
+      agentId: live.id,
+      conversation: conv,
+      contactId: conv.contactId,
+      source: "unclaimed",
+      trigger: { messageId: ev.messageId, text: ev.text },
+      idempotencyKey: `ai:${ev.messageId}`,
+    });
+    if (runId) return { action: "ai_started", agentId: live.id, runId };
+    return { ...(await startDraft(live.id, source)), reason: "chat_in_automation" };
+  }
+
+  /** Why a person should see the reply to this email before it goes out, or null when the agent may send it. */
+  async function whyNotEmail(
+    agent: typeof schema.aiAgent.$inferSelect,
+    conv: Conversation,
+    ev: InboundEventPayload,
+  ) {
+    if (ev.email !== "answer") return "sender_not_checked";
+    if (conv.assignedUserId) return "chat_assigned";
+    const m = schema.message;
+    const ours = await db
+      .select({ by: m.senderType, at: m.sentAt })
+      .from(m)
+      .where(
+        and(
+          eq(m.conversationId, conv.id),
+          eq(m.direction, "outbound"),
+          ne(m.type, "note"),
+          ne(m.status, "failed"),
+        ),
+      )
+      .orderBy(desc(m.sentAt))
+      .limit(agentLimits.emailsPerDay);
+    // Someone on the team is writing with this person: it's their thread.
+    if (ours[0]?.by === "user") return "team_in_thread";
+    // Two automatic systems answering each other, or someone trying her out: a person has to look.
+    const dayAgo = Date.now() - 24 * 3_600_000;
+    if (ours.filter((x) => x.by === "ai_agent" && x.at.getTime() > dayAgo).length >= agentLimits.emailsPerDay)
+      return "many_in_a_day";
+    return whyNotTake(agent, conv.id, conv.contactId);
+  }
+
+  /** The sender is itself an inbox in Relay (this business's or another's): two agents would never stop. */
+  async function isRelayInbox(contactIdentityId: string) {
+    const ca = schema.channelAccount;
+    const [row] = await db
+      .select({ id: ca.id })
+      .from(schema.contactIdentity)
+      .innerJoin(
+        ca,
+        and(
+          eq(ca.type, "email"),
+          or(
+            eq(sql`lower(${ca.externalId})`, schema.contactIdentity.externalId),
+            eq(sql`lower(${ca.providerMeta}->>'fromAddress')`, schema.contactIdentity.externalId),
+          ),
+        ),
+      )
+      .where(eq(schema.contactIdentity.id, contactIdentityId))
+      .limit(1);
+    return !!row;
+  }
+
+  /** Writes a reply for the team. The chat stays theirs: the run doesn't hold it. */
+  async function startDraft(
+    agentId: string,
+    o: { conversation: Conversation; contactId: string; ev: InboundEventPayload },
+  ) {
+    const c = o.conversation;
+    const input: AgentRunInput = {
+      agentId,
+      organizationId: c.organizationId,
+      branchId: c.branchId ?? "",
+      channelAccountId: c.channelAccountId,
+      conversationId: c.id,
+      contactId: o.contactId,
+      source: "unclaimed",
+      trigger: { messageId: o.ev.messageId, text: o.ev.text },
+      draft: true,
+    };
+    const labels: AgentRunLabels = {
+      agentId,
+      contactId: o.contactId,
+      conversationId: c.id,
+      ai: true,
+      draft: true,
+      stopOnAgentReply: true,
+      stopOnOptOut: true,
+    };
+    const { runId } = await kairos.start(run, input, {
+      tenantId: c.organizationId,
+      serialKey: c.id,
+      idempotencyKey: `aidraft:${o.ev.messageId}`,
+      labels,
+    });
+    kairos.nudge();
+    return { action: "ai_drafting", agentId, runId };
+  }
+
+  /**
    * A message with a test code makes its sender a tester of that agent and starts a fresh chat with it,
    * whatever was going on there before. Null when it isn't one (or it ran out): an ordinary message then.
    */
@@ -455,6 +605,9 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         });
         if (!agent || !answers(agent.status, input)) {
           ended = "not_live";
+        } else if (input.draft) {
+          await writeDraft(ctx, input, agent);
+          ended = "drafted";
         } else {
           ended = await converse(ctx, input, agent, (n) => {
             turns = n;
@@ -479,7 +632,10 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       .limit(1);
     if (!a) return null;
     // On the business's website the customer is a visitor nobody knows: see AgentProfile.website.
-    const website = channelAccountId ? await isWebsiteChat(channelAccountId) : false;
+    const channel = channelAccountId ? await channelType(channelAccountId) : null;
+    const website = channel === "webchat";
+    // An email's sender can be faked too, and there's nothing to tap: no bookings, own tools or cards.
+    const email = channel === "email";
     const [org] = await db
       .select({ name: schema.organization.name })
       .from(schema.organization)
@@ -498,39 +654,45 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       : [];
     const catalog = await catalogShape(db, orgId, a.branchId);
     // The business's own tools (keys stay in the database; they're read when a tool is called).
-    const tools = d.ownTools
-      ? (
-          await db
-            .select({
-              id: schema.aiTool.id,
-              kind: schema.aiTool.kind,
-              name: schema.aiTool.name,
-              title: schema.aiTool.title,
-              description: schema.aiTool.description,
-              confirm: schema.aiTool.confirm,
-              config: schema.aiTool.config,
-            })
-            .from(schema.aiTool)
-            .where(and(eq(schema.aiTool.agentId, a.id), eq(schema.aiTool.enabled, true)))
-            .orderBy(schema.aiTool.createdAt)
-            .limit(agentToolLimits.perAgent)
-        ).flatMap((t) => {
-          if (t.kind === "http") return [t];
-          const config = t.config as McpToolConfig;
-          const allowed = config.tools.filter((x) => x.allowed);
-          return allowed.length ? [{ ...t, config: { ...config, tools: allowed } }] : [];
-        })
-      : [];
+    const tools =
+      d.ownTools && !email
+        ? (
+            await db
+              .select({
+                id: schema.aiTool.id,
+                kind: schema.aiTool.kind,
+                name: schema.aiTool.name,
+                title: schema.aiTool.title,
+                description: schema.aiTool.description,
+                confirm: schema.aiTool.confirm,
+                config: schema.aiTool.config,
+              })
+              .from(schema.aiTool)
+              .where(and(eq(schema.aiTool.agentId, a.id), eq(schema.aiTool.enabled, true)))
+              .orderBy(schema.aiTool.createdAt)
+              .limit(agentToolLimits.perAgent)
+          ).flatMap((t) => {
+            if (t.kind === "http") return [t];
+            const config = t.config as McpToolConfig;
+            const allowed = config.tools.filter((x) => x.allowed);
+            return allowed.length ? [{ ...t, config: { ...config, tools: allowed } }] : [];
+          })
+        : [];
     // Booking: the branch takes bookings and has services that can be booked.
     const bookingSetup = await bookingSettingsOf(db, orgId, a.branchId);
-    const services = bookingSetup.enabled
-      ? await bookableServices(db, { organizationId: orgId, branchId: a.branchId })
-      : [];
+    const services =
+      bookingSetup.enabled && !email
+        ? await bookableServices(db, { organizationId: orgId, branchId: a.branchId })
+        : [];
     // Follow-ups for the team: the branch connected Google Tasks and chose a list.
     const taskConn = d.calendar ? await taskConnectionOf(db, orgId, a.branchId) : null;
     const tasks =
       taskConn?.listId && taskConn.status === "active"
-        ? { enabled: taskConn.enabled, onHandoff: taskConn.onHandoff, timezone: bookingSetup.timezone }
+        ? {
+            enabled: taskConn.enabled && !email,
+            onHandoff: taskConn.onHandoff,
+            timezone: bookingSetup.timezone,
+          }
         : null;
     const booking = services.length
       ? {
@@ -551,9 +713,10 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       engine: a.engine,
       voiceNotes: a.voiceNotes,
       photos: a.photos,
-      voiceReplies: website ? ("off" as const) : a.voiceReplies,
+      voiceReplies: website || email ? ("off" as const) : a.voiceReplies,
       handoff: a.handoff,
       website,
+      email,
       profile: {
         name: a.name,
         role: a.role,
@@ -565,11 +728,12 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         catalog: !!catalog,
         hearsVoiceNotes: a.voiceNotes !== "off" && !!d.hearVoiceNotes,
         seesPhotos: a.photos !== "off" && !!d.seePhotos,
-        repliesByVoice: a.voiceReplies !== "off" && !!d.voiceReplies && !website,
+        repliesByVoice: a.voiceReplies !== "off" && !!d.voiceReplies && !website && !email,
         ownTools: tools.length > 0,
         booking: !!booking,
         followUps: !!tasks?.enabled,
         website,
+        email,
       } satisfies AgentProfile,
       editableFields: fields,
       /** What the branch sells (null: no catalogue tools). Frozen for the run like the rest. */
@@ -582,13 +746,13 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       tasks,
     };
   }
-  async function isWebsiteChat(channelAccountId: string) {
+  async function channelType(channelAccountId: string) {
     const [ch] = await db
       .select({ type: schema.channelAccount.type })
       .from(schema.channelAccount)
       .where(eq(schema.channelAccount.id, channelAccountId))
       .limit(1);
-    return ch?.type === "webchat";
+    return ch?.type ?? null;
   }
   type LoadedAgent = NonNullable<Awaited<ReturnType<typeof loadAgent>>> & {
     /** The chat's last message was already ours (an automation answered the trigger before handing over). */
@@ -662,10 +826,11 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         const got = await ctx.waitForEvent<InboundEventPayload>(name, {
           key,
           scope,
-          timeoutMs: agentLimits.idleMs,
+          // An email is answered on its own; the next one starts again, by the inbox's setting then.
+          timeoutMs: agent.email ? agentLimits.emailWaitMs : agentLimits.idleMs,
           lookbackFrom,
         });
-        if (got.timedOut) return "idle";
+        if (got.timedOut || got.event.payload.email === "draft") return "idle";
         if (got.event.payload.optOut === "stop") return "stopped";
         latest = got.event.payload;
         lookbackFrom = name;
@@ -709,7 +874,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       const now = await ctx.step(`t${turn}:live`, async (): Promise<LoadedAgent | false> => {
         const fresh = await loadAgent(agent.id, input.organizationId, input.channelAccountId);
         if (!fresh || !answers(fresh.status, input)) return false;
-        if (d.hearVoiceNotes && fresh.voiceNotes !== "off") {
+        if (d.hearVoiceNotes && fresh.voiceNotes !== "off" && !fresh.email) {
           try {
             await d.hearVoiceNotes({
               organizationId: input.organizationId,
@@ -724,7 +889,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
             console.warn("[agent] voice notes not heard:", (err as Error).message);
           }
         }
-        if (d.seePhotos && fresh.photos !== "off") {
+        if (d.seePhotos && fresh.photos !== "off" && !fresh.email) {
           try {
             await d.seePhotos({
               organizationId: input.organizationId,
@@ -779,9 +944,30 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         ? await ctx.step(`t${turn}:act`, () => carryOut(input, agent, confirmTap))
         : heldActNote;
       const typingStep = `t${turn}:typing`;
-      await ctx.step(typingStep, () => d.showTyping(input.conversationId, `${ctx.runId}_t${turn}`));
+      await ctx.step(typingStep, () =>
+        agent.email ? false : d.showTyping(input.conversationId, `${ctx.runId}_t${turn}`),
+      );
       const read: { at?: Date } = {};
-      const outcome = await oneTurn(ctx, input, agent, turn, read, actNote);
+      let outcome: TurnOutcome & { toldThem?: boolean } = await oneTurn(
+        ctx,
+        input,
+        agent,
+        turn,
+        read,
+        actNote,
+      );
+      // "I'll check with the team" has to reach the team: an email isn't followed up in the same chat.
+      if (agent.email && outcome.kind === "reply" && outcome.gap) {
+        const question = outcome.gap;
+        await ctx.step(`t${turn}:gap`, () => noteGap(input, agent, `${ctx.runId}:t${turn}:gap`, question));
+        outcome = {
+          kind: "handoff",
+          reason: "It isn't in what it was taught",
+          summary: `They asked: ${question}`,
+          text: outcome.text,
+          toldThem: true,
+        };
+      }
       lookbackFrom = typingStep;
       const stepKey = `${ctx.runId}:t${turn}`;
       // Just before the answer goes out: if the customer wrote again since the chat was read, drop
@@ -951,7 +1137,9 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     try {
       const result = await runTurn({
         model: modelFor(agent.model, process.env, agent.engine),
-        system: systemPrompt(agent.profile),
+        system: input.draft
+          ? `${systemPrompt(agent.profile)}\n\n${emailDraftRule}`
+          : systemPrompt(agent.profile),
         messages,
         tools,
         ctx: runCtx,
@@ -1088,7 +1276,8 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
 
   /** The tools for one turn, bound to this business and chat. */
   function agentTools(agent: LoadedAgent, runCtx: RunContext) {
-    return [...builtinAgentTools(agent, runCtx), ...ownTools(agent)];
+    const tools = [...builtinAgentTools(agent, runCtx), ...ownTools(agent)];
+    return agent.email ? emailTools(tools) : tools;
   }
 
   /** Booking for this chat: free times, booking after a Yes, and the customer's own bookings. */
@@ -1501,6 +1690,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       if (r.type === "audio")
         text = voiceNoteLine(content, r.direction === "inbound" ? "customer" : "us", hears);
       if (r.type === "image") text = photoLine(content, r.direction === "inbound" ? "customer" : "us", sees);
+      if (r.type === "email") text = emailLine(content, r.direction === "inbound" ? "customer" : "us");
       if (r.type === "location" && content.latitude) text = `[shared a location: ${text ?? ""}]`.trim();
       // A voice call: what was said, when the call was summarised.
       if (r.type === "call") {
@@ -1557,7 +1747,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     const [c] = await db.select().from(schema.contact).where(eq(schema.contact.id, contactId)).limit(1);
     if (!c) return {};
     // What the team wrote on the card isn't for someone nobody has recognised.
-    if (agent.website) return { name: c.name };
+    if (agent.website || agent.email) return { name: c.name };
     const attrs = (c.attributes ?? {}) as Record<string, unknown>;
     const fields: Record<string, string> = {};
     for (const f of agent.editableFields) if (attrs[f.key] != null) fields[f.label] = String(attrs[f.key]);
@@ -1627,7 +1817,99 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       queueSend(input, agent, key, type, content, attachmentId);
 
   const sendText = (input: AgentRunInput, agent: LoadedAgent, stepKey: string, text: string) =>
-    queueSend(input, agent, stepKey, "text", { type: "text", text });
+    agent.email
+      ? sendEmail(input, agent, stepKey, text)
+      : queueSend(input, agent, stepKey, "text", { type: "text", text });
+
+  /** The agent's words as an email back to the customer, in the same thread and marked as automatic. */
+  async function sendEmail(
+    input: AgentRunInput,
+    agent: LoadedAgent,
+    stepKey: string,
+    text: string,
+  ): Promise<Sent> {
+    const m = schema.message;
+    const [[last], [chat]] = await Promise.all([
+      db
+        .select({ content: m.content })
+        .from(m)
+        .where(
+          and(eq(m.conversationId, input.conversationId), eq(m.direction, "inbound"), eq(m.type, "email")),
+        )
+        .orderBy(desc(m.sentAt))
+        .limit(1),
+      db
+        .select({
+          address: schema.contactIdentity.externalId,
+          name: schema.contactIdentity.profileName,
+          meta: schema.channelAccount.providerMeta,
+        })
+        .from(schema.conversation)
+        .innerJoin(
+          schema.contactIdentity,
+          eq(schema.contactIdentity.id, schema.conversation.contactIdentityId),
+        )
+        .innerJoin(schema.channelAccount, eq(schema.channelAccount.id, schema.conversation.channelAccountId))
+        .where(eq(schema.conversation.id, input.conversationId))
+        .limit(1),
+    ]);
+    if (!chat) return { ok: false, reason: "chat_gone" };
+    const signature = (chat.meta as { signature?: string | null }).signature?.trim();
+    return queueSend(
+      input,
+      agent,
+      stepKey,
+      "email",
+      replyEmail({
+        last: (last?.content ?? null) as EmailToAnswer | null,
+        to: [{ address: chat.address, name: chat.name }],
+        text: emailText(text),
+        signature: signature || `${agent.name}\n${agent.profile.businessName}`,
+        headers: automaticReplyHeaders,
+      }),
+    );
+  }
+
+  /** "Hi Omar," above the business's own hand-over words (which are in one language, so only for such names). */
+  async function emailGreeting(contactId: string): Promise<string> {
+    const [c] = await db
+      .select({ name: schema.contact.name })
+      .from(schema.contact)
+      .where(eq(schema.contact.id, contactId))
+      .limit(1);
+    const first = c?.name?.trim().split(/\s+/)[0] ?? "";
+    return /^\p{Script=Latin}[\p{Script=Latin}'-]*$/u.test(first) ? `Hi ${first},` : "";
+  }
+
+  /** Email: one turn whose words are kept on the customer's email, for the team to check and send. */
+  async function writeDraft(ctx: WorkflowContext, input: AgentRunInput, agent: LoadedAgent) {
+    const outcome = await oneTurn(ctx, input, agent, 1);
+    // No credits or the AI failed: there is nothing to offer, and nobody was promised anything.
+    if (outcome.kind === "handoff" && couldNotAnswer.has(outcome.reason)) return;
+    const { text, note } = draftOf(outcome, agent.name);
+    const messageId = input.trigger?.messageId;
+    if (!text || outcome.kind === "close" || !messageId) return;
+    await ctx.step("save draft", async () => {
+      const draft: EmailDraft = {
+        text: emailText(text),
+        agentId: agent.id,
+        agentName: agent.name,
+        note,
+        at: new Date().toISOString(),
+      };
+      const m = schema.message;
+      await db
+        .update(m)
+        .set({ content: sql`${m.content} || ${JSON.stringify({ draft })}::jsonb` })
+        .where(and(eq(m.id, messageId), eq(m.conversationId, input.conversationId)));
+      await publishInboxEvent(d.redis, input.organizationId, {
+        type: "message.updated",
+        conversationId: input.conversationId,
+        branchId: input.branchId || null,
+        messageId,
+      });
+    });
+  }
 
   /**
    * A plain reply: a voice note when the agent's Voice replies setting asks for one (always, or when
@@ -1942,7 +2224,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
           .limit(1)
       : [];
     const who = c?.name?.trim().split(/\s+/)[0] || "the customer";
-    const lead = `Reply to ${who} ${agent.website ? "in the website chat" : "on WhatsApp"}`;
+    const lead = `Reply to ${who} ${agent.website ? "in the website chat" : agent.email ? "by email" : "on WhatsApp"}`;
     if (reason === "A long chat") return `${lead} (a long chat)`;
     if (couldNotAnswer.has(reason)) return `${lead} (${agent.name} couldn't answer)`;
     return `${lead}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
@@ -1953,12 +2235,20 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     input: AgentRunInput,
     agent: LoadedAgent,
     stepKey: string,
-    o: Extract<TurnOutcome, { kind: "handoff" }>,
+    o: Extract<TurnOutcome, { kind: "handoff" }> & {
+      /** Its own words already say somebody will come back to them. */
+      toldThem?: boolean;
+    },
   ) {
-    if (o.text) await sendText(input, agent, stepKey, o.text);
+    // By email that's one email, not two in a row.
+    if (o.text && !agent.email) await sendText(input, agent, stepKey, o.text);
     // The customer always hears that a person is coming, even if the business cleared the message.
     const bye = agent.handoff.message.trim() || (o.text ? "" : agentHandoffSchema.parse({}).message);
-    if (bye) await sendText(input, agent, `${stepKey}:bye`, bye);
+    if (agent.email) {
+      const own = o.text?.trim();
+      const hello = own ? "" : await emailGreeting(input.contactId);
+      await sendText(input, agent, stepKey, [hello, own, o.toldThem ? "" : bye].filter(Boolean).join("\n\n"));
+    } else if (bye) await sendText(input, agent, `${stepKey}:bye`, bye);
     // "Also add a task whenever Mira hands a chat to the team" (Google Tasks), unless she added a
     // follow-up in this chat within the hour: the team already has a task for it.
     const followUp = agent.tasks?.onHandoff ? await recentFollowUp(input.conversationId) : null;
@@ -2005,7 +2295,8 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     stepKey: string,
     o: Extract<TurnOutcome, { kind: "close" }>,
   ) {
-    if (o.text) await sendText(input, agent, stepKey, o.text);
+    // "Thanks!" by email needs no answer, and answering it invites another.
+    if (o.text && !agent.email) await sendText(input, agent, stepKey, o.text);
     const [c] = await db
       .update(schema.conversation)
       .set({ status: "closed", updatedAt: new Date() })
@@ -2048,7 +2339,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
     };
   }
 
-  return { run, startRun, canTake, maybeStartUnclaimed, becomeTester, release, callHelpers };
+  return { run, startRun, canTake, maybeStartUnclaimed, takeEmail, becomeTester, release, callHelpers };
 }
 
 export type CallHelpers = NonNullable<

@@ -563,6 +563,10 @@ export function createAutomations({
     const live = isLive(controller?.run) ? controller : null;
     const labels = (live?.run.labels ?? {}) as Partial<AutomationRunLabels>;
 
+    // Emails go straight to the AI agent, by the inbox's setting: automations don't run on email yet.
+    if (ev.email)
+      return matched.length ? { action: "answered", runIds: matched } : agents.takeEmail(conv, ev);
+
     if (ev.optOut === "stop") {
       if (live && labels.stopOnOptOut !== false) {
         await kairos.cancel(live.run.id);

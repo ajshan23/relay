@@ -11,12 +11,16 @@ import {
   createEmbedder,
   createModelCaller,
   defaultMonthlyCredits,
+  draftOf,
+  draftRule,
+  emailLine,
+  emailText,
+  emailTools,
   modelFor,
   type RunContext,
   runTurn,
   searchTerms,
   systemPrompt,
-  type TurnOutcome,
 } from "@relay/agent";
 import { messagePreview, newId } from "@relay/core";
 import {
@@ -60,23 +64,6 @@ export type Draft = {
   /** The knowledge it looked at. */
   sources: string[];
 };
-
-/** The words of the agent's answer, whatever shape it chose. */
-function textOf(o: TurnOutcome): string {
-  switch (o.kind) {
-    case "reply":
-    case "options":
-    case "confirm":
-      return o.text;
-    case "handoff":
-    case "close":
-    case "items":
-    case "media":
-      return o.text ?? "";
-    default:
-      return "";
-  }
-}
 
 export async function draftReply(
   ctx: AppContext,
@@ -130,7 +117,11 @@ export async function draftReply(
       message: "This month's AI credits are used up. Add credits or wait for next month.",
     };
 
-  const [[org], [branch], [contact], history] = await Promise.all([
+  const [[channel], [org], [branch], [contact], history] = await Promise.all([
+    ctx.db
+      .select({ type: schema.channelAccount.type })
+      .from(schema.channelAccount)
+      .where(eq(schema.channelAccount.id, conversation.channelAccountId)),
     ctx.db
       .select({ name: schema.organization.name })
       .from(schema.organization)
@@ -164,6 +155,7 @@ export async function draftReply(
       .orderBy(desc(schema.message.sentAt))
       .limit(HISTORY),
   ]);
+  const email = channel?.type === "email";
   const lines: ChatLine[] = history
     .reverse()
     .map((m) => {
@@ -171,9 +163,11 @@ export async function draftReply(
       const description = typeof c.description === "string" ? c.description : null;
       const preview = messagePreview(m.type, c, m.direction).text;
       const text =
-        m.type === "text"
-          ? (preview ?? "")
-          : `[${m.type}${preview ? `: ${preview}` : ""}${description ? ` (shows: ${description})` : ""}]`;
+        m.type === "email"
+          ? emailLine(c, m.direction === "inbound" ? "customer" : "us")
+          : m.type === "text"
+            ? (preview ?? "")
+            : `[${m.type}${preview ? `: ${preview}` : ""}${description ? ` (shows: ${description})` : ""}]`;
       const from: ChatLine["from"] =
         m.direction === "inbound" ? "customer" : m.senderType === "user" ? "team" : "agent";
       return { from, text: text.trim(), at: m.sentAt };
@@ -197,9 +191,8 @@ export async function draftReply(
 
   // Free booking times are real; booking, moving and cancelling are refused (the teammate does that).
   const bookingSetup = await bookingSettingsOf(ctx.db, orgId, branchId);
-  const services = bookingSetup.enabled
-    ? await bookableServices(ctx.db, { organizationId: orgId, branchId })
-    : [];
+  const services =
+    bookingSetup.enabled && !email ? await bookableServices(ctx.db, { organizationId: orgId, branchId }) : [];
   const notInDraft = async (): Promise<never> => {
     throw new Error("Drafts don't change anything: suggest the time and let the team book it.");
   };
@@ -237,6 +230,7 @@ export async function draftReply(
     handoffWhen: agent.handoff.when,
     booking: !!booking,
     catalog: !!shape,
+    email,
   };
   const runCtx: RunContext = {
     orgId,
@@ -252,7 +246,7 @@ export async function draftReply(
   const embed = createEmbedder(ctx.config);
   const embedCatalog = createEmbedder(ctx.config, { dimensions: catalogEmbeddingDimensions });
   const sources = new Set<string>();
-  const tools = builtinTools({
+  const all = builtinTools({
     ...(booking ? { booking } : {}),
     editableFields: [],
     ...(shape
@@ -273,6 +267,8 @@ export async function draftReply(
       return hits.map((h) => ({ source: h.title, text: h.content, byTeam: h.kind === "qa" }));
     },
   });
+
+  const tools = email ? emailTools(all) : all;
 
   const draftId = randomUUID();
   try {
@@ -304,14 +300,8 @@ export async function draftReply(
           latencyMs: r.latencyMs,
         }),
     });
-    const o = result.outcome;
-    const text = textOf(o).trim();
-    const note =
-      o.kind === "handoff"
-        ? `${agent.name} thinks a person should answer this: ${o.reason}.`
-        : o.kind === "reply" && o.gap
-          ? `${agent.name} couldn't find this in what it was taught. Check before sending.`
-          : null;
+    const { text: words, note } = draftOf(result.outcome, agent.name);
+    const text = email ? emailText(words) : words;
     if (!text)
       return {
         ok: false,
@@ -330,10 +320,3 @@ export async function draftReply(
     };
   }
 }
-
-/** Added to the agent's instructions: it writes for a teammate, who sends the words as their own. */
-const draftRule = [
-  "Right now you are not talking to the customer yourself. A person from the team asked you to draft the next reply in this chat; they will read it, change it if needed and send it themselves.",
-  "Write only the message to send to the customer, in the same voice and language you would use. Don't hand the chat over or close it: if you can't answer, write a short, honest reply the team member can send (for example that they'll check and come back).",
-  "Never claim something was booked, changed or saved: you can't do that here. Suggest the time or step instead.",
-].join("\n");

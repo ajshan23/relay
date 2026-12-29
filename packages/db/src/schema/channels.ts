@@ -35,6 +35,8 @@ export type ChannelSettings = {
   calling?: boolean;
   /** WhatsApp records and transcribes calls on this number (it announces it to both sides first). */
   callRecording?: { enabled: boolean; purpose: string; language: string };
+  /** Email: what the AI agent does with emails to this inbox. Missing means off. */
+  emailAgent?: "off" | "draft" | "answer";
 };
 
 /** One coexistence sync (phone-app contacts or chat history) and how far it got. */

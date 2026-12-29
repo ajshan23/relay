@@ -5,6 +5,7 @@ export * from "./chat-lessons";
 export * from "./claude";
 export * from "./connect";
 export * from "./custom";
+export * from "./email";
 export * from "./human";
 export * from "./knowledge";
 export * from "./learn";

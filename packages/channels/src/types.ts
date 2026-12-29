@@ -101,6 +101,8 @@ export type EmailContent = {
   attachments: (MediaRef & { contentId: string | null; inline: boolean; sizeBytes: number })[];
   /** An automatic email: out-of-office, delivery report, mailing list. Never answered automatically. */
   automatic: boolean;
+  /** Amazon checked that the From address is real. Missing on emails from before this was kept. */
+  senderChecked?: boolean;
 };
 
 export type ProviderError = {

@@ -30,7 +30,13 @@ const registry = createChannelRegistry({
   meta: { baseUrl: "http://127.0.0.1:9", version: "v23.0", timeoutMs: 1000, appId: "1" },
   ses: { region: "ap-south-1", inboundDomain: "in.operium.test" },
 });
-const { ingest } = createIngest(db, registry);
+/** What the AI agent was told about each email, by its text. */
+const heard = new Map<string, string | undefined>();
+const { ingest } = createIngest(db, registry, {
+  onInbound: async (_tx, ev) => {
+    heard.set(ev.text, ev.email);
+  },
+});
 
 const eml = (id: string, extra = "") =>
   `From: Asha Menon <Asha.${T}@example.com>\r
@@ -57,15 +63,21 @@ JVBERi0xLjQKJcfsj6IK\r
 `;
 
 /** What SES would send after saving the email: here the email sits in Relay's own storage. */
-async function receive(raw: string, key: string, to = INBOX) {
+async function receive(
+  raw: string,
+  key: string,
+  to = INBOX,
+  { source = "x", ...verdicts }: { source?: string; [verdict: string]: unknown } = {},
+) {
   await fileStorage().put(key, new TextEncoder().encode(raw));
   const payload = {
     notificationType: "Received",
-    mail: { messageId: key, timestamp: new Date().toISOString(), source: "x", destination: [to] },
+    mail: { messageId: key, timestamp: new Date().toISOString(), source, destination: [to] },
     receipt: {
       recipients: [to],
       spamVerdict: { status: "PASS" },
       virusVerdict: { status: "PASS" },
+      ...verdicts,
       action: { type: "S3", bucketName: LOCAL_MAIL_BUCKET, objectKey: key },
     },
   };
@@ -261,6 +273,54 @@ describe("email channel", () => {
         ),
       );
     assert.equal(optOuts[0]?.source, "bounced");
+  });
+
+  it("tells the AI agent who may be answered, and nothing about automatic mail", async () => {
+    const mail = (id: string, subject: string, from: string, extra = "") =>
+      `From: ${from}\r\nTo: ${INBOX}\r\nSubject: ${subject}\r\nMessage-ID: <${id}@x>\r\n${extra}\r\nHello\r\n`;
+    const pass = { status: "PASS" };
+    const gray = { status: "GRAY" };
+    const people = `lea.${T}@shop.example`;
+    await receive(mail(`v1${T}`, "Checked", people), `t/${T}-v1.eml`, INBOX, { dmarcVerdict: pass });
+    await receive(mail(`v2${T}`, "Same domain", people), `t/${T}-v2.eml`, INBOX, {
+      source: "bounce@shop.example",
+      spfVerdict: pass,
+      dmarcVerdict: gray,
+    });
+    await receive(mail(`v3${T}`, "Forged", people), `t/${T}-v3.eml`, INBOX, {
+      source: "me@forger.example",
+      spfVerdict: pass,
+      dmarcVerdict: gray,
+    });
+    await receive(
+      mail(`v4${T}`, "Elsewhere", people, `Reply-To: other.${T}@example.org\r\n`),
+      `t/${T}-v4.eml`,
+      INBOX,
+      { dmarcVerdict: pass },
+    );
+    await receive(
+      mail(`v5${T}`, "Away", people, "Auto-Submitted: auto-replied\r\n"),
+      `t/${T}-v5.eml`,
+      INBOX,
+      { dmarcVerdict: pass },
+    );
+    await receive(mail(`v6${T}`, "Receipt", `no-reply.${T}@shop.example`), `t/${T}-v6.eml`, INBOX, {
+      dmarcVerdict: pass,
+    });
+    assert.deepEqual(
+      ["Checked", "Same domain", "Forged", "Elsewhere", "Away", "Receipt"].map((x) => [
+        x,
+        heard.get(`${x}\nHello`),
+      ]),
+      [
+        ["Checked", "answer"],
+        ["Same domain", "answer"],
+        ["Forged", "draft"],
+        ["Elsewhere", "draft"],
+        ["Away", undefined],
+        ["Receipt", undefined],
+      ],
+    );
   });
 });
 

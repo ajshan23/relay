@@ -105,6 +105,21 @@ describe("an inbox on Relay's own domain", () => {
     );
   });
 
+  it("keeps what the AI agent does with its emails, and refuses anything else", async () => {
+    const setting = async () => {
+      const [row] = await db
+        .select({ settings: schema.channelAccount.settings })
+        .from(schema.channelAccount)
+        .where(eq(schema.channelAccount.id, inbox));
+      return row?.settings;
+    };
+    assert.equal((await patch({ emailAgent: "draft" })).status, 200);
+    assert.deepEqual(await setting(), { emailAgent: "draft" });
+    assert.equal((await patch({ fromName: "Help desk" })).status, 200);
+    assert.deepEqual(await setting(), { emailAgent: "draft" }, "saving the name leaves it");
+    assert.notEqual((await patch({ emailAgent: "everything" })).status, 200);
+  });
+
   it("can't move to another address on that domain", async () => {
     const res = await patch({ fromAddress: "sales@ourdomain.test" });
     assert.equal(res.status, 422);

@@ -86,6 +86,7 @@ export function sesWebhookRoutes(ctx: AppContext) {
         recipients: [to],
         spamVerdict: { status: "PASS" },
         virusVerdict: { status: "PASS" },
+        dmarcVerdict: { status: "PASS" },
         action: { type: "S3", bucketName: LOCAL_MAIL_BUCKET, objectKey: key },
       },
     };
