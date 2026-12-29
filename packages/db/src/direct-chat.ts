@@ -2,6 +2,7 @@ import { newId } from "@relay/core";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { createDb } from "./client";
 import { type channelAccount, contactIdentity as ci, contact as ct, conversation as cv } from "./schema";
+import { detailsAreTheirs } from "./typed-details";
 
 type Db = ReturnType<typeof createDb>["db"];
 
@@ -61,7 +62,14 @@ export async function openDirectChat(
     [contact] = await db
       .select({ id: ct.id, phone: ct.phone, name: ct.name })
       .from(ct)
-      .where(and(eq(ct.organizationId, access.orgId), eq(ct.branchId, branchId), eq(ct.phone, digits)))
+      .where(
+        and(
+          eq(ct.organizationId, access.orgId),
+          eq(ct.branchId, branchId),
+          eq(ct.phone, digits),
+          detailsAreTheirs,
+        ),
+      )
       .limit(1);
     if (!contact) {
       const id = newId("contact");

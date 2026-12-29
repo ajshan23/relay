@@ -50,6 +50,7 @@ const ids = {
   org: `org_${T}`,
   branch: `br_${T}`,
   channel: `ch_${T}`,
+  website: `ch_w${T}`,
   agent: `agt_${T}`,
   automation: `aut_${T}`,
   version: `autv_${T}`,
@@ -231,6 +232,7 @@ const brain: ModelCaller = async (req) => {
       ],
     });
   }
+  if (text.includes("my bookings")) return r({ toolCalls: [{ id: "b4", name: "my_bookings", input: {} }] });
   const invite = said.join(" ").match(/invite me to ([A-Z2-9]{6}): (\S+)/);
   if (invite)
     return r({
@@ -329,7 +331,7 @@ const automations = createAutomations({
 const worker = automations.worker();
 
 let seq = 0;
-async function newChat(windowOpen = true) {
+async function newChat(windowOpen = true, on: "whatsapp" | "webchat" = "whatsapp") {
   seq++;
   const contactId = `ct_${T}_${seq}`;
   const identityId = `cid_${T}_${seq}`;
@@ -346,7 +348,7 @@ async function newChat(windowOpen = true) {
     organizationId: ids.org,
     contactId,
     branchId: ids.branch,
-    channelType: "whatsapp",
+    channelType: on,
     scope: "waba",
     externalId: `97150${seq}`,
   });
@@ -354,19 +356,19 @@ async function newChat(windowOpen = true) {
     id: conversationId,
     organizationId: ids.org,
     branchId: ids.branch,
-    channelAccountId: ids.channel,
+    channelAccountId: on === "webchat" ? ids.website : ids.channel,
     kind: "direct",
     contactId,
     contactIdentityId: identityId,
     status: "open",
     windowExpiresAt: windowOpen ? new Date(Date.now() + 86_400_000) : new Date(Date.now() - 1000),
   });
-  return { contactId, conversationId };
+  return { contactId, conversationId, channelAccountId: on === "webchat" ? ids.website : ids.channel };
 }
 
 let msgSeq = 0;
 async function customerSays(
-  chat: { contactId: string; conversationId: string },
+  chat: { contactId: string; conversationId: string; channelAccountId?: string },
   text: string,
   reply: { id: string; title: string } | null = null,
   replyTo: string | null = null,
@@ -379,7 +381,7 @@ async function customerSays(
       id: messageId,
       organizationId: ids.org,
       conversationId: chat.conversationId,
-      channelAccountId: ids.channel,
+      channelAccountId: chat.channelAccountId ?? ids.channel,
       direction: "inbound",
       senderType: "contact",
       type: reply ? (asButton ? "button" : "interactive") : "text",
@@ -396,7 +398,7 @@ async function customerSays(
       messageId,
       organizationId: ids.org,
       branchId: ids.branch,
-      channelAccountId: ids.channel,
+      channelAccountId: chat.channelAccountId ?? ids.channel,
       conversationId: chat.conversationId,
       contactId: chat.contactId,
       type: reply ? "interactive" : "text",
@@ -1850,6 +1852,66 @@ describe("bookings with Mira", () => {
       notes.some((n) => /invited asha@example\.com/.test(JSON.stringify(n.content))),
       "noted for the team",
     );
+  });
+});
+
+describe("Mira in the chat on a business's website", () => {
+  it("answers in writing, knows it's not WhatsApp, and never trusts a typed phone number", async () => {
+    await db.insert(schema.channelAccount).values({
+      id: ids.website,
+      organizationId: ids.org,
+      type: "webchat",
+      provider: "relay",
+      externalId: `web_${T}`,
+      displayName: "Website",
+      credentials: "none",
+      branchId: ids.branch,
+    });
+    await db.update(schema.aiAgent).set({ voiceReplies: "always" }).where(eq(schema.aiAgent.id, ids.agent));
+    const chat = await newChat(true, "webchat");
+    await customerSays(chat, "where is order 1001?");
+    const [reply] = await until("the answer", async () => {
+      const m = await agentMessages(chat.conversationId);
+      return m.length ? m : null;
+    });
+    assert.equal(reply?.type, "text", "no voice notes on a website");
+    assert.equal(
+      textOf(reply as never),
+      'Result: {"order":"1001","status":"out for delivery","phone":null}',
+      "the number on their contact is only what they typed",
+    );
+    const system = calls.at(-1)?.system ?? "";
+    assert.match(system, /chat on its website/);
+    assert.doesNotMatch(system, /customers on WhatsApp/);
+    assert.match(system, /nobody has checked who they are/);
+    await db.update(schema.aiAgent).set({ voiceReplies: "off" }).where(eq(schema.aiAgent.id, ids.agent));
+  });
+
+  it("shows only what was booked in this very chat", async () => {
+    const chat = await newChat(true, "webchat");
+    const elsewhere = await newChat();
+    const booking = (conversationId: string, reference: string) =>
+      db.insert(schema.booking).values({
+        id: newId("booking"),
+        organizationId: ids.org,
+        branchId: ids.branch,
+        contactId: chat.contactId,
+        conversationId,
+        title: "Haircut",
+        reference,
+        startsAt: new Date(Date.now() + 86_400_000),
+        endsAt: new Date(Date.now() + 90_000_000),
+        bookedBy: "ai",
+      });
+    await booking(elsewhere.conversationId, "OTHER2");
+    await booking(chat.conversationId, "MINE22");
+    await customerSays(chat, "what are my bookings?");
+    const [reply] = await until("the answer", async () => {
+      const m = await agentMessages(chat.conversationId);
+      return m.length ? m : null;
+    });
+    assert.match(textOf(reply as never), /MINE22/);
+    assert.doesNotMatch(textOf(reply as never), /OTHER2/);
   });
 });
 

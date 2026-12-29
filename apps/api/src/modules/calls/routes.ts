@@ -10,7 +10,7 @@ import {
   startCall,
   terminateCall,
 } from "@relay/channels";
-import { type CallStatus, messagePreview, newId, publishInboxEvent } from "@relay/core";
+import { type CallStatus, messagePreview, newId, publishInboxEvent, showUsername } from "@relay/core";
 import { canSeeChat } from "@relay/core/permissions";
 import { and, desc, eq, gt, inArray, insertOutboundMessage, or, planOf, schema, sql } from "@relay/db";
 import { Hono } from "hono";
@@ -96,11 +96,7 @@ export function callRoutes(ctx: AppContext) {
         endedAt: c.endedAt,
         durationSec: c.durationSec,
         contactName:
-          r?.contactName ??
-          r?.profileName ??
-          (r?.username ? (r.username.includes("@") ? r.username : `@${r.username}`) : null) ??
-          r?.contactPhone ??
-          "Customer",
+          r?.contactName ?? r?.profileName ?? showUsername(r?.username) ?? r?.contactPhone ?? "Customer",
         contactPhone: r?.contactPhone ?? null,
         channelName: r?.channelName ?? null,
         ...(withOffer && c.status === "ringing" ? { offerSdp: c.offerSdp } : {}),

@@ -439,6 +439,7 @@ function ThreadHeader({
 
   const c = d.conversation;
   const subtitle = [
+    d.visitor?.online ? "On your website now" : d.visitor?.online === false ? "Left your website" : null,
     d.channel.name,
     d.branch?.name,
     c.kind === "group" && d.group ? members(d.group.participantCount) : null,

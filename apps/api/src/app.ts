@@ -35,6 +35,7 @@ import { startRoutes } from "./modules/start/routes";
 import { roleRoutes, teamRoutes } from "./modules/team/routes";
 import { templateRoutes } from "./modules/templates/routes";
 import { unsubscribeRoutes } from "./modules/unsubscribe/routes";
+import { webchatRoutes } from "./modules/webchat/public";
 import { automationAnswerRoutes, automationWebhookRoutes } from "./modules/webhooks/automations";
 import { googleCalendarWebhookRoutes } from "./modules/webhooks/google-calendar";
 import { metaWebhookRoutes } from "./modules/webhooks/meta";
@@ -111,6 +112,8 @@ export function createApp(ctx: AppContext) {
   app.route("/api/start", startRoutes(ctx));
   // Trying an agent from a shared link (public: the person has no account).
   app.route("/api/try-link", tryLinkRoutes(ctx));
+  // The chat on businesses' own websites (public: visitors have no account).
+  app.route("/api/webchat", webchatRoutes(ctx));
   // Google sends managers back here without ?branch=, so before the branch-scoped routes.
   app.route("/api/bookings/google/callback", googleCallbackRoutes(ctx));
   app.route("/api/bookings", bookingRoutes(ctx));

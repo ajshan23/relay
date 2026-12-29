@@ -43,6 +43,7 @@ import {
   type AnyColumn,
   and,
   type createDb,
+  detailsAreTheirs,
   eq,
   followChannelPurpose,
   inArray,
@@ -53,6 +54,7 @@ import {
   type SQL,
   schema,
   sql,
+  WEBSITE_VISITOR,
 } from "@relay/db";
 import { reportError } from "@relay/errors";
 import { AGENT_PICKUP_DELAY_MS } from "../calls/voice/answer";
@@ -299,6 +301,7 @@ function createRun(
                 email
                   ? sql`lower(${schema.contact.email}) = ${email}`
                   : eq(schema.contact.phone, from.phone ?? ""),
+                detailsAreTheirs,
               ),
             )
             .limit(1)
@@ -311,9 +314,10 @@ function createRun(
             id: contactId,
             organizationId: account.organizationId,
             name: from.profileName,
-            phone: from.phone,
-            email,
+            phone: from.phone ?? from.typed?.phone ?? null,
+            email: email ?? from.typed?.email ?? null,
             branchId,
+            ...(account.type === "webchat" ? { source: WEBSITE_VISITOR } : {}),
           });
         const [row] = await tx
           .insert(schema.contactIdentity)
@@ -527,7 +531,7 @@ function createRun(
             ? { id: c.payload, title: c.text ?? "" }
             : null,
       adId: adIdOf(event.context.adReferral),
-      optOut: optOutReply(said),
+      optOut: optOutOf(account, event),
       sentAt: sentAt.toISOString(),
       location:
         event.content.type === "location"
@@ -553,7 +557,7 @@ function createRun(
     if (account.type === "email" || event.conversation.kind === "group") return null;
     const isReaction = event.kind === "reaction";
     // STOP and START change opt-outs too.
-    if (!isReaction && optOutReply(saidIn(event))) return null;
+    if (!isReaction && optOutOf(account, event)) return null;
     const scope = identityScope(account.providerMeta, event.from.scope);
     const ci = schema.contactIdentity;
     const cv = schema.conversation;
@@ -749,7 +753,12 @@ function createRun(
 
       // "STOP" in a one-to-one chat opts them out of marketing on this channel; "START" undoes it.
       // (Email has unsubscribe links instead.)
-      if (!isReaction && event.conversation.kind !== "group" && account.type !== "email") {
+      if (
+        !isReaction &&
+        event.conversation.kind !== "group" &&
+        account.type !== "email" &&
+        account.type !== "webchat"
+      ) {
         const said =
           event.content.type === "text"
             ? event.content.text
@@ -1966,6 +1975,10 @@ function saidIn(event: MessageReceived): string {
   if (c.type === "text" || c.type === "button") return c.text ?? "";
   return (c.type === "interactive" ? c.title : c.caption) ?? "";
 }
+
+/** "STOP" and "START", where they mean marketing. Nothing is ever sent first on a website chat. */
+const optOutOf = (account: Account, event: MessageReceived) =>
+  account.type === "webchat" ? null : optOutReply(saidIn(event));
 
 /** The ad id of a click-to-WhatsApp referral (Meta's source_id). */
 function adIdOf(referral: Record<string, unknown> | null): string | null {

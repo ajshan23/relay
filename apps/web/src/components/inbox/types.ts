@@ -126,6 +126,8 @@ export type ConversationDetail = {
       leftAt: string | null;
     }[];
   } | null;
+  /** Website chat only: whether they still have the page open (null: unknown), and where they wrote from. */
+  visitor?: { online: boolean | null; page: { url: string; title: string | null } | null } | null;
   canWork: boolean;
   /** Can give it to someone else, close and snooze it. */
   canAssign?: boolean;
@@ -200,6 +202,7 @@ export type ChannelSummary = {
   type: string;
   displayName: string;
   displayPhone: string | null;
+  externalId: string;
   status: string;
   /** The one branch this number belongs to: its conversations and contacts are that branch's. */
   branchId: string;

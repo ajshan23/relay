@@ -51,6 +51,8 @@ export function MarketingEditor({
     const s = sources?.find((x) => x.channelAccountId === id)?.source;
     return s ? sourceText[s] : null;
   };
+  // Nothing is ever sent first on a website chat.
+  const marketable = channels.filter((c) => c.type !== "webchat");
   return (
     <div className="flex flex-col gap-1">
       <label className="flex items-center justify-between gap-3 rounded-md px-1.5 py-1">
@@ -69,8 +71,8 @@ export function MarketingEditor({
           aria-label="Marketing on all channels"
         />
       </label>
-      {channels.length ? <div className="my-1 border-t" /> : null}
-      {channels.map((c) => {
+      {marketable.length ? <div className="my-1 border-t" /> : null}
+      {marketable.map((c) => {
         const out = optOuts.includes(c.id);
         return (
           <label key={c.id} className="flex items-center justify-between gap-3 rounded-md px-1.5 py-1">

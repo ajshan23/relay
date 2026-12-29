@@ -58,6 +58,10 @@ export function previewText(content: Record<string, unknown>): string | null {
   }
 }
 
+/** A username as people read it: "@asha", an email address or "Visitor 4F2A" as it is. */
+export const showUsername = (username: string | null | undefined): string | null =>
+  username ? (/[@ ]/.test(username) ? username : `@${username}`) : null;
+
 export type CallStatus = "ringing" | "connecting" | "active" | "ended" | "missed" | "rejected" | "failed";
 
 /** How a call reads in the chat list and in history: "Voice call", "Missed voice call"... */

@@ -45,6 +45,8 @@ export type AgentProfile = {
   followUps?: boolean;
   /** The branch takes bookings (the booking tools are offered). */
   booking?: boolean;
+  /** The chat is the one on the business's website, not WhatsApp. */
+  website?: boolean;
 };
 
 /** What the agent knows about the customer (volatile; placed after the history). */

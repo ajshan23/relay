@@ -298,6 +298,8 @@ export function eventRoutes(ctx: AppContext) {
 
   return {
     app,
+    /** This process's Redis subscriber, shared with the website visitors' streams. */
+    hub,
     /** Open streams, subscribed organizations and cached people on this process, for health checks. */
     stats: () => ({ ...hub.stats(), ...feeds.stats(), people: reach.size() }),
     close: () => hub.close(),

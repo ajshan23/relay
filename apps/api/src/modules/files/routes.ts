@@ -309,7 +309,7 @@ const MAX_SIDE = 2048;
  * longest side, JPEG quality 85, rotation applied. No visible difference in a chat, 5–10× smaller.
  * PNGs with transparency stay PNG. Returns null when the photo is already small enough.
  */
-async function shrinkPhoto(bytes: Uint8Array, mimeType: string) {
+export async function shrinkPhoto(bytes: Uint8Array, mimeType: string) {
   if (mimeType !== "image/jpeg" && mimeType !== "image/png") return null;
   const image = sharp(bytes, { failOn: "error" });
   const meta = await image.metadata();

@@ -1,5 +1,13 @@
-import { type InboxEvent, messagePreview, newId, publishInboxEvent, type SignalJob } from "@relay/core";
+import {
+  type InboxEvent,
+  messagePreview,
+  newId,
+  publishInboxEvent,
+  type SignalJob,
+  showUsername,
+} from "@relay/core";
 import { type TemplateContent, templateMessageContent, templateVariables } from "@relay/core/templates";
+import { webchatOnlineKey } from "@relay/core/webchat";
 import {
   AttachmentTaken,
   and,
@@ -253,11 +261,7 @@ export function conversationRoutes(ctx: AppContext) {
           title:
             r.kind === "group"
               ? (r.groupSubject ?? "Group chat")
-              : (r.contactName ??
-                r.profileName ??
-                r.phone ??
-                (r.username ? (r.username.includes("@") ? r.username : `@${r.username}`) : null) ??
-                "WhatsApp user"),
+              : (r.contactName ?? r.profileName ?? r.phone ?? showUsername(r.username) ?? "WhatsApp user"),
           activityAt: iso(activityAt),
           assignee: assignedUserId ? { id: assignedUserId, name: assigneeName, image: assigneeImage } : null,
           windowOpen: !!r.windowExpiresAt && r.windowExpiresAt > now,
@@ -352,6 +356,7 @@ export function conversationRoutes(ctx: AppContext) {
     ]);
     if (!account) return fail(c, 404, "not_found");
     const caps = channels().get(account.type)?.capabilities ?? null;
+    const visitor = account.type === "webchat" ? await visitorNow(conversation) : null;
     const now = new Date();
     return c.json({
       conversation: {
@@ -373,11 +378,7 @@ export function conversationRoutes(ctx: AppContext) {
             : (contact?.name ??
               contact?.identities[0]?.profileName ??
               contact?.identities[0]?.phone ??
-              (contact?.identities[0]?.username
-                ? contact.identities[0].username.includes("@")
-                  ? contact.identities[0].username
-                  : `@${contact.identities[0].username}`
-                : null) ??
+              showUsername(contact?.identities[0]?.username) ??
               "WhatsApp user"),
       },
       channel: {
@@ -405,6 +406,7 @@ export function conversationRoutes(ctx: AppContext) {
       assignee: assignee ?? null,
       contact,
       group,
+      visitor,
       canWork: await canWork(ctx, access, conversation),
       canAssign: canAssign(access, conversation),
       canNote: can(access, "chats.notes", {
@@ -413,6 +415,29 @@ export function conversationRoutes(ctx: AppContext) {
       }),
     });
   });
+
+  /** A website visitor: whether they still have the page open, and the one they last wrote from. */
+  async function visitorNow(conversation: typeof schema.conversation.$inferSelect) {
+    const m = schema.message;
+    const [[identity], [last]] = await Promise.all([
+      ctx.db
+        .select({ visitorId: schema.contactIdentity.externalId })
+        .from(schema.contactIdentity)
+        .where(eq(schema.contactIdentity.id, conversation.contactIdentityId ?? ""))
+        .limit(1),
+      ctx.db
+        .select({ page: sql<{ url: string; title: string | null } | null>`${m.content} #> '{context,page}'` })
+        .from(m)
+        .where(and(eq(m.conversationId, conversation.id), eq(m.direction, "inbound")))
+        .orderBy(desc(m.sentAt), desc(m.id))
+        .limit(1),
+    ]);
+    // Without Redis we don't know, and say nothing about it.
+    const online = identity
+      ? await ctx.redis.exists(webchatOnlineKey(identity.visitorId)).then(Boolean, () => null)
+      : null;
+    return { online, page: last?.page ?? null };
+  }
 
   async function contactDetails(contactId: string) {
     const [contact] = await ctx.db

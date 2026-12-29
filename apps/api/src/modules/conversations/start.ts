@@ -1,6 +1,6 @@
 import { identityScope, normalizeEmail } from "@relay/channels";
 import { ALWAYS_OPEN, newId } from "@relay/core";
-import { and, asc, eq, inArray, openDirectChat, schema, sql } from "@relay/db";
+import { and, asc, detailsAreTheirs, eq, inArray, openDirectChat, schema, sql } from "@relay/db";
 import { z } from "zod";
 import type { AppContext } from "../../context";
 import type { Access } from "../branches/access";
@@ -133,7 +133,14 @@ export async function ensureEmailChat(
     [contact] = await db
       .select({ id: ct.id, email: ct.email, name: ct.name })
       .from(ct)
-      .where(and(eq(ct.organizationId, orgId), eq(ct.branchId, branchId), sql`lower(${ct.email}) = ${email}`))
+      .where(
+        and(
+          eq(ct.organizationId, orgId),
+          eq(ct.branchId, branchId),
+          sql`lower(${ct.email}) = ${email}`,
+          detailsAreTheirs,
+        ),
+      )
       .limit(1);
     if (!contact) {
       const id = newId("contact");

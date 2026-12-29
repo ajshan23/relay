@@ -377,6 +377,11 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
 
   return (
     <div className="relative flex flex-col gap-1.5">
+      {!note && detail.visitor?.online === false ? (
+        <p className="px-1 text-xs text-muted-foreground">
+          They've left your website. They'll see your reply when they open the chat there again.
+        </p>
+      ) : null}
       {suggesting ? (
         <SuggestionList
           title={note ? "Mention a teammate" : "Quick replies"}
@@ -623,17 +628,19 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
                   <TooltipContent>Send a template</TooltipContent>
                 </Tooltip>
               ) : null}
-              <span
-                title="Time left in the reply window"
-                className={cn(
-                  "ml-1 inline-flex items-center gap-1 text-xs whitespace-nowrap",
-                  closingSoon ? "font-medium text-warning" : "text-muted-foreground",
-                )}
-              >
-                <Icon name="clock" size="xs" />
-                <span className="sr-only">Reply window:</span>
-                {left}
-              </span>
+              {caps?.replyWindowHours ? (
+                <span
+                  title="Time left in the reply window"
+                  className={cn(
+                    "ml-1 inline-flex items-center gap-1 text-xs whitespace-nowrap",
+                    closingSoon ? "font-medium text-warning" : "text-muted-foreground",
+                  )}
+                >
+                  <Icon name="clock" size="xs" />
+                  <span className="sr-only">Reply window:</span>
+                  {left}
+                </span>
+              ) : null}
             </>
           )}
           {note ? (

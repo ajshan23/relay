@@ -1,5 +1,6 @@
 import { type AccountRef, type ChannelRegistry, createChannelRegistry } from "@relay/channels";
-import { decryptSecretJson, env, sesConfig } from "@relay/core";
+import { decryptSecretJson, env, type Publisher, sesConfig } from "@relay/core";
+import { webchatChannel } from "@relay/core/webchat";
 import type { schema } from "@relay/db";
 
 /*
@@ -8,6 +9,12 @@ import type { schema } from "@relay/db";
  */
 
 let registry: ChannelRegistry | undefined;
+let redis: Publisher | undefined;
+
+/** What website chats are told through. Set once, when the worker starts. */
+export function connectChannels(publisher: Publisher) {
+  redis = publisher;
+}
 
 export function channels(): ChannelRegistry {
   if (!registry) {
@@ -20,6 +27,9 @@ export function channels(): ChannelRegistry {
         appId: config.META_APP_ID,
       },
       ses: sesConfig(config),
+      webchat: {
+        tell: async (visitorId, event) => redis?.publish(webchatChannel(visitorId), JSON.stringify(event)),
+      },
     });
   }
   return registry;

@@ -17,6 +17,11 @@ export type ChannelIdentity = {
   phone: string | null;
   username: string | null;
   profileName: string | null;
+  /**
+   * What they typed about themselves (website chat): goes on a new contact for the team to see. Nothing
+   * proves it's theirs, so it never decides who they are.
+   */
+  typed?: { email: string | null; phone: string | null };
 };
 
 export type MediaRef = {
@@ -112,6 +117,8 @@ export type MessageContext = {
   frequentlyForwarded: boolean;
   referredProduct: { catalogId: string; productId: string } | null;
   adReferral: Record<string, unknown> | null;
+  /** Website chat: the page they wrote from. */
+  page?: { url: string; title: string | null } | null;
 };
 
 type Routed = {

@@ -21,6 +21,8 @@ import {
 import { Skeleton } from "@relay/ui/ui/skeleton";
 import { Switch } from "@relay/ui/ui/switch";
 import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Fragment, useState } from "react";
 import { channelIcon } from "@/components/inbox/conversation-list";
 import { keys, useChannels } from "@/components/inbox/queries";
@@ -31,6 +33,7 @@ import { useMe } from "@/lib/me";
 import { CallRecordingRow } from "./call-recording-row";
 import { useConnectWhatsApp } from "./connect-whatsapp";
 import { AddEmailDialog, EmailSettingsDialog, emailFacts } from "./email-channel";
+import { AddWebsiteChatDialog, websiteFacts } from "./website-chat";
 
 /**
  * Settings → Channels: the business's connected channels. Owners and admins connect a WhatsApp number
@@ -113,6 +116,8 @@ export function ChannelsSettings() {
   const connect = useConnectWhatsApp();
   const [saving, setSaving] = useState<string | null>(null);
   const [addingEmail, setAddingEmail] = useState(false);
+  // "Add her to your website" on the first-day screens comes here to do just that.
+  const [addingWebsite, setAddingWebsite] = useState(useSearchParams().get("add") === "website");
   const [emailOpenId, setEmailOpenId] = useState<string | null>(null);
   const emailOpen = channels.data?.find((c) => c.id === emailOpenId) ?? null;
 
@@ -183,7 +188,9 @@ export function ChannelsSettings() {
     const ok = await confirm({
       title: `Disconnect ${ch.displayName}?`,
       description:
-        "Relay stops sending and receiving on this number. Conversations and contacts stay. You can reconnect it later.",
+        ch.type === "webchat"
+          ? "The chat button disappears from your website. Conversations and contacts stay. You can turn it on again later with the same code."
+          : "Relay stops sending and receiving on this number. Conversations and contacts stay. You can reconnect it later.",
       confirmLabel: "Disconnect",
       tone: "danger",
     });
@@ -200,6 +207,10 @@ export function ChannelsSettings() {
 
   const connectButton = canManageOrg ? (
     <div className="flex flex-wrap gap-2">
+      <Button variant="outline" onClick={() => setAddingWebsite(true)}>
+        <Icon name="website" />
+        Add website chat
+      </Button>
       <Button variant="outline" onClick={() => setAddingEmail(true)}>
         <Icon name="mail" />
         Add email
@@ -230,7 +241,7 @@ export function ChannelsSettings() {
         <EmptyState
           icon="message"
           title="No channels yet"
-          description="Connect your WhatsApp number or your support email to start talking to customers here. You can keep using the WhatsApp Business app on your phone."
+          description="Connect your WhatsApp number, add a chat to your website or connect your support email to start talking to customers here. You can keep using the WhatsApp Business app on your phone."
           action={connectButton}
         />
       ) : (
@@ -242,7 +253,13 @@ export function ChannelsSettings() {
               const tag = statusTag[ch.status];
               const meta = ch.providerMeta;
               const facts =
-                ch.type === "whatsapp" ? whatsappFacts(meta) : ch.type === "email" ? emailFacts(ch) : [];
+                ch.type === "whatsapp"
+                  ? whatsappFacts(meta)
+                  : ch.type === "email"
+                    ? emailFacts(ch)
+                    : ch.type === "webchat" && ch.status === "active"
+                      ? websiteFacts(ch)
+                      : [];
               const viaSignup = meta?.onboarding?.method === "embedded_signup";
               return (
                 <Fragment key={ch.id}>
@@ -273,6 +290,11 @@ export function ChannelsSettings() {
                       {ch.type === "email" && ch.status !== "disconnected" ? (
                         <Button size="sm" variant="outline" onClick={() => setEmailOpenId(ch.id)}>
                           Settings
+                        </Button>
+                      ) : null}
+                      {ch.type === "webchat" ? (
+                        <Button asChild size="sm" variant="outline">
+                          <Link href={`/settings/channels/website/${ch.id}`}>Settings</Link>
                         </Button>
                       ) : null}
                       {canManageOrg && ch.status === "setting_up" ? (
@@ -316,8 +338,10 @@ export function ChannelsSettings() {
                               {!can
                                 ? "Not available on this channel"
                                 : on
-                                  ? 'Blue ticks when someone opens their message, and "typing…" while you reply.'
-                                  : 'Customers won\'t see blue ticks or "typing…" from your team.'}
+                                  ? ch.type === "webchat"
+                                    ? '"Seen" when someone opens their message, and "typing…" while you reply.'
+                                    : 'Blue ticks when someone opens their message, and "typing…" while you reply.'
+                                  : `Customers won't see ${ch.type === "webchat" ? '"Seen"' : "blue ticks"} or "typing…" from your team.`}
                             </span>
                           </span>
                           <Switch
@@ -363,6 +387,7 @@ export function ChannelsSettings() {
         </p>
       ) : null}
       {connect.dialog}
+      <AddWebsiteChatDialog open={addingWebsite && canManageOrg} onOpenChange={setAddingWebsite} />
       <AddEmailDialog
         open={addingEmail}
         onOpenChange={setAddingEmail}

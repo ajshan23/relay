@@ -11,6 +11,7 @@ import type {
   OutboundMessage,
   Recipient,
 } from "./types";
+import { type WebchatConfig, webchatAdapter } from "./webchat/adapter";
 import { whatsappBroadcastError, whatsappTier } from "./whatsapp/broadcast-errors";
 import { whatsappCapabilities } from "./whatsapp/capabilities";
 import {
@@ -287,19 +288,25 @@ export type ChannelRegistry = {
   ses: SesClient;
 };
 
-/** All channel adapters Relay has. Instagram, Messenger, web chat and others are added here. */
-export function createChannelRegistry(config: { meta: GraphConfig; ses?: SesConfig }): ChannelRegistry {
+/** All channel adapters Relay has. Instagram, Messenger and others are added here. */
+export function createChannelRegistry(config: {
+  meta: GraphConfig;
+  ses?: SesConfig;
+  webchat?: WebchatConfig;
+}): ChannelRegistry {
   const ses = createSesClient(config.ses ?? { region: "ap-south-1", inboundDomain: "in.relay.invalid" });
   const email = emailAdapter(ses);
   const adapters: Partial<Record<ChannelType, ChannelAdapter>> = {
     whatsapp: whatsappAdapter(config.meta),
     email,
+    webchat: webchatAdapter(config.webchat),
   };
   const byMetaObject: Record<string, ChannelType> = { whatsapp_business_account: "whatsapp" };
   return {
     get: (type) => adapters[type] ?? null,
     parse(provider, payload) {
       if (provider === "ses") return email.parseWebhook(payload);
+      if (provider === "webchat") return adapters.webchat?.parseWebhook(payload) ?? [];
       if (provider !== "meta") return [];
       const object = (payload as { object?: string } | null)?.object ?? "";
       const type = byMetaObject[object];

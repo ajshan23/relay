@@ -18,6 +18,7 @@ import { useAskAgent, useKnowledge } from "@/components/agents/queries";
 import { ShareLinkButton } from "@/components/agents/share-link";
 import { commonQuestions, TestChatPanel, useTestChat } from "@/components/agents/test-chat";
 import { useMe } from "@/lib/me";
+import { addWebsite } from "./first-step";
 import { Learned } from "./learned";
 import { isWorking, type LearnRun, type Start, useStart, useStartActions } from "./queries";
 import { TeachMissing } from "./teach-missing";
@@ -348,42 +349,58 @@ function Meet({ start, run, agent }: { start: Start; run: LearnRun; agent: NonNu
 /** The one thing to do next. */
 function NextStep({ start, agent }: { start: Start; agent: NonNullable<Start["agent"]> }) {
   const live = agent.status === "live";
-  const next = !start.whatsapp
+  const reachable = start.whatsapp || start.website;
+  const next = !reachable
     ? {
-        title: `Put ${agent.name} on WhatsApp`,
-        note: "Connect your number. She answers no one until you say so.",
+        title: `Put ${agent.name} in front of your customers`,
+        note: "Connect your WhatsApp number or add a chat to your website. She answers no one until you say so.",
         label: "Connect WhatsApp",
         href: "/settings/channels",
+        other: addWebsite,
       }
-    : agent.status === "testing"
+    : !start.whatsapp && !live
       ? {
-          title: `${agent.name} answers only you for now`,
-          note: "Happy with her answers on WhatsApp? Choose which customers she takes.",
-          label: "Let her answer customers",
+          title: `Let ${agent.name} answer on your website`,
+          note: "The chat for your website is there. Visitors get no answers from her until you say so.",
+          label: "Let her answer",
           href: "/agents?view=go-live",
         }
-      : !live
+      : agent.status === "testing"
         ? {
-            title: `Test ${agent.name} on your real number`,
-            note: "WhatsApp is connected. She answers only you until you let her answer customers.",
-            label: "Test on WhatsApp",
-            href: "/agents?view=go-live&test=1",
+            title: `${agent.name} answers only you for now`,
+            note: "Happy with her answers on WhatsApp? Choose which customers she takes.",
+            label: "Let her answer customers",
+            href: "/agents?view=go-live",
           }
-        : {
-            title: `${agent.name} is live`,
-            note: "See who she's helping, and who is waiting for you.",
-            label: "Open Today",
-            href: "/today",
-          };
+        : !live
+          ? {
+              title: `Test ${agent.name} on your real number`,
+              note: "WhatsApp is connected. She answers only you until you let her answer customers.",
+              label: "Test on WhatsApp",
+              href: "/agents?view=go-live&test=1",
+            }
+          : {
+              title: `${agent.name} is live`,
+              note: "See who she's helping, and who is waiting for you.",
+              label: "Open Today",
+              href: "/today",
+            };
   return (
     <Panel padding="lg" className="flex flex-wrap items-center gap-4 border-primary/40 bg-accent">
       <span className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground">
-        <Icon name={live && start.whatsapp ? "success" : "whatsapp"} />
+        <Icon
+          name={live && reachable ? "success" : start.whatsapp || !start.website ? "whatsapp" : "website"}
+        />
       </span>
       <div className="min-w-0 flex-1 basis-52">
         <p className="font-medium">{next.title}</p>
         <p className="text-[13px] text-muted-foreground">{next.note}</p>
       </div>
+      {"other" in next && next.other ? (
+        <Button asChild variant="outline">
+          <Link href={next.other.href}>{next.other.label}</Link>
+        </Button>
+      ) : null}
       <Button asChild>
         <Link href={next.href}>
           {next.label}

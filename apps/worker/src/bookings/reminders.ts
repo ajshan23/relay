@@ -130,10 +130,13 @@ export function createBookingReminders(d: ReminderDeps) {
     const conv = await chatOf(r.b);
     if (!conv) return skip("The customer has no WhatsApp chat with this branch.");
     const [account] = await db
-      .select({ status: schema.channelAccount.status })
+      .select({ status: schema.channelAccount.status, type: schema.channelAccount.type })
       .from(schema.channelAccount)
       .where(eq(schema.channelAccount.id, conv.channelAccountId))
       .limit(1);
+    // It would sit there unseen until they happen to come back.
+    if (account?.type === "webchat")
+      return skip("Booked in your website's chat, where a reminder can't reach someone who has left.");
     if (account?.status !== "active") return skip("The WhatsApp number isn't connected.");
 
     const tz = r.timezone || "UTC";

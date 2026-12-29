@@ -60,6 +60,7 @@ import {
   compileFilter,
   createCatalogPresenter,
   type createDb,
+  detailsAreTheirs,
   eq,
   inArray,
   insertOutboundMessage,
@@ -357,6 +358,7 @@ export function createAutomations({
               eq(schema.contact.organizationId, m.organizationId),
               eq(schema.contact.branchId, m.branchId),
               inArray(sql`lower(${schema.contact.email})`, emails),
+              detailsAreTheirs,
             ),
           )
       : [];
@@ -515,7 +517,12 @@ export function createAutomations({
         .select({ id: c.id, name: c.name })
         .from(c)
         .where(
-          and(eq(c.organizationId, w.organizationId), eq(c.branchId, w.branchId), eq(c.phone, person.phone)),
+          and(
+            eq(c.organizationId, w.organizationId),
+            eq(c.branchId, w.branchId),
+            eq(c.phone, person.phone),
+            detailsAreTheirs,
+          ),
         )
         .orderBy(c.createdAt)
         .limit(1);

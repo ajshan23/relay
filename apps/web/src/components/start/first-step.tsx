@@ -34,6 +34,11 @@ export function FirstStep() {
         <p className="font-medium">{step.title}</p>
         <p className="text-[13px] text-muted-foreground">{step.note}</p>
       </div>
+      {step.other ? (
+        <Button asChild variant="outline">
+          <Link href={step.other.href}>{step.other.label}</Link>
+        </Button>
+      ) : null}
       <Button asChild>
         <Link href={step.href}>
           {step.label}
@@ -51,13 +56,24 @@ export function FirstStep() {
   );
 }
 
-type Step = { id: string; title: string; note: string; label: string; href: string };
+type Step = {
+  id: string;
+  title: string;
+  note: string;
+  label: string;
+  href: string;
+  /** Another way to the same goal. */
+  other?: { label: string; href: string };
+};
+
+/** Where a chat for the website is added, for those who can't connect a number (yet). */
+export const addWebsite = { label: "Add her to your website", href: "/settings/channels?add=website" };
 
 /** How long the good news about her first customer stays up. */
 const NEWS_MS = 3 * 86_400_000;
 
 function nextStep(
-  { agent, run, whatsapp, steps, oldChats, readyMade }: Start,
+  { agent, run, whatsapp, website, steps, oldChats, readyMade }: Start,
   closed: string[],
 ): Step | null {
   const name = agent?.name ?? "Mira";
@@ -81,15 +97,24 @@ function nextStep(
       label: "Let her learn my business",
       href: "/start",
     };
-  if (!whatsapp)
+  if (!whatsapp && !website)
     return {
       id: "connect",
-      title: live ? `${name} is live, but WhatsApp isn't connected` : `${name} is ready for WhatsApp`,
+      title: live ? `${name} is live, but nobody can reach her yet` : `${name} is ready for your customers`,
       note: live
-        ? "Connect your number and she starts answering."
-        : "Connect your number. She answers no one until you say so.",
+        ? "Connect your WhatsApp number or add a chat to your website, and she starts answering."
+        : "Connect your WhatsApp number or add a chat to your website. She answers no one until you say so.",
       label: "Connect WhatsApp",
       href: "/settings/channels",
+      other: addWebsite,
+    };
+  if (!whatsapp && !live)
+    return {
+      id: "website",
+      title: `Let ${name} answer on your website`,
+      note: "The chat for your website is there. Visitors get no answers from her until you say so.",
+      label: "Let her answer",
+      href: "/agents?view=go-live",
     };
   // Worth doing, but nothing waits for it: closing it brings the next step.
   if (oldChats && !closed.includes("chats"))

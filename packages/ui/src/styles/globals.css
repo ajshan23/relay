@@ -4,7 +4,8 @@
 /* Scan this package's components for class names. */
 @source "../";
 
-@custom-variant dark (&:is(.dark *));
+/* ".light" is a light part of a dark page. Inside :where, so it doesn't make dark styles any stronger. */
+@custom-variant dark (&:is(.dark *):not(:where(.light, .light *)));
 
 /*
  * Design tokens. The product ships two colour designs, FlowFlex light and FlowFlex dark.
@@ -99,7 +100,8 @@
 }
 
 /* FlowFlex light */
-:root {
+:root,
+.light {
   --radius: 4px;
   --background: #ffffff;
   --foreground: #100f0f;

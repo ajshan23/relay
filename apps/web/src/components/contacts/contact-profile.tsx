@@ -1,6 +1,7 @@
 "use client";
 
 import type { ContactFieldDef } from "@relay/core/contacts";
+import { showUsername } from "@relay/core/inbox";
 import { useConfirm } from "@relay/ui/components/confirm-dialog";
 import { Icon } from "@relay/ui/components/icon";
 import { Person } from "@relay/ui/components/person";
@@ -56,6 +57,7 @@ const sourceLabel: Record<string, string> = {
   manual: "Added by hand",
   import: "Imported",
   webhook: "Added by a webhook",
+  website: "Wrote on your website",
 };
 
 /** Everything about one contact, beside the table. Every value edits in place. */
@@ -209,13 +211,7 @@ export function ContactProfile({
                 <div key={i.id} className="flex items-center gap-2">
                   <Icon name={channelIcon(i.channelType)} size="sm" className="text-muted-foreground" />
                   <span className="truncate">
-                    {i.phone
-                      ? `+${i.phone}`
-                      : i.username
-                        ? i.username.includes("@")
-                          ? i.username
-                          : `@${i.username}`
-                        : (i.profileName ?? i.channelType)}
+                    {i.phone ? `+${i.phone}` : (showUsername(i.username) ?? i.profileName ?? i.channelType)}
                   </span>
                   {i.profileName && (i.phone || i.username) ? (
                     <span className="truncate text-muted-foreground">{i.profileName}</span>

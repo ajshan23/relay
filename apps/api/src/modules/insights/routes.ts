@@ -219,7 +219,7 @@ export function insightsRoutes(ctx: AppContext) {
     const cv = schema.conversation;
     const seen = visibleTo(access, branchId);
     const dayStart = sql`((${today}::date)::timestamp at time zone ${tz}) at time zone 'UTC'`;
-    const title = sql<string>`coalesce(${schema.contact.name}, ${schema.contactIdentity.profileName}, ${schema.contactIdentity.phone}, 'WhatsApp user')`;
+    const title = sql<string>`coalesce(${schema.contact.name}, ${schema.contactIdentity.profileName}, ${schema.contactIdentity.phone}, ${schema.contactIdentity.username}, 'WhatsApp user')`;
     const rowsQuery = () =>
       ctx.db
         .select({

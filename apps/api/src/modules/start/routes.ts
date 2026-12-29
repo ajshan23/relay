@@ -156,7 +156,7 @@ export function startRoutes(ctx: AppContext) {
 
   app.get("/", async (c) => {
     await endLost(c);
-    const [run, learned, agents, steps, whatsapp, note] = await Promise.all([
+    const [run, learned, agents, steps, channels, note] = await Promise.all([
       latestRun(c),
       latestLearned(c),
       ctx.db
@@ -169,17 +169,16 @@ export function startRoutes(ctx: AppContext) {
         .from(schema.startMilestone)
         .where(eq(schema.startMilestone.organizationId, c.var.access.orgId)),
       ctx.db
-        .select({ id: schema.channelAccount.id })
+        .selectDistinct({ type: schema.channelAccount.type })
         .from(schema.channelAccount)
         .where(
           and(
             eq(schema.channelAccount.organizationId, c.var.access.orgId),
             eq(schema.channelAccount.branchId, c.var.branchId),
-            eq(schema.channelAccount.type, "whatsapp"),
+            inArray(schema.channelAccount.type, ["whatsapp", "webchat"]),
             ne(schema.channelAccount.status, "disconnected"),
           ),
-        )
-        .limit(1),
+        ),
       ctx.db
         .select({ id: K.id, body: K.body })
         .from(K)
@@ -188,12 +187,13 @@ export function startRoutes(ctx: AppContext) {
         .limit(1),
     ]);
     const agent = agents.find((a) => a.id === run?.agentId) ?? agents[0] ?? null;
+    const whatsapp = channels.some((ch) => ch.type === "whatsapp");
     // Only looked up while it could be the next step.
-    const settingUp = agent && ["draft", "testing"].includes(agent.status) && whatsapp.length > 0;
+    const settingUp = agent && ["draft", "testing"].includes(agent.status) && whatsapp;
     const placed = { branchId: c.var.branchId };
     // After her first customer, what else Relay can do for them.
     const mayAutomate =
-      whatsapp.length > 0 &&
+      whatsapp &&
       steps.some((s) => s.step === "live") &&
       steps.some((s) => s.step === "first_customer") &&
       can(c.var.access, "automations.manage", placed) &&
@@ -214,7 +214,9 @@ export function startRoutes(ctx: AppContext) {
       factsSourceId: note[0]?.id ?? null,
       factsEdited: editedNote(run?.factsText ? run : learned, note[0]?.body),
       steps: Object.fromEntries(steps.map((s) => [s.step, s.at])),
-      whatsapp: whatsapp.length > 0,
+      whatsapp,
+      /** The branch has a chat on its website. */
+      website: channels.some((ch) => ch.type === "webchat"),
       canManage: canIn(c, "agent.manage"),
       canCatalogue: can(c.var.access, "catalogue.manage", { branchId: c.var.branchId }),
     });

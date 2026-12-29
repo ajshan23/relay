@@ -448,7 +448,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       try {
         // Recorded with the agent (not as a step of its own) so runs started before this check replay.
         const agent = await ctx.step("load agent", async () => {
-          const a = await loadAgent(input.agentId, input.organizationId);
+          const a = await loadAgent(input.agentId, input.organizationId, input.channelAccountId);
           return a && input.trigger
             ? { ...a, triggerAnswered: await lastWordIsOurs(input.conversationId) }
             : a;
@@ -471,13 +471,15 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
   );
 
   /** The agent's settings, frozen for this run (a mid-chat edit applies from the next chat). */
-  async function loadAgent(agentId: string, orgId: string) {
+  async function loadAgent(agentId: string, orgId: string, channelAccountId?: string) {
     const [a] = await db
       .select()
       .from(schema.aiAgent)
       .where(and(eq(schema.aiAgent.id, agentId), eq(schema.aiAgent.organizationId, orgId)))
       .limit(1);
     if (!a) return null;
+    // On the business's website the customer is a visitor nobody knows: see AgentProfile.website.
+    const website = channelAccountId ? await isWebsiteChat(channelAccountId) : false;
     const [org] = await db
       .select({ name: schema.organization.name })
       .from(schema.organization)
@@ -549,8 +551,9 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       engine: a.engine,
       voiceNotes: a.voiceNotes,
       photos: a.photos,
-      voiceReplies: a.voiceReplies,
+      voiceReplies: website ? ("off" as const) : a.voiceReplies,
       handoff: a.handoff,
+      website,
       profile: {
         name: a.name,
         role: a.role,
@@ -562,10 +565,11 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         catalog: !!catalog,
         hearsVoiceNotes: a.voiceNotes !== "off" && !!d.hearVoiceNotes,
         seesPhotos: a.photos !== "off" && !!d.seePhotos,
-        repliesByVoice: a.voiceReplies !== "off" && !!d.voiceReplies,
+        repliesByVoice: a.voiceReplies !== "off" && !!d.voiceReplies && !website,
         ownTools: tools.length > 0,
         booking: !!booking,
         followUps: !!tasks?.enabled,
+        website,
       } satisfies AgentProfile,
       editableFields: fields,
       /** What the branch sells (null: no catalogue tools). Frozen for the run like the rest. */
@@ -577,6 +581,14 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       /** Google Tasks for follow-ups (null: not connected). */
       tasks,
     };
+  }
+  async function isWebsiteChat(channelAccountId: string) {
+    const [ch] = await db
+      .select({ type: schema.channelAccount.type })
+      .from(schema.channelAccount)
+      .where(eq(schema.channelAccount.id, channelAccountId))
+      .limit(1);
+    return ch?.type === "webchat";
   }
   type LoadedAgent = NonNullable<Awaited<ReturnType<typeof loadAgent>>> & {
     /** The chat's last message was already ours (an automation answered the trigger before handing over). */
@@ -695,7 +707,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       // Voice notes are heard here too (turned into text on the message), so the answer below reads
       // them like typed messages; folded into this step so chats already running replay unchanged.
       const now = await ctx.step(`t${turn}:live`, async (): Promise<LoadedAgent | false> => {
-        const fresh = await loadAgent(agent.id, input.organizationId);
+        const fresh = await loadAgent(agent.id, input.organizationId, input.channelAccountId);
         if (!fresh || !answers(fresh.status, input)) return false;
         if (d.hearVoiceNotes && fresh.voiceNotes !== "off") {
           try {
@@ -1008,7 +1020,11 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       const fields: Record<string, string> = {};
       for (const [k, v] of Object.entries((c?.attributes ?? {}) as Record<string, unknown>))
         if (v != null && typeof v !== "object") fields[k] = String(v);
-      runCtx.contact = { phone: c?.phone ?? null, name: c?.name ?? null, fields };
+      // A website visitor's number is only what they typed: a tool that looks up "this customer's" orders
+      // with it would hand out someone else's.
+      runCtx.contact = agent.website
+        ? { phone: null, name: c?.name ?? null, fields: {} }
+        : { phone: c?.phone ?? null, name: c?.name ?? null, fields };
     }
     // Booking times are given in the customer's own time when their number says where they are.
     if (agent.booking) {
@@ -1113,13 +1129,18 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       ...(b.meetUrl ? { meetLink: b.meetUrl } : {}),
       status: b.status,
     });
-    const mine = async (reference: string) => {
-      if (!runCtx.contactId) return null;
+    const bookingsOfTheirs = async () => {
+      if (!runCtx.contactId) return [];
       const all = await upcomingBookingsFor(db, {
         organizationId: runCtx.orgId,
         contactId: runCtx.contactId,
         now: new Date(),
       });
+      // A website visitor sees what was booked in this very chat, whatever else is on the contact.
+      return agent.website ? all.filter((b) => b.conversationId === runCtx.conversationId) : all;
+    };
+    const mine = async (reference: string) => {
+      const all = await bookingsOfTheirs();
       return all.find((b) => b.reference.toUpperCase() === reference.trim().toUpperCase()) ?? null;
     };
     return {
@@ -1167,12 +1188,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
         return { booked: true, ...shown({ ...res.booking, meetUrl: res.meetUrl }) };
       },
       myBookings: async () => {
-        if (!runCtx.contactId) return { bookings: [] };
-        const all = await upcomingBookingsFor(db, {
-          organizationId: runCtx.orgId,
-          contactId: runCtx.contactId,
-          now: new Date(),
-        });
+        const all = await bookingsOfTheirs();
         return { bookings: all.map(shown) };
       },
       move: async ({ reference, date, time }) => {
@@ -1311,7 +1327,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       "",
       `Customer: ${[c?.name, c?.phone ? `+${c.phone}` : null].filter(Boolean).join(", ") || "unknown"}`,
       `Chat: ${deps.appUrl.replace(/\/$/, "")}/conversations?view=all&c=${t.conversationId}`,
-      `Added by ${agent.name} from WhatsApp.`,
+      `Added by ${agent.name} from ${agent.website ? "your website's chat" : "WhatsApp"}.`,
     ].join("\n");
     const day = localTime(t.now, tz).date;
     const hash = createHash("sha1").update(t.title.trim().toLowerCase()).digest("hex").slice(0, 12);
@@ -1540,6 +1556,8 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
   async function contactFacts(contactId: string, agent: LoadedAgent): Promise<ContactFacts> {
     const [c] = await db.select().from(schema.contact).where(eq(schema.contact.id, contactId)).limit(1);
     if (!c) return {};
+    // What the team wrote on the card isn't for someone nobody has recognised.
+    if (agent.website) return { name: c.name };
     const attrs = (c.attributes ?? {}) as Record<string, unknown>;
     const fields: Record<string, string> = {};
     for (const f of agent.editableFields) if (attrs[f.key] != null) fields[f.label] = String(attrs[f.key]);
@@ -1924,7 +1942,7 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
           .limit(1)
       : [];
     const who = c?.name?.trim().split(/\s+/)[0] || "the customer";
-    const lead = `Reply to ${who} on WhatsApp`;
+    const lead = `Reply to ${who} ${agent.website ? "in the website chat" : "on WhatsApp"}`;
     if (reason === "A long chat") return `${lead} (a long chat)`;
     if (couldNotAnswer.has(reason)) return `${lead} (${agent.name} couldn't answer)`;
     return `${lead}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;

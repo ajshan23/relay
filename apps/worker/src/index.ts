@@ -53,6 +53,7 @@ import { type MediaJob as CatalogMediaJob, createCatalogMediaProcessor } from ".
 import { createMediaProcessor } from "./channels/media";
 import { createOnboardingProcessor, type OnboardingJob } from "./channels/onboarding";
 import { createOutboxProcessor, type OutboxJob } from "./channels/outbox";
+import { connectChannels } from "./channels/registry";
 import { createSesQueueReader, createSqs } from "./channels/ses-queue";
 import { createSignalProcessor } from "./channels/signals";
 import { createTemplateProcessor, type TemplateJob } from "./channels/templates";
@@ -74,6 +75,7 @@ const config = env();
 const notScheduled = (area: string) => (err: unknown) =>
   void reportError(err, { area, group: "timer not set up" });
 const connection = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
+connectChannels(connection);
 /*
  * Two sets of database connections: messages (coming in, going out, automations) and everything else, so
  * a big import or a broadcast being prepared never makes a reply wait for a free connection.

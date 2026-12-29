@@ -364,7 +364,7 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
     } else {
       if (!identity) throw new UnrecoverableError("direct conversation without identity");
       to =
-        account.type === "email"
+        account.type === "email" || account.type === "webchat"
           ? { kind: "direct", phone: null, userId: identity.externalId }
           : {
               kind: "direct",
@@ -453,7 +453,8 @@ export function createOutboxProcessor({ db, redis }: { db: Db; redis: Redis }) {
 
     // Carousel cards carry their pictures as links WhatsApp fetches: signed for a week.
     let carouselLinks: Map<string, string> | undefined;
-    if (interactiveKind === "carousel") {
+    // (The website's chat window gets its own when it loads the message.)
+    if (interactiveKind === "carousel" && account.type !== "webchat") {
       const cards = ((message.content as { cards?: { fileId?: string }[] }).cards ?? []).map(
         (c) => c.fileId ?? "",
       );

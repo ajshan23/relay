@@ -293,6 +293,25 @@ describe("the one reminder", () => {
     assert.equal(d?.url, "https://relay.example/settings/channels");
   });
 
+  it("leaves a business alone that has a chat on its website: the reminder is about WhatsApp", async () => {
+    await agentIs("draft");
+    await connect("disconnected");
+    await step("learned", at("10T06:05"));
+    await db.insert(schema.channelAccount).values({
+      id: `ch_web${T}`,
+      organizationId: org,
+      branchId: branch,
+      type: "webchat",
+      provider: "relay",
+      externalId: `web_${T}`,
+      displayName: "Website",
+      credentials: "none",
+      createdAt: at("10T06:10"),
+    });
+    assert.equal((await sweep(NEXT_DAY)).reminders, 0);
+    await db.delete(schema.channelAccount).where(eq(schema.channelAccount.id, `ch_web${T}`));
+  });
+
   it("leaves businesses alone that are live, paused, busy or long here", async () => {
     await step("learned", at("10T06:05"));
     assert.equal((await sweep(NEXT_DAY)).reminders, 0, "live");

@@ -31,6 +31,8 @@ export type Start = {
   factsEdited: string | null;
   steps: Partial<Record<StartStep, string>>;
   whatsapp: boolean;
+  /** The branch has a chat on its website. */
+  website: boolean;
   /** There are old chats she could learn from, and nobody has started that yet. */
   oldChats: boolean;
   /** She has customers, and none of the ready-made automations have been touched. */

@@ -1,5 +1,6 @@
 "use client";
 
+import { showUsername } from "@relay/core/inbox";
 import { Icon } from "@relay/ui/components/icon";
 import { Person } from "@relay/ui/components/person";
 import { SidePanel } from "@relay/ui/components/side-panel";
@@ -57,21 +58,31 @@ export function DetailsPanel({ detail: d, open, onOpenChange }: Props) {
                       ? "WhatsApp"
                       : i.channelType === "email"
                         ? "Email"
-                        : i.channelType
+                        : i.channelType === "webchat"
+                          ? "Website chat"
+                          : i.channelType
                   }
                 >
                   {i.phone
                     ? `+${i.phone.replace(/^\+/, "")}`
-                    : i.channelType === "email" && i.username
-                      ? i.username
-                      : i.username
-                        ? `@${i.username}`
-                        : (i.profileName ?? "Phone hidden")}
+                    : (showUsername(i.username) ?? i.profileName ?? "Phone hidden")}
                 </Row>
               ))
             : null}
           {!isGroup && d.contact?.identities[0]?.profileName ? (
             <Row label="Profile name">{d.contact.identities[0].profileName}</Row>
+          ) : null}
+          {d.visitor?.page ? (
+            <Row label="Wrote from">
+              <a
+                href={d.visitor.page.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary hover:underline"
+              >
+                {d.visitor.page.title ?? d.visitor.page.url.replace(/^https?:\/\//, "")}
+              </a>
+            </Row>
           ) : null}
           <Row label="Channel">{d.channel.name}</Row>
           <Row label="Branch">{d.branch?.name ?? "None"}</Row>

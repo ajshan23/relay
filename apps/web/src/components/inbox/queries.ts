@@ -80,6 +80,8 @@ export function useConversation(id: string | null) {
     queryKey: keys.detail(id ?? ""),
     queryFn: () => api<ConversationDetail>(`/conversations/${id}`),
     enabled: !!id,
+    // A website visitor can leave without a word.
+    refetchInterval: (q) => (q.state.data?.visitor ? 30_000 : false),
     retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 2,
   });
 }

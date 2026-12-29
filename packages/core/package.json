@@ -33,6 +33,8 @@
     "./system-health": "./src/system-health.ts",
     "./try-link": "./src/try-link.ts",
     "./unsubscribe": "./src/unsubscribe.ts",
+    "./webchat": "./src/webchat.ts",
+    "./webchat-token": "./src/webchat-token.ts",
     "./webhook": "./src/webhook.ts",
     "./webhook-answer": "./src/webhook-answer.ts"
   },

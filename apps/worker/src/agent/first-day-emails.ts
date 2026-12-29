@@ -9,7 +9,7 @@ import {
   setupStage,
 } from "@relay/core/first-day";
 import { relayUnsubscribeToken } from "@relay/core/unsubscribe";
-import { and, asc, type createDb, desc, eq, gte, isNull, ne, schema, sql } from "@relay/db";
+import { and, asc, type createDb, desc, eq, gte, inArray, isNull, ne, schema, sql } from "@relay/db";
 import type { EmailData, EmailKind, EmailOutbox } from "@relay/email";
 import { reportError } from "@relay/errors";
 
@@ -238,7 +238,7 @@ export function createFirstDayEmails(d: {
   async function reminder(org: { id: string; name: string; createdAt: Date }, now: Date) {
     const CA = schema.channelAccount;
     const A = schema.aiAgent;
-    const [steps, branches, numbers, agents] = await Promise.all([
+    const [steps, branches, channels, agents] = await Promise.all([
       db.select().from(schema.startMilestone).where(eq(schema.startMilestone.organizationId, org.id)),
       db
         .select({ timezone: schema.branch.timezone })
@@ -247,18 +247,27 @@ export function createFirstDayEmails(d: {
         .orderBy(asc(schema.branch.createdAt))
         .limit(1),
       db
-        .select({ at: CA.createdAt })
+        .select({ at: CA.createdAt, type: CA.type })
         .from(CA)
-        .where(and(eq(CA.organizationId, org.id), eq(CA.type, "whatsapp"), ne(CA.status, "disconnected"))),
+        .where(
+          and(
+            eq(CA.organizationId, org.id),
+            inArray(CA.type, ["whatsapp", "webchat"]),
+            ne(CA.status, "disconnected"),
+          ),
+        ),
       db.select({ status: A.status, name: A.name }).from(A).where(eq(A.organizationId, org.id)),
     ]);
     const last = new Date(
-      Math.max(...[org.createdAt, ...steps.map((s) => s.at), ...numbers.map((n) => n.at)].map(Number)),
+      Math.max(...[org.createdAt, ...steps.map((s) => s.at), ...channels.map((ch) => ch.at)].map(Number)),
     );
     if (!reminderDue({ joined: org.createdAt, last, now }, branches[0]?.timezone || "UTC")) return 0;
+    // On their website she's reachable already; the emails' next steps are all about WhatsApp.
+    const whatsapp = channels.some((ch) => ch.type === "whatsapp");
+    if (!whatsapp && channels.length) return 0;
     const stage = setupStage({
       steps: Object.fromEntries(steps.map((s) => [s.step, s.at])),
-      whatsapp: numbers.length > 0,
+      whatsapp,
       agents: agents.map((a) => a.status),
     });
     if (!stage) return 0;
