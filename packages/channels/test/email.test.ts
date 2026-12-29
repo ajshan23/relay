@@ -324,6 +324,45 @@ describe("SES notifications", () => {
   });
 });
 
+describe("the sender customers see", () => {
+  const sentFrom = async (fromName: string) => {
+    let from = "";
+    const ses = {
+      ...createSesClient({ region: "ap-south-1", inboundDomain: "in.relay.test" }),
+      sendRaw: async (input: { from: string }) => {
+        from = input.from;
+        return { messageId: "m1" };
+      },
+    };
+    await emailAdapter(ses).send(
+      {
+        externalId: "lumen-abc123@in.relay.test",
+        credentials: { accessToken: "" },
+        providerMeta: { fromName, fromAddress: "support@lumen.test", domainStatus: "verified" },
+      },
+      { kind: "direct", phone: null, userId: "asha@example.com" },
+      { type: "text", text: "Hi" },
+      "msg_1",
+    );
+    return from;
+  };
+  it("has the inbox's name, not only its address", async () => {
+    assert.equal(await sentFrom("Lumen Clinics"), '"Lumen Clinics" <support@lumen.test>');
+    assert.equal(await sentFrom('Lumen "Marina" \\'), '"Lumen Marina" <support@lumen.test>');
+  });
+  it("keeps a name in any language, in pieces mail programs accept", async () => {
+    const name = "عيادات لومن للأسنان والتجميل في دبي مارينا وجميرا";
+    const from = await sentFrom(name);
+    assert.match(from, /^[\x20-\x7e]+ <support@lumen\.test>$/);
+    const words = [...from.matchAll(/=\?UTF-8\?B\?([^?]+)\?=/g)];
+    assert.ok(words.length > 1 && words.every((w) => w[0].length <= 75));
+    assert.equal(words.map((w) => Buffer.from(w[1] as string, "base64").toString()).join(""), name);
+  });
+  it("goes without a name that would make the sender very long", async () => {
+    assert.equal(await sentFrom("عيادة ".repeat(40)), "support@lumen.test");
+  });
+});
+
 describe("email adapter without AWS keys", () => {
   const ses = createSesClient({ region: "ap-south-1", inboundDomain: "in.operium.pro" });
   const adapter = emailAdapter(ses);

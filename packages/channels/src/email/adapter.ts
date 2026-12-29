@@ -1,7 +1,7 @@
 import type { ChannelAdapter } from "../adapter";
 import { GraphError } from "../meta/errors";
 import type { BroadcastErrorAction } from "../types";
-import { formatAddress, normalizeEmail } from "./address";
+import { formatAddress, normalizeEmail, senderHeader } from "./address";
 import { emailCapabilities } from "./capabilities";
 import { type EmailProviderMeta, emailSender } from "./meta";
 import {
@@ -90,7 +90,8 @@ export function emailAdapter(ses: SesClient): ChannelAdapter & {
       const [inbox, domain] = account.externalId.split("@") as [string, string];
       const { messageId } = await ses.sendRaw({
         raw,
-        from: sender,
+        // With only the address here, Gmail and Outlook showed no name, though the email itself has it.
+        from: senderHeader(sender, meta.fromName),
         to: [address, ...(email.cc ?? []), ...(email.bcc ?? [])],
         tags: { [SES_TAGS.message]: ourMessageId, [SES_TAGS.inbox]: inbox, [SES_TAGS.domain]: domain },
       });

@@ -64,3 +64,25 @@ export function formatAddress(address: string, name?: string | null): string {
   const n = (name ?? "").replace(/[\r\n"]/g, "").trim();
   return n ? `"${n}" <${address}>` : address;
 }
+
+/**
+ * formatAddress for Amazon's sender field, which takes only plain letters: a name in Arabic or with
+ * accents goes as encoded words (RFC 2047), each short enough for mail programs.
+ */
+export function senderHeader(address: string, name?: string | null): string {
+  const n = (name ?? "").replace(/[\r\n"\\]/g, "").trim();
+  if (!/[^\x20-\x7e]/.test(n)) return formatAddress(address, n);
+  const words: string[] = [];
+  let part = "";
+  for (const ch of n) {
+    if (Buffer.byteLength(part + ch) > 45) {
+      words.push(part);
+      part = "";
+    }
+    part += ch;
+  }
+  words.push(part);
+  const header = `${words.map((w) => `=?UTF-8?B?${Buffer.from(w).toString("base64")}?=`).join(" ")} <${address}>`;
+  // Amazon states no limit. An email without the name is better than one it might refuse.
+  return header.length <= 320 ? header : address;
+}
