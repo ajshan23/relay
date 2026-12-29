@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { type ReactNode, useEffect, useState } from "react";
 import { CALL_EVENT } from "@/components/calls/calls";
 import { useBranch } from "@/components/shell/branch-context";
+import { tellTemplateMoved } from "@/components/templates/purpose-news";
 import { useMe } from "@/lib/me";
 import { connectLive } from "./live-connection";
 import { applyPresence } from "./presence";
@@ -114,8 +115,10 @@ export function LiveUpdates() {
       onEvent: (type, data) => {
         try {
           const event = JSON.parse(data);
-          if (type === "template.updated") void qc.invalidateQueries({ queryKey: ["templates"] });
-          else if (type === "mention") onMention(event);
+          if (type === "template.updated") {
+            void qc.invalidateQueries({ queryKey: ["templates"] });
+            if (event.moved) void tellTemplateMoved(qc, event.templateId);
+          } else if (type === "mention") onMention(event);
           // A voice call rang, was picked up or ended: the call overlay (components/calls) takes it.
           else if (type === "call.updated")
             window.dispatchEvent(new CustomEvent(CALL_EVENT, { detail: event }));

@@ -581,12 +581,18 @@ export function parseWhatsAppWebhook(payload: unknown): NormalizedEvent[] {
       if (field === "template_category_update") {
         const id = String(value.message_template_id ?? "");
         const purpose = whatsappPurpose(str(value.new_category));
+        const next = whatsappPurpose(str(value.correct_category));
+        // Seconds since 1970, as a number (or, in other webhooks, as text).
+        const due = Number(value.category_update_timestamp);
         if (id && purpose)
           events.push({
             channel: "whatsapp",
             kind: "template.purpose_changed",
             templateExternalId: id,
             purpose,
+            ...(next && next !== purpose
+              ? { next: { purpose: next, at: due > 0 ? new Date(due * 1000) : null } }
+              : {}),
             at: new Date(),
           });
         continue;

@@ -1,6 +1,6 @@
 "use client";
 
-import { templateNameKey, templatePurposes } from "@relay/core/templates";
+import { templateNameKey } from "@relay/core/templates";
 import { FilterPills } from "@relay/ui/components/choice";
 import { useConfirm } from "@relay/ui/components/confirm-dialog";
 import { Icon } from "@relay/ui/components/icon";
@@ -24,6 +24,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { ApiError } from "@/lib/api";
 import { LibraryCards } from "./library";
 import { ChannelStatus, languages, previewLine } from "./parts";
+import { PurposeLabel, PurposeNews } from "./purpose-news";
 import { type Template, useTemplateActions, useTemplates } from "./queries";
 import { RefreshStatus } from "./refresh-status";
 
@@ -246,6 +247,7 @@ export function TemplatesList() {
   return (
     <div className="flex flex-col gap-4">
       {header}
+      <PurposeNews />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <FilterPills
           aria-label="Filter templates"
@@ -284,9 +286,7 @@ export function TemplatesList() {
                   >
                     {t.name}
                   </Link>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {templatePurposes[t.purpose].label}
-                  </span>
+                  <PurposeLabel template={t} />
                   {shared.has(templateNameKey(t.name)) ? (
                     <span className="min-w-0 truncate text-xs text-muted-foreground">
                       {languages.find((l) => l.value === t.language)?.label ?? t.language} · {t.slug}

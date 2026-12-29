@@ -248,12 +248,16 @@ export type TemplateStatusEvent = {
   at: Date;
 };
 
-/** The channel moved a template to another category, by itself or after an appeal. */
+/**
+ * The channel moved a template to another category, by itself or after an appeal. With `next` it only says
+ * that it will: `purpose` is then still the one it has.
+ */
 export type TemplatePurposeEvent = {
   channel: ChannelType;
   kind: "template.purpose_changed";
   templateExternalId: string;
   purpose: TemplatePurpose;
+  next?: { purpose: TemplatePurpose; at: Date | null };
   at: Date;
 };
 

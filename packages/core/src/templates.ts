@@ -27,6 +27,50 @@ export const templatePurposes: Record<TemplatePurpose, { label: string; hint: st
   },
 };
 
+/** The channel moved a template to another purpose by itself, or says it will. */
+export type PurposeNotice = {
+  kind: "moved" | "planned";
+  from: TemplatePurpose;
+  to: TemplatePurpose;
+  at: Date | null;
+  /** Somebody who manages templates has read it. */
+  seen: boolean;
+};
+
+/** A planned move that didn't come: the channel changed its mind (a review can stop it). */
+const PLAN_ENDS_AFTER_MS = 48 * 60 * 60_000;
+
+export function purposeNotice(
+  t: {
+    purpose: string;
+    purposeFrom: string | null;
+    purposeChangedAt: Date | null;
+    purposeNext: string | null;
+    purposeNextAt: Date | null;
+    purposeSeenAt: Date | null;
+  },
+  now = new Date(),
+): PurposeNotice | null {
+  const purpose = t.purpose as TemplatePurpose;
+  const seen = !!t.purposeSeenAt;
+  const due = t.purposeNextAt;
+  if (
+    t.purposeNext &&
+    t.purposeNext !== purpose &&
+    (!due || now.getTime() < due.getTime() + PLAN_ENDS_AFTER_MS)
+  )
+    return { kind: "planned", from: purpose, to: t.purposeNext as TemplatePurpose, at: due, seen };
+  if (t.purposeFrom && t.purposeFrom !== purpose)
+    return {
+      kind: "moved",
+      from: t.purposeFrom as TemplatePurpose,
+      to: purpose,
+      at: t.purposeChangedAt,
+      seen,
+    };
+  return null;
+}
+
 /**
  * Authentication (one-time code) templates: channels fix the wording, so a business only chooses
  * these settings. The message text is built from them by authContent().

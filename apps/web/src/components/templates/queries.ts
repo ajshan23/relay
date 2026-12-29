@@ -2,6 +2,7 @@
 
 import type { LibraryTemplate } from "@relay/core/template-library";
 import type {
+  PurposeNotice,
   TemplateContent,
   TemplateLimits,
   TemplatePurpose,
@@ -26,12 +27,17 @@ export type ChannelCopy = {
   decidedAt: string | null;
 };
 
+/** The channel moved a template to another purpose, or says it will. */
+export type Notice = Omit<PurposeNotice, "at"> & { at: string | null };
+export type TemplateNotice = { id: string; name: string; notice: Notice };
+
 export type Template = {
   id: string;
   name: string;
   slug: string;
   language: string;
   purpose: TemplatePurpose;
+  purposeNotice: Notice | null;
   content: TemplateContent;
   variables: TemplateVariable[];
   source: "relay" | "channel";
@@ -65,10 +71,34 @@ export const templateKeys = {
   list: () => ["templates", "list"] as const,
   one: (id: string) => ["templates", "one", id] as const,
   library: () => ["templates", "library"] as const,
+  notices: () => ["templates", "notices"] as const,
 };
 
 export function useTemplates() {
   return useQuery({ queryKey: templateKeys.list(), queryFn: () => api<TemplatesData>("/templates") });
+}
+
+/** Templates the channel moved (or will move) that nobody has marked as read. Only ones this person manages. */
+export const templateNoticesQuery = {
+  queryKey: templateKeys.notices(),
+  queryFn: () => api<{ notices: TemplateNotice[] }>("/templates/notices").then((r) => r.notices),
+};
+
+export function useTemplateNotices() {
+  return useQuery({
+    ...templateNoticesQuery,
+    // Not everyone may see templates: then there's nothing to say.
+    retry: (n, err) => !(err instanceof ApiError && err.status === 403) && n < 2,
+  });
+}
+
+export function useNoticesSeen() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) =>
+      api<{ seen: number }>("/templates/notices/seen", { method: "POST", json: { ids } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: templateKeys.all }),
+  });
 }
 
 export function useTemplate(id: string | null) {

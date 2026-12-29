@@ -1,8 +1,10 @@
 "use client";
 
+import type { TemplatePurpose } from "@relay/core/templates";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { inBranch } from "@/components/contacts/queries";
 import { useBranch } from "@/components/shell/branch-context";
+import type { Notice, TemplateNotice } from "@/components/templates/queries";
 import { api } from "@/lib/api";
 
 /* Shapes from /api/broadcasts (see apps/api/src/modules/broadcasts/routes.ts). */
@@ -108,7 +110,9 @@ export type Options = {
   templates: {
     id: string;
     name: string;
-    purpose: string;
+    purpose: TemplatePurpose;
+    /** The channel moved it to this purpose, or says it will move it. */
+    notice: Notice | null;
     language: string;
     channelAccountId: string;
     quality: string | null;
@@ -202,6 +206,8 @@ export function useBroadcast(id: string) {
           content: Options["templates"][number]["content"];
         } | null;
         templateNames: Record<string, string>;
+        /** Its templates the channel moved to another purpose since it was made, or will move. */
+        moved: TemplateNotice[];
         retrying: { count: number; next: string | null };
         variants: { variant: string; total: number; sent: number; read: number; replied: number }[];
         followUps: RelatedBroadcast[];

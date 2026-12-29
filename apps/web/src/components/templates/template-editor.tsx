@@ -42,6 +42,7 @@ import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { type Problem, ProblemList, useProblems } from "./form-problems";
 import { ChannelStatus, languages, MessagePreview, statusLook } from "./parts";
+import { PurposeNotice, purposeStory } from "./purpose-news";
 import {
   NotPublished,
   type Template,
@@ -181,12 +182,6 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
     knownPurpose.current = template.purpose;
     if (!before || before === template.purpose || draft.purpose === template.purpose) return;
     setDraft((d) => (d ? { ...d, purpose: template.purpose } : d));
-    notify.info(`This template now counts as ${templatePurposes[template.purpose].label}`, {
-      description:
-        template.purpose === "marketing"
-          ? "The channel decided this. Broadcasts with it skip people who opted out of marketing."
-          : "The channel decided this.",
-    });
   }, [template, draft]);
 
   // New templates go to every active channel that uses templates, unless the person unticks them.
@@ -434,6 +429,9 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
         </Link>
       </div>
 
+      {template?.purposeNotice && !template.purposeNotice.seen ? (
+        <PurposeNotice id={template.id} notice={template.purposeNotice} canManage={canManage} />
+      ) : null}
       {template?.channels.length ? <StatusBanner template={template} estimate={estimate} /> : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -505,6 +503,7 @@ export function TemplateEditor({ id, fromKey }: { id: string | null; fromKey: st
               </div>
               {purposeFixed ? (
                 <p className="text-xs text-muted-foreground">
+                  {template?.purposeNotice ? `${purposeStory(template.purposeNotice)} ` : null}
                   Approved as {templatePurposes[draft.purpose].label}, so this can't change. To use another
                   purpose, duplicate the template.
                 </p>

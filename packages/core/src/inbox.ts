@@ -154,8 +154,11 @@ export type InboxEvent =
       /** inbound: the customer is calling (rings for the team); outbound: a teammate called them. */
       direction: "inbound" | "outbound";
     }
-  /** A template or its review state on a channel changed. Templates are organization-wide. */
-  | { type: "template.updated"; templateId: string };
+  /**
+   * A template or its review state on a channel changed. Templates are organization-wide. `moved`: the
+   * channel put it in another category, or says it will; the people who manage templates are told.
+   */
+  | { type: "template.updated"; templateId: string; moved?: boolean };
 
 /** Anything with Redis's publish (an ioredis client). With eval, events are also kept for a while. */
 export type Publisher = {

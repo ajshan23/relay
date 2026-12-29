@@ -1,5 +1,6 @@
 "use client";
 
+import { templatePurposes } from "@relay/core/templates";
 import { Icon, type IconName } from "@relay/ui/components/icon";
 import { PageHeader } from "@relay/ui/components/page-header";
 import { Panel } from "@relay/ui/components/section";
@@ -13,6 +14,7 @@ import { Skeleton } from "@relay/ui/ui/skeleton";
 import { Switch } from "@relay/ui/ui/switch";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { purposeMeans, purposeStory } from "@/components/templates/purpose-news";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
@@ -929,9 +931,14 @@ function TemplateFields({
           placeholder={templates.length ? "Choose a template" : "No approved templates on this number"}
           options={templates.map((t) => ({
             value: t.id,
-            label: `${t.name} · ${t.purpose === "marketing" ? "Marketing" : t.purpose === "login" ? "Login" : "Updates"}${t.quality === "RED" ? " · low quality" : ""}`,
+            label: `${t.name} · ${templatePurposes[t.purpose].label}${t.quality === "RED" ? " · low quality" : ""}`,
           }))}
         />
+        {template?.notice ? (
+          <p className="text-[13px] text-muted-foreground">
+            {purposeStory(template.notice)} {purposeMeans(template.notice)}
+          </p>
+        ) : null}
       </div>
       {template ? (
         <div className="grid gap-5 xl:grid-cols-[1fr_280px]">

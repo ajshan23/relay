@@ -7,6 +7,7 @@ import { Button } from "@relay/ui/ui/button";
 import { Skeleton } from "@relay/ui/ui/skeleton";
 import { useSearchParams } from "next/navigation";
 import { FirstStep } from "@/components/start/first-step";
+import { PurposeNews } from "@/components/templates/purpose-news";
 import { ApiError } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { ChatList } from "./chat-lists";
@@ -59,6 +60,7 @@ export function TodayPage() {
         description={meta?.description}
       />
       {view === "everything" ? <FirstStep /> : null}
+      {view === "everything" ? <PurposeNews /> : null}
       {view === "yesterday" ? <DigestView period="yesterday" /> : null}
       {view === "this-week" ? <DigestView period="week" /> : null}
       {live ? (

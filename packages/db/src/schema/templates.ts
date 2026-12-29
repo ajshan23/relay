@@ -31,6 +31,14 @@ export const messageTemplate = pgTable(
     language: text("language").notNull().default("en"),
     /** updates | marketing | login */
     purpose: text("purpose").notNull(),
+    /** The channel moved it to `purpose` by itself: what it was before, and when. People are told. */
+    purposeFrom: text("purpose_from"),
+    purposeChangedAt: timestamp("purpose_changed_at"),
+    /** The channel said it will move it: to what, and when. */
+    purposeNext: text("purpose_next"),
+    purposeNextAt: timestamp("purpose_next_at"),
+    /** Somebody who manages templates read the news above. */
+    purposeSeenAt: timestamp("purpose_seen_at"),
     /** TemplateContent: header, body with {{details}}, footer, buttons. */
     content: jsonb("content").$type<Record<string, unknown>>().notNull(),
     /** TemplateVariable[]: each detail with its example. */

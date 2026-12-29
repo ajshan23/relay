@@ -393,6 +393,13 @@
       "when": 1798435066325,
       "tag": "0055_wait_webhook",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798529080868,
+      "tag": "0056_template_moved",
+      "breakpoints": true
     }
   ]
 }

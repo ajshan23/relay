@@ -4,6 +4,7 @@ import { templateLibrary } from "@relay/core/template-library";
 import {
   authContent,
   checkTemplate,
+  purposeNotice,
   slugify,
   type TemplateContent,
   type TemplateDefinition,
@@ -11,7 +12,7 @@ import {
   templateNameKey,
   templateVariables,
 } from "@relay/core/templates";
-import { and, asc, eq, followChannelPurpose, inArray, isNotNull, schema, sql } from "@relay/db";
+import { and, asc, eq, followChannelPurpose, inArray, isNotNull, or, schema, sql } from "@relay/db";
 import { Hono } from "hono";
 import { z } from "zod";
 import { accountRef, channels, providerFailure } from "../../channels";
@@ -101,8 +102,30 @@ export function templateRoutes(ctx: AppContext) {
       : copies.every((x) => onNumber(access, perm, x));
   }
 
-  const announce = (organizationId: string, templateId: string) =>
-    publishInboxEvent(ctx.redis, organizationId, { type: "template.updated", templateId });
+  const announce = (organizationId: string, templateId: string, moved = false) =>
+    publishInboxEvent(ctx.redis, organizationId, {
+      type: "template.updated",
+      templateId,
+      ...(moved ? { moved } : {}),
+    });
+
+  /** The templates of the business that the channel moved (or will move), which this person manages. */
+  async function movedTemplates(access: Access) {
+    const t = schema.messageTemplate;
+    const rows = await ctx.db
+      .select()
+      .from(t)
+      .where(and(eq(t.organizationId, access.orgId), or(isNotNull(t.purposeFrom), isNotNull(t.purposeNext))))
+      .orderBy(sql`coalesce(${t.purposeNextAt}, ${t.purposeChangedAt}) desc nulls last`);
+    const copies = await copiesOf(rows.map((r) => r.id));
+    return rows.flatMap((r) => {
+      const notice = purposeNotice(r);
+      const mine = copies.filter((x) => x.templateId === r.id);
+      return notice && mine.length && mine.every((x) => onNumber(access, "templates.manage", x))
+        ? [{ id: r.id, name: r.name, notice }]
+        : [];
+    });
+  }
 
   /** The business's channels with what their templates can hold (null: no templates). */
   async function orgChannels(orgId: string) {
@@ -141,6 +164,7 @@ export function templateRoutes(ctx: AppContext) {
       slug: t.slug,
       language: t.language,
       purpose: t.purpose,
+      purposeNotice: purposeNotice(t),
       content: t.content,
       variables: t.variables,
       source: t.source,
@@ -321,6 +345,30 @@ export function templateRoutes(ctx: AppContext) {
 
   app.get("/library", (c) => c.json({ library: templateLibrary }));
 
+  // Templates the channel moved to another purpose, or says it will, that nobody has marked as read.
+  app.get("/notices", async (c) =>
+    c.json({ notices: (await movedTemplates(c.var.access)).filter((t) => !t.notice.seen) }),
+  );
+
+  // "Got it": read for the whole business. The template keeps saying what happened.
+  app.post("/notices/seen", async (c) => {
+    const access = c.var.access;
+    const parsed = await parseBody(c, z.object({ ids: z.array(z.string()).min(1).max(500) }));
+    if ("error" in parsed) return parsed.error;
+    const ids = (await movedTemplates(access))
+      .filter((t) => !t.notice.seen && parsed.data.ids.includes(t.id))
+      .map((t) => t.id);
+    if (ids.length) {
+      await ctx.db
+        .update(schema.messageTemplate)
+        .set({ purposeSeenAt: new Date() })
+        .where(inArray(schema.messageTemplate.id, ids));
+      // One is enough: it refreshes every template on the screens that are open.
+      await announce(access.orgId, ids[0] as string);
+    }
+    return c.json({ seen: ids.length });
+  });
+
   app.get("/:id", async (c) => {
     const t = await findTemplate(c.var.access.orgId, c.req.param("id"));
     if (!t || !(await mayTouch(c.var.access, "templates.view", t.id))) return fail(c, 404, "not_found");
@@ -420,6 +468,16 @@ export function templateRoutes(ctx: AppContext) {
         .set({
           name: b.name,
           purpose: settled ? t.purpose : b.purpose,
+          // Somebody chose another purpose here: what the channel did before is no longer the story.
+          ...(!settled && b.purpose !== t.purpose
+            ? {
+                purposeFrom: null,
+                purposeChangedAt: null,
+                purposeNext: null,
+                purposeNextAt: null,
+                purposeSeenAt: null,
+              }
+            : {}),
           content: b.content as unknown as Record<string, unknown>,
           variables: tidyVariables(b.content as TemplateContent, b.variables),
           ...(fixed ? {} : { language, slug: freeSlug(rows, b.name, language, t.id) }),
@@ -503,6 +561,7 @@ export function templateRoutes(ctx: AppContext) {
     };
     /** The channel still has the version from before the last change here. */
     let earlier = false;
+    let moved = false;
     for (const [externalId, group] of byId) {
       const first = group.find((x) => onNumber(access, "templates.view", x.account));
       const adapter = first ? channels().get(first.account.type) : null;
@@ -517,7 +576,7 @@ export function templateRoutes(ctx: AppContext) {
       }
       // True for the approved version even while a change here waits: it's what the channel goes by.
       if (now.status === "ready" || now.status === "paused")
-        await followChannelPurpose(ctx.db, externalId, now.purpose);
+        moved = (await followChannelPurpose(ctx.db, externalId, now.purpose)).length > 0 || moved;
       const at = new Date();
       for (const { copy } of group) {
         // A change that is still on its way, or that the channel refused, isn't there yet: the approved
@@ -548,7 +607,7 @@ export function templateRoutes(ctx: AppContext) {
           );
       }
     }
-    await announce(access.orgId, t.id);
+    await announce(access.orgId, t.id, moved);
     const [one] = await withChannels([(await findTemplate(access.orgId, t.id)) ?? t]);
     return c.json({ template: one, earlier });
   });

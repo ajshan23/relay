@@ -49,6 +49,7 @@ import {
   isNull,
   ne,
   or,
+  planChannelPurpose,
   type SQL,
   schema,
   sql,
@@ -1235,15 +1236,21 @@ function createRun(
         templateId: schema.templateChannel.templateId,
         organizationId: schema.templateChannel.organizationId,
       });
-    if (event.status === "ready" || event.status === "paused")
-      await followChannelPurpose(db, event.templateExternalId, event.purpose);
+    const moved =
+      event.status === "ready" || event.status === "paused"
+        ? await followChannelPurpose(db, event.templateExternalId, event.purpose)
+        : [];
     const seen = new Set<string>();
     for (const r of rows) {
       if (seen.has(r.templateId)) continue;
       seen.add(r.templateId);
       changed.push({
         organizationId: r.organizationId,
-        event: { type: "template.updated", templateId: r.templateId },
+        event: {
+          type: "template.updated",
+          templateId: r.templateId,
+          ...(moved.some((m) => m.templateId === r.templateId) ? { moved: true } : {}),
+        },
       });
     }
   }
@@ -1893,10 +1900,14 @@ function createRun(
         continue;
       }
       if (event.kind === "template.purpose_changed") {
-        for (const t of await followChannelPurpose(db, event.templateExternalId, event.purpose))
+        const news = [
+          ...(await followChannelPurpose(db, event.templateExternalId, event.purpose)),
+          ...(event.next ? await planChannelPurpose(db, event.templateExternalId, event.next) : []),
+        ];
+        for (const t of news)
           changed.push({
             organizationId: t.organizationId,
-            event: { type: "template.updated", templateId: t.templateId },
+            event: { type: "template.updated", templateId: t.templateId, moved: true },
           });
         continue;
       }

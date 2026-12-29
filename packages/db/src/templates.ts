@@ -1,5 +1,5 @@
 import type { TemplatePurpose } from "@relay/core/templates";
-import { and, eq, inArray, ne, notExists, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { DbOrTx } from "./executor";
 import { templateChannel as C, messageTemplate as T } from "./schema/templates";
@@ -11,7 +11,7 @@ import { templateChannel as C, messageTemplate as T } from "./schema/templates";
  *
  * With copies on several business accounts, marketing on one of them counts for the template. Code
  * (login) templates have wording of their own, so they never change into or out of another kind.
- * Returns the templates that changed.
+ * What it was and when it moved are kept, so people can be told. Returns the templates that changed.
  */
 export async function followChannelPurpose(
   db: DbOrTx,
@@ -22,7 +22,14 @@ export async function followChannelPurpose(
   const other = alias(C, "other_copy");
   return db
     .update(T)
-    .set({ purpose })
+    .set({
+      purpose,
+      purposeFrom: sql`${T.purpose}`,
+      purposeChangedAt: new Date(),
+      purposeNext: null,
+      purposeNextAt: null,
+      purposeSeenAt: null,
+    })
     .where(
       and(
         inArray(T.id, db.select({ id: C.templateId }).from(C).where(eq(C.externalId, externalId))),
@@ -42,6 +49,33 @@ export async function followChannelPurpose(
                 ),
             )
           : undefined,
+      ),
+    )
+    .returning({ templateId: T.id, organizationId: T.organizationId });
+}
+
+/**
+ * The channel says it will move a template to another category (WhatsApp: a day ahead). Nothing changes
+ * yet; it's kept so people hear about it in time. Returns the templates this is news for.
+ */
+export async function planChannelPurpose(
+  db: DbOrTx,
+  externalId: string,
+  next: { purpose: TemplatePurpose; at: Date | null },
+): Promise<{ templateId: string; organizationId: string }[]> {
+  return db
+    .update(T)
+    .set({ purposeNext: next.purpose, purposeNextAt: next.at, purposeSeenAt: null })
+    .where(
+      and(
+        inArray(T.id, db.select({ id: C.templateId }).from(C).where(eq(C.externalId, externalId))),
+        ne(T.purpose, next.purpose),
+        // The same notice again (webhooks can come twice) isn't news.
+        or(
+          isNull(T.purposeNext),
+          ne(T.purposeNext, next.purpose),
+          sql`${T.purposeNextAt} is distinct from ${next.at?.toISOString() ?? null}::timestamp`,
+        ),
       ),
     )
     .returning({ templateId: T.id, organizationId: T.organizationId });

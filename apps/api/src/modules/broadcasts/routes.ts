@@ -3,7 +3,7 @@ import { messagePreview, newId } from "@relay/core";
 import { planDays, retryOf, templateMessage, valuesFor } from "@relay/core/broadcasts";
 import { numbersFor } from "@relay/core/permissions";
 import { writeWorkbook } from "@relay/core/sheets";
-import { type TemplateContent, templateVariables } from "@relay/core/templates";
+import { purposeNotice, type TemplateContent, templateVariables } from "@relay/core/templates";
 import {
   activeFields,
   and,
@@ -121,6 +121,15 @@ const draftSchema = z.object({
   test: testSchema.nullable().default(null),
 });
 
+/** What a template's purposeNotice is made of. */
+const movedColumns = {
+  purposeFrom: schema.messageTemplate.purposeFrom,
+  purposeChangedAt: schema.messageTemplate.purposeChangedAt,
+  purposeNext: schema.messageTemplate.purposeNext,
+  purposeNextAt: schema.messageTemplate.purposeNextAt,
+  purposeSeenAt: schema.messageTemplate.purposeSeenAt,
+};
+
 export function broadcastRoutes(ctx: AppContext) {
   const app = new Hono<BranchEnv>();
   app.use(requireSession, requireOrg(ctx), requireBranch(ctx), requirePermission("broadcasts.view"));
@@ -207,6 +216,7 @@ export function broadcastRoutes(ctx: AppContext) {
             id: schema.messageTemplate.id,
             name: schema.messageTemplate.name,
             purpose: schema.messageTemplate.purpose,
+            moved: movedColumns,
             language: schema.messageTemplate.language,
             content: schema.messageTemplate.content,
             channelAccountId: schema.templateChannel.channelAccountId,
@@ -252,8 +262,9 @@ export function broadcastRoutes(ctx: AppContext) {
           quality: meta.qualityFlag === "FLAGGED" ? "RED" : (meta.qualityRating ?? null),
         };
       }),
-      templates: templates.map((t) => ({
+      templates: templates.map(({ moved, ...t }) => ({
         ...t,
+        notice: purposeNotice({ purpose: t.purpose, ...moved }),
         variables: templateVariables(t.content as unknown as TemplateContent),
       })),
       lists,
@@ -324,12 +335,18 @@ export function broadcastRoutes(ctx: AppContext) {
           from broadcast_recipient where broadcast_id = ${bc.id} and variant is not null group by variant`)
       : [];
     const templateIds = [
+      ...(bc.content.kind === "template" ? [bc.content.templateId] : []),
       ...(bc.content.kind === "template" && bc.content.variantB ? [bc.content.variantB.templateId] : []),
       ...(bc.followUp ? [bc.followUp.templateId] : []),
     ];
     const others = templateIds.length
       ? await ctx.db
-          .select({ id: schema.messageTemplate.id, name: schema.messageTemplate.name })
+          .select({
+            id: schema.messageTemplate.id,
+            name: schema.messageTemplate.name,
+            purpose: schema.messageTemplate.purpose,
+            moved: movedColumns,
+          })
           .from(schema.messageTemplate)
           .where(
             and(
@@ -338,6 +355,16 @@ export function broadcastRoutes(ctx: AppContext) {
             ),
           )
       : [];
+    // Its templates the channel moved since it was made, or will move: it now costs and reaches differently.
+    const over = ["completed", "stopped", "failed"].includes(bc.status);
+    const moved = over
+      ? []
+      : others.flatMap(({ id, name, purpose, moved: m }) => {
+          const notice = purposeNotice({ purpose, ...m });
+          return notice && (notice.kind === "planned" || (notice.at && notice.at > bc.createdAt))
+            ? [{ id, name, notice }]
+            : [];
+        });
     const related = await ctx.db
       .select({
         id: b.id,
@@ -356,6 +383,7 @@ export function broadcastRoutes(ctx: AppContext) {
       reasons,
       template: template ?? null,
       templateNames: Object.fromEntries(others.map((t) => [t.id, t.name])),
+      moved,
       retrying: {
         count: retrying?.n ?? 0,
         next: retrying?.next ? `${retrying.next.replace(" ", "T")}Z` : null,

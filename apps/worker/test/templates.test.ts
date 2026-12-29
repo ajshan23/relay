@@ -35,6 +35,7 @@ await new Promise<void>((r) => meta.listen(0, "127.0.0.1", r));
 process.env.META_GRAPH_URL = `http://127.0.0.1:${(meta.address() as AddressInfo).port}`;
 
 const { encryptSecret, newId } = await import("@relay/core");
+const { purposeNotice } = await import("@relay/core/templates");
 const { and, createDb, eq, schema, sql } = await import("@relay/db");
 const { createWebhookProcessor } = await import("../src/channels/webhooks");
 const { createTemplateProcessor } = await import("../src/channels/templates");
@@ -49,7 +50,7 @@ const otherId = `99${Date.now()}`;
 const template = newId("template");
 const TEXT = "Hi {{name}}, your trial ends soon.";
 
-const news: { type: string; templateId?: string }[] = [];
+const news: { type: string; templateId?: string; moved?: boolean }[] = [];
 const redis = {
   publish: async (_: string, raw: string) => {
     news.push(JSON.parse(raw));
@@ -87,6 +88,17 @@ const publish = (scope = `waba:waba${T}`) =>
   } as never);
 const purpose = async () =>
   (await db.select().from(schema.messageTemplate).where(eq(schema.messageTemplate.id, template)))[0]?.purpose;
+/** What people are told: the kind of news, from, to, the day it's planned for, and whether it was read. */
+const told = async () => {
+  const [t] = await db.select().from(schema.messageTemplate).where(eq(schema.messageTemplate.id, template));
+  const n = t ? purposeNotice(t, new Date(1_746_082_800_000)) : null;
+  return n ? [n.kind, n.from, n.to, n.kind === "planned" ? n.at?.getTime() : !!n.at, n.seen] : null;
+};
+const read = () =>
+  db
+    .update(schema.messageTemplate)
+    .set({ purposeSeenAt: new Date() })
+    .where(eq(schema.messageTemplate.id, template));
 const copy = async (channelAccountId = first) =>
   (
     await db
@@ -105,6 +117,11 @@ const written = (over: { purpose?: string; body?: string }) =>
     .set({
       purpose: over.purpose ?? "updates",
       content: { header: null, body: over.body ?? TEXT, footer: null, buttons: [] },
+      purposeFrom: null,
+      purposeChangedAt: null,
+      purposeNext: null,
+      purposeNextAt: null,
+      purposeSeenAt: null,
     })
     .where(eq(schema.messageTemplate.id, template));
 const place = (channelAccountId: string, over: Partial<typeof schema.templateChannel.$inferInsert> = {}) =>
@@ -180,7 +197,8 @@ describe("what a template counts as", () => {
       message_template_category: "MARKETING",
     });
     assert.deepEqual([(await copy())?.status, await purpose()], ["ready", "marketing"]);
-    assert.ok(news.some((n) => n.type === "template.updated" && n.templateId === template));
+    assert.ok(news.some((n) => n.type === "template.updated" && n.templateId === template && n.moved));
+    assert.deepEqual(await told(), ["moved", "updates", "marketing", true, false]);
   });
 
   it("keeps the purpose somebody just chose while the change is still being reviewed or was refused", async () => {
@@ -191,16 +209,47 @@ describe("what a template counts as", () => {
     assert.equal(await purpose(), "marketing");
   });
 
-  it("follows a later move, but not the notice a day before it", async () => {
+  it("tells people a day ahead without changing anything, then follows the move and tells them again", async () => {
+    await place(first);
+    const ahead = () =>
+      webhook("template_category_update", {
+        new_category: "UTILITY",
+        correct_category: "MARKETING",
+        category_update_timestamp: 1_746_169_200,
+      });
+    const planned = ["planned", "updates", "marketing", 1_746_169_200_000];
+    await ahead();
+    assert.deepEqual([await purpose(), news.length, news[0]?.moved], ["updates", 1, true]);
+    assert.deepEqual(await told(), [...planned, false]);
+    // The same notice again isn't news to somebody who read it.
+    await read();
+    await ahead();
+    assert.deepEqual([await told(), news.length], [[...planned, true], 1]);
+    await webhook("template_category_update", { previous_category: "UTILITY", new_category: "MARKETING" });
+    assert.deepEqual([await purpose(), news.length], ["marketing", 2]);
+    assert.deepEqual(await told(), ["moved", "updates", "marketing", true, false]);
+    // Moved back after a review.
+    await webhook("template_category_update", { previous_category: "MARKETING", new_category: "UTILITY" });
+    assert.deepEqual(await told(), ["moved", "marketing", "updates", true, false]);
+  });
+
+  it("stops saying it will move when the day passed and nothing came", async () => {
     await place(first);
     await webhook("template_category_update", {
       new_category: "UTILITY",
       correct_category: "MARKETING",
-      category_update_timestamp: 1_746_169_200,
+      category_update_timestamp: 1_745_800_000,
     });
-    assert.deepEqual([await purpose(), news.length], ["updates", 0]);
-    await webhook("template_category_update", { previous_category: "UTILITY", new_category: "MARKETING" });
-    assert.deepEqual([await purpose(), news.length], ["marketing", 1]);
+    assert.equal(await told(), null);
+  });
+
+  it("says nothing when an approval brings the type that was asked for", async () => {
+    await place(first, { status: "in_review" });
+    await webhook("message_template_status_update", {
+      event: "APPROVED",
+      message_template_category: "UTILITY",
+    });
+    assert.deepEqual([await told(), news.length, news[0]?.moved], [null, 1, undefined]);
   });
 
   it("sends an edit with Meta's category when Relay still says utility, and then says marketing", async () => {
@@ -219,6 +268,7 @@ describe("what a template counts as", () => {
     await publish();
     assert.equal(posted[0]?.category, "UTILITY");
     assert.deepEqual([(await copy())?.externalId, await purpose()], [externalId, "marketing"]);
+    assert.deepEqual([await told(), news[0]?.moved], [["moved", "updates", "marketing", true, false], true]);
   });
 
   it("puts older templates right when they are imported again", async () => {

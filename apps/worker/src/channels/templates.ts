@@ -21,8 +21,12 @@ export type TemplateJob =
 
 export function createTemplateProcessor({ db, redis }: { db: Db; redis: Publisher }) {
   const storage = fileStorage();
-  const announce = (organizationId: string, templateId: string) =>
-    publishInboxEvent(redis, organizationId, { type: "template.updated", templateId });
+  const announce = (organizationId: string, templateId: string, moved = false) =>
+    publishInboxEvent(redis, organizationId, {
+      type: "template.updated",
+      templateId,
+      ...(moved ? { moved } : {}),
+    });
 
   async function headerFile(content: TemplateContent) {
     const h = content.header;
@@ -65,6 +69,7 @@ export function createTemplateProcessor({ db, redis }: { db: Db; redis: Publishe
     };
     const ids = copies.map((c) => c.copy.id);
     const existing = copies.find((c) => c.copy.externalId)?.copy.externalId ?? null;
+    let moved = false;
     try {
       const file = await headerFile(definition.content);
       const ref = accountRef(first.account);
@@ -83,7 +88,7 @@ export function createTemplateProcessor({ db, redis }: { db: Db; redis: Publishe
           updatedAt: new Date(),
         })
         .where(inArray(schema.templateChannel.id, ids));
-      await followChannelPurpose(db, result.externalId, result.purpose);
+      moved = (await followChannelPurpose(db, result.externalId, result.purpose)).length > 0;
     } catch (err) {
       const lastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
       const temporary =
@@ -103,7 +108,7 @@ export function createTemplateProcessor({ db, redis }: { db: Db; redis: Publishe
         .where(inArray(schema.templateChannel.id, ids));
       throw new UnrecoverableError(message);
     } finally {
-      await announce(template.organizationId, template.id);
+      await announce(template.organizationId, template.id, moved);
     }
   }
 
@@ -176,9 +181,11 @@ export function createTemplateProcessor({ db, redis }: { db: Db; redis: Publishe
           set: { externalId: t.externalId, status: t.status, reason: t.reason, updatedAt: new Date() },
         });
       // One still in review or refused may be waiting for the purpose somebody just changed here.
-      if (t.status === "ready" || t.status === "paused")
-        await followChannelPurpose(db, t.externalId, t.definition.purpose);
-      await announce(account.organizationId, template.id);
+      const moved =
+        t.status === "ready" || t.status === "paused"
+          ? await followChannelPurpose(db, t.externalId, t.definition.purpose)
+          : [];
+      await announce(account.organizationId, template.id, moved.length > 0);
     }
   }
 

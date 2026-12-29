@@ -52,7 +52,8 @@ function keyOf(event: InboxEvent): string {
     case "call.updated":
       return `v:${event.callId}:${event.status}`;
     case "template.updated":
-      return `t:${event.templateId}`;
+      // The news that it moved isn't replaced by a plain change right after it.
+      return `t:${event.templateId}${event.moved ? ":moved" : ""}`;
   }
 }
 
