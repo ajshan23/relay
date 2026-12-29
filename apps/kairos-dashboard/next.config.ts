@@ -11,7 +11,24 @@ if (existsSync(rootEnv)) {
   } catch {}
 }
 
+/**
+ * Rules for browsers on every page: always use HTTPS, never show this site inside another one (so nobody
+ * can lay a fake page over our buttons), and don't guess a file's type.
+ */
+const securityHeaders = [
+  { key: "Strict-Transport-Security", value: "max-age=31536000" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=()" },
+];
+
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
   transpilePackages: ["@relay/kairos"],
   serverExternalPackages: ["postgres"],
   devIndicators: false,

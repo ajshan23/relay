@@ -63,6 +63,15 @@ export function createApp(ctx: AppContext) {
     path = path.replace(/^(\/webhooks\/(?:in|answer)\/).+/, "$1…");
     console.log(`${c.req.method} ${path} ${c.res.status} ${Date.now() - started}ms`);
   });
+  // Browser rules on everything the API answers (the unsubscribe page too): the web app's own rules, in
+  // apps/web/next.config.ts, aren't added to what it passes on from here.
+  app.use(async (c, next) => {
+    await next();
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Frame-Options", "DENY");
+    c.header("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
+    c.header("Strict-Transport-Security", "max-age=31536000");
+  });
   app.use(cors({ origin: ctx.config.WEB_URL, credentials: true }));
 
   // CSRF: cookies are SameSite=Lax, which still treats a sibling *.operium.pro site as same-site, and

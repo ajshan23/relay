@@ -159,7 +159,10 @@ export function emailChannelRoutes(ctx: AppContext) {
     const body = parsed.data;
     if (body.fromName !== undefined) meta.fromName = body.fromName;
     if (body.signature !== undefined) meta.signature = body.signature?.trim() || null;
-    if (body.fromAddress !== undefined) {
+    // The form sends the address every time. An unchanged one isn't checked again, so the name and the
+    // signature can still be saved when the rules for addresses have changed since.
+    const unchanged = !!meta.fromAddress && normalizeEmail(body.fromAddress) === meta.fromAddress;
+    if (body.fromAddress !== undefined && !unchanged) {
       const from = checkFromAddress(body.fromAddress, reserved);
       if ("error" in from) return fail(c, 422, "invalid_from", from.error);
       const taken = from.address ? await addressTaken(ctx, access.orgId, from.address, account.id) : null;

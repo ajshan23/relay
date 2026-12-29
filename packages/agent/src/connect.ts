@@ -7,7 +7,13 @@ import {
   pickAnswer,
   type ToolSecret,
 } from "@relay/core/agent-tools";
-import { HttpCallError, type HttpCallOptions, parseAnswer, sendHttpCall } from "@relay/core/http-call";
+import {
+  HttpCallError,
+  type HttpCallOptions,
+  httpCallLimits,
+  parseAnswer,
+  sendHttpCall,
+} from "@relay/core/http-call";
 import { fillJson, insideJsonString } from "@relay/core/json-template";
 import { assertPublicUrl, publicFetch } from "@relay/core/net";
 import type { CustomToolDef, CustomToolRunner } from "./custom";
@@ -112,6 +118,29 @@ export async function callHttpTool(
 
 // ------------------------------------------------------------------ MCP
 
+/**
+ * fetch for an MCP server. It may move us to another path on its own website (or from http to https),
+ * but not to another one: the key, often in a header of its own that fetch doesn't drop, would go along.
+ */
+function sameSiteFetch(send: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    let url = new URL(input instanceof Request ? input.url : String(input));
+    for (let hop = 0; ; hop++) {
+      const res = await send(url, { ...init, redirect: "manual" });
+      const to = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get("location") : null;
+      if (!to) return res;
+      await res.body?.cancel().catch(() => {});
+      const next = new URL(to, url);
+      const nowHttps =
+        url.protocol === "http:" && next.protocol === "https:" && next.hostname === url.hostname;
+      if (next.origin !== url.origin && !nowHttps)
+        throw new Error(`it sent us to another website, ${next.host}: use that address instead`);
+      if (hop >= httpCallLimits.redirects) throw new Error("it keeps sending us to another address");
+      url = next;
+    }
+  };
+}
+
 async function withMcp<T>(
   url: string,
   secret: ToolSecret | null,
@@ -121,7 +150,7 @@ async function withMcp<T>(
   await assertPublicUrl(url, opts);
   const client = new Client({ name: "relay", version: "1.0.0" });
   const transport = new StreamableHTTPClientTransport(new URL(url), {
-    fetch: fetchFor(opts),
+    fetch: sameSiteFetch(fetchFor(opts)),
     requestInit: { headers: secret ? { [secret.header]: secret.value } : {} },
   });
   const timeout = opts.timeoutMs ?? agentToolLimits.timeoutMs;

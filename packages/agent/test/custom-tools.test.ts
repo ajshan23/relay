@@ -12,7 +12,7 @@ import {
   templateProblems,
   toolSlug,
 } from "@relay/core/agent-tools";
-import { assertPublicUrl, publicFetch } from "@relay/core/net";
+import { assertPublicUrl, publicConnector, publicFetch } from "@relay/core/net";
 import { z } from "zod";
 import {
   buildHttpRequest,
@@ -273,6 +273,13 @@ describe("the business's own tools", () => {
     await assert.rejects(assertPublicUrl("ftp://example.com"), /http or https/);
     await assert.rejects(publicFetch()("http://169.254.169.254/latest/meta-data"), /public internet/);
     await assert.rejects(publicFetch()("http://localhost:8080/x"), /public internet/);
+    // The connection itself is checked too: a redirect can lead to an address nobody typed in.
+    for (const hostname of ["127.0.0.1", "169.254.169.254", "[::1]", "[::ffff:127.0.0.1]"]) {
+      const err = await new Promise<Error | null>((done) =>
+        publicConnector()({ hostname, protocol: "http:", port: "80" }, (...[e]) => done(e)),
+      );
+      assert.match(String(err?.message), /public internet/, hostname);
+    }
   });
 });
 
@@ -329,6 +336,27 @@ describe("MCP servers", () => {
     );
     await assert.rejects(listMcpTools(url, null, { allowPrivate: true }));
     await assert.rejects(listMcpTools(url, null), /public internet/);
+  });
+
+  it("follows a move on the same website, and never takes the key to another one", async () => {
+    const secret = { header: "x-key", value: "secret" };
+    const seen: { host: string; key: string | null }[] = [];
+    const moved = (to: string) =>
+      (async (input: string | URL, init: RequestInit) => {
+        const at = new URL(String(input));
+        seen.push({ host: at.host, key: new Headers(init.headers).get("x-key") });
+        if (at.pathname === "/old") return new Response(null, { status: 307, headers: { location: to } });
+        return fetch(at, init);
+      }) as unknown as typeof fetch;
+    const old = new URL("/old", url).toString();
+    const tools = await listMcpTools(old, secret, { allowPrivate: true, fetch: moved("/mcp") });
+    assert.equal(tools.length, 2);
+    seen.length = 0;
+    await assert.rejects(
+      listMcpTools(old, secret, { allowPrivate: true, fetch: moved("https://elsewhere.example.com/mcp") }),
+      /another website, elsewhere\.example\.com/,
+    );
+    assert.ok(seen.length > 0 && seen.every((s) => s.host === new URL(url).host));
   });
 
   it("calls an allowed tool and reads its JSON answer; a failing tool is an error", async () => {

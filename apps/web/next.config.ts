@@ -16,7 +16,36 @@ function release() {
  */
 const sourceMaps = !!process.env.SENTRY_AUTH_TOKEN;
 
+/**
+ * Rules for browsers on every page: always use HTTPS and don't guess a file's type. The microphone is for
+ * calls and voice notes.
+ */
+const everyPage = [
+  { key: "Strict-Transport-Security", value: "max-age=31536000" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=(self)" },
+];
+
+/**
+ * Never show this site inside another one, so nobody can lay a fake page over our buttons. Only /chat is
+ * left out: it's the website chat window, made to open on a business's own website (docs/website-chat.md).
+ */
+const notInsideOthers = [
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'" },
+  { key: "X-Frame-Options", value: "DENY" },
+];
+const chatWindow = [{ key: "Content-Security-Policy", value: "base-uri 'self'; object-src 'none'" }];
+
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  async headers() {
+    return [
+      { source: "/:path*", headers: everyPage },
+      { source: "/((?!chat$).*)", headers: notInsideOthers },
+      { source: "/chat", headers: chatWindow },
+    ];
+  },
   transpilePackages: ["@relay/ui", "@relay/core", "@relay/errors"],
   serverExternalPackages: ["@sentry/node"],
   env: { NEXT_PUBLIC_RELEASE: process.env.RELAY_RELEASE || release() },

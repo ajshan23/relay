@@ -1,7 +1,7 @@
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
-import { Agent, fetch as undiciFetch } from "undici";
+import { Agent, buildConnector, fetch as undiciFetch } from "undici";
 
 /*
  * Calling addresses a business typed in (web pages to learn from, their own API, an MCP server)
@@ -108,15 +108,26 @@ function publicLookup(hostname: string, options: { all?: boolean }, callback: Lo
   });
 }
 
+/**
+ * Opens connections to public addresses only. A name is checked when it's looked up; a plain IP address
+ * is never looked up, so it's checked here, which also covers one that a redirect leads to.
+ */
+export function publicConnector(): buildConnector.connector {
+  const connect = buildConnector({ lookup: publicLookup as never });
+  return (options, callback) => {
+    const host = options.hostname.replace(/^\[|\]$/g, "");
+    if (isIP(host) && isPrivateAddress(host))
+      return callback(Object.assign(new Error(notPublic), { code: "ENOTPUBLIC" }), null);
+    return connect(options, callback);
+  };
+}
+
 let guarded: Agent | null = null;
 
-/**
- * fetch that only connects to public addresses (every connection, including redirects). Literal IP
- * addresses don't go through DNS, so check the URL with assertPublicUrl first as well.
- */
+/** fetch that only connects to public addresses: every connection, redirects included. */
 export function publicFetch(opts: NetOptions = {}): typeof fetch {
   if (opts.allowPrivate) return fetch;
-  guarded ??= new Agent({ connect: { lookup: publicLookup as never } });
+  guarded ??= new Agent({ connect: publicConnector() });
   const dispatcher = guarded;
   return (async (input: string | URL | Request, init?: RequestInit) => {
     const target = input instanceof Request ? input.url : String(input);
