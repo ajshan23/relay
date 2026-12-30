@@ -12,7 +12,10 @@ import {
 import { LogOut, Menu, Search, Settings } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useCounts } from "@/components/inbox/queries";
+import { UnreadBadge } from "@/components/inbox/unread-badge";
 import { signOut } from "@/lib/auth-client";
+import { useBranch } from "./branch-context";
 import { sectionForPath, sections } from "./nav-config";
 import { ThemeToggle } from "./theme-toggle";
 import { useSectionAccess } from "./use-sections";
@@ -23,6 +26,7 @@ export function MobileNav({ onOpenPalette }: { onOpenPalette: () => void }) {
   const current = sectionForPath(pathname);
   const allowed = useSectionAccess();
   const router = useRouter();
+  const unread = useCounts(useBranch().branch.id).data?.unread ?? 0;
   const leave = async () => {
     await signOut();
     router.replace("/sign-in");
@@ -34,10 +38,14 @@ export function MobileNav({ onOpenPalette }: { onOpenPalette: () => void }) {
           <Button
             variant="ghost"
             size="icon"
-            aria-label="Open menu"
-            className="text-nav-foreground hover:bg-nav-active hover:text-nav-foreground"
+            aria-label={unread ? `Open menu, ${unread} unread chats` : "Open menu"}
+            className="relative text-nav-foreground hover:bg-nav-active hover:text-nav-foreground"
           >
             <Menu />
+            <UnreadBadge
+              count={unread}
+              className="absolute -top-0.5 -right-1 h-4 min-w-4 px-1 text-[10px] ring-2 ring-nav"
+            />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-48">
@@ -47,7 +55,8 @@ export function MobileNav({ onOpenPalette }: { onOpenPalette: () => void }) {
               <DropdownMenuItem key={s.id} asChild>
                 <Link href={s.href} aria-current={current?.id === s.id ? "page" : undefined}>
                   <s.icon />
-                  {s.label}
+                  <span className="flex-1">{s.label}</span>
+                  {s.id === "conversations" ? <UnreadBadge count={unread} label="unread chats" /> : null}
                 </Link>
               </DropdownMenuItem>
             ))}

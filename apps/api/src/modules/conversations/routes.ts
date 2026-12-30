@@ -279,8 +279,10 @@ export function conversationRoutes(ctx: AppContext) {
     const branchId = c.req.query("branch");
     if (!branchId || branchId === "all") return fail(c, 422, "branch_required", "Pick a branch.");
     if (!reaches(access, branchId)) return fail(c, 403, "forbidden", "You don't work in that branch.");
-    const [row] = await ctx.db
+    // One row per channel: the menu shows unread chats for each, and the views add them up.
+    const rows = await ctx.db
       .select({
+        channelId: cv.channelAccountId,
         open: sql<number>`count(*) filter (where ${isOpen})::int`,
         needs_you: sql<number>`count(*) filter (where ${isOpen} and ${aiState} = 'needs_you')::int`,
         ai: sql<number>`count(*) filter (where ${isOpen} and ${cv.aiAgentId} is not null)::int`,
@@ -299,9 +301,23 @@ export function conversationRoutes(ctx: AppContext) {
           eq(schema.conversationRead.userId, me),
         ),
       )
-      .where(visibleTo(access, branchId));
-    if (row) return c.json({ ...row, partial: seesPartOf(access, branchId) });
-    return c.json(row);
+      .where(visibleTo(access, branchId))
+      .groupBy(cv.channelAccountId);
+    const sum = (key: Exclude<keyof (typeof rows)[number], "channelId">) =>
+      rows.reduce((n, r) => n + r[key], 0);
+    return c.json({
+      open: sum("open"),
+      needs_you: sum("needs_you"),
+      ai: sum("ai"),
+      mine: sum("mine"),
+      unassigned: sum("unassigned"),
+      snoozed: sum("snoozed"),
+      mentions: sum("mentions"),
+      closed: sum("closed"),
+      unread: sum("unread"),
+      unreadByChannel: Object.fromEntries(rows.filter((r) => r.unread).map((r) => [r.channelId, r.unread])),
+      partial: seesPartOf(access, branchId),
+    });
   });
 
   // Everything the conversation header and details panel show.

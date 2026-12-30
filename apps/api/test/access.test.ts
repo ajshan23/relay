@@ -247,6 +247,25 @@ describe("roles and permissions", () => {
     assert.equal((await call("manager", "GET", `/conversations?branch=${jbr}&view=open`)).status, 403);
   });
 
+  it("the menu counts unread chats, in all and for each number, of only the chats a person sees", async () => {
+    const unread = async (w: Who) => {
+      const { body } = await call(w, "GET", `/conversations/counts?branch=${marina}`);
+      return { all: body.unread, byChannel: body.unreadByChannel };
+    };
+    assert.deepEqual(await unread("manager"), { all: 0, byChannel: {} }, "nobody has written yet");
+    for (const key of ["n1free", "n1manager", "n2free"])
+      await db
+        .update(schema.conversation)
+        .set({ unreadAt: new Date() })
+        .where(eq(schema.conversation.id, conv[key]));
+    assert.deepEqual(await unread("manager"), { all: 3, byChannel: { [n1]: 2, [n2]: 1 } });
+    assert.deepEqual(await unread("limited"), { all: 1, byChannel: { [n1]: 1 } });
+    // Reading is per person.
+    await call("manager", "POST", `/conversations/${conv.n2free}/read`);
+    assert.deepEqual(await unread("manager"), { all: 2, byChannel: { [n1]: 2 } });
+    assert.deepEqual(await unread("limited"), { all: 1, byChannel: { [n1]: 1 } });
+  });
+
   it("taking a chat needs reply; giving it to someone else or closing needs assign", async () => {
     const give = await call("limited", "PATCH", `/conversations/${conv.n1free}`, {
       assignedUserId: user.manager,

@@ -26,6 +26,7 @@ import { listTime, members, previewLine } from "./format";
 import { type ListFilter, useChannels, useConversations, useCounts } from "./queries";
 import { NewConversationDialog, STARTABLE, useBranchNumbers } from "./start-conversation";
 import type { ConversationRow, InboxView } from "./types";
+import { UnreadBadge } from "./unread-badge";
 
 export const viewLabels: Record<InboxView, string> = {
   open: "Open",
@@ -267,11 +268,7 @@ function ConversationItem({
             <span className={cn("truncate text-sm", unread ? "text-foreground" : "text-muted-foreground")}>
               {previewLine(row.preview, row.kind, me.user.name)}
             </span>
-            {unread ? (
-              <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground tabular-nums">
-                {row.unreadCount > 99 ? "99+" : row.unreadCount}
-              </span>
-            ) : null}
+            <UnreadBadge count={row.unreadCount} />
           </span>
           <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
             <StateTag row={row} />

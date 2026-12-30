@@ -63,7 +63,10 @@ export type Counts = {
   mentions: number;
   snoozed: number;
   closed: number;
+  /** Open chats with something you haven't read. */
   unread: number;
+  /** The same, for each channel that has any. */
+  unreadByChannel?: Record<string, number>;
   /** They see only some of this branch's chats (their own, or some numbers). */
   partial?: boolean;
 };

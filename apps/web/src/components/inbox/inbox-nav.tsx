@@ -8,7 +8,8 @@ import type { Section } from "@/components/shell/nav-config";
 import { cn } from "@/lib/utils";
 import { channelIcon } from "./conversation-list";
 import { useChannels, useCounts } from "./queries";
-import type { Counts } from "./types";
+import type { InboxView } from "./types";
+import { UnreadBadge } from "./unread-badge";
 
 /**
  * The sidebar sub-menu for Conversations: the views with live counts, then every connected channel
@@ -44,7 +45,7 @@ export function InboxNav({
       <div className="flex flex-col gap-px">
         <p className="mb-0.5 px-2 text-xs text-nav-muted">Conversations</p>
         {items.map((t) => {
-          const n = counts.data?.[t.view as keyof Counts];
+          const n = counts.data?.[t.view as InboxView];
           const active = view === t.view;
           return (
             <Link
@@ -54,7 +55,12 @@ export function InboxNav({
               className={itemClass(active)}
             >
               <span className="flex-1 truncate">{t.label}</span>
-              {n ? <span className="text-xs text-nav-muted tabular-nums">{n}</span> : null}
+              {/* Mentions are ones you haven't looked at; the others say how many chats there are. */}
+              {t.view === "mentions" ? (
+                <UnreadBadge count={n} />
+              ) : n ? (
+                <span className="text-xs text-nav-muted tabular-nums">{n}</span>
+              ) : null}
             </Link>
           );
         })}
@@ -79,7 +85,8 @@ export function InboxNav({
               title={c.displayPhone ?? undefined}
             >
               <Icon name={channelIcon(c.type)} size="xs" className="shrink-0" />
-              <span className="truncate">{c.displayName}</span>
+              <span className="flex-1 truncate">{c.displayName}</span>
+              <UnreadBadge count={counts.data?.unreadByChannel?.[c.id]} label="unread chats" />
             </Link>
           ))}
         {channels.data && !channels.data.length ? (

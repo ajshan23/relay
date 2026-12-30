@@ -34,6 +34,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useState, useSyncExternalStore } from "react";
 import { ContactsNav } from "@/components/contacts/contacts-nav";
 import { InboxNav } from "@/components/inbox/inbox-nav";
+import { useCounts } from "@/components/inbox/queries";
+import { UnreadBadge } from "@/components/inbox/unread-badge";
 import { NotificationsMenuItems } from "@/components/notifications/controls";
 import { BranchLogo } from "@/components/settings/branch-logo";
 import { signOut } from "@/lib/auth-client";
@@ -110,6 +112,9 @@ const sideItem = (active: boolean) =>
 
 const sideIcon =
   "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-nav-muted outline-none hover:bg-nav-active hover:text-nav-foreground focus-visible:ring-2 focus-visible:ring-ring";
+
+/** Chats of this branch with something you haven't read: the same number as in the tab's title. */
+const useUnreadChats = () => useCounts(useBranch().branch.id).data?.unread ?? 0;
 
 /** Colours that tell branches apart in the list, given out in order. */
 const branchSwatches = ["bg-primary", "bg-good", "bg-warning", "bg-ai", "bg-danger"];
@@ -264,6 +269,7 @@ function FullNav({
   const { me } = useMe();
   const settingsActive = isActive(pathname, "/settings");
   const allowed = useSectionAccess();
+  const unread = useUnreadChats();
   const link = (id: SectionId) => {
     const s = byId(id);
     const active = isActive(pathname, s.href);
@@ -271,6 +277,7 @@ function FullNav({
       <Link key={id} href={s.href} aria-current={active ? "page" : undefined} className={sideItem(active)}>
         <s.icon className="size-3.5 shrink-0" />
         <span className="flex-1 truncate">{s.label}</span>
+        {id === "conversations" ? <UnreadBadge count={unread} label="unread chats" /> : null}
       </Link>
     );
   };
@@ -340,6 +347,7 @@ function IconRail({ onExpand, onOpenPalette }: { onExpand: () => void; onOpenPal
   const router = useRouter();
   const { me } = useMe();
   const allowed = useSectionAccess();
+  const unread = useUnreadChats();
   return (
     <div className="flex w-[52px] shrink-0 flex-col items-center gap-1 pt-3 pb-2">
       <span className="mb-2 inline-flex size-7 items-center justify-center" title={me.organization?.name}>
@@ -349,24 +357,30 @@ function IconRail({ onExpand, onOpenPalette }: { onExpand: () => void; onOpenPal
         {[...mainOrder, ...workspaceOrder].filter(allowed).map((id) => {
           const s = byId(id);
           const active = isActive(pathname, s.href);
+          const waiting = id === "conversations" ? unread : 0;
+          const label = waiting ? `${s.label}, ${waiting} unread` : s.label;
           return (
             <Tooltip key={id}>
               <TooltipTrigger asChild>
                 <Link
                   href={s.href}
-                  aria-label={s.label}
+                  aria-label={label}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "inline-flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "relative inline-flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active
                       ? "bg-nav-active text-nav-foreground"
                       : "text-nav-muted hover:bg-nav-active hover:text-nav-foreground",
                   )}
                 >
                   <s.icon className="size-4" />
+                  <UnreadBadge
+                    count={waiting}
+                    className="absolute -top-1 -right-1.5 h-4 min-w-4 px-1 text-[10px] ring-2 ring-nav"
+                  />
                 </Link>
               </TooltipTrigger>
-              <TooltipContent side="right">{s.label}</TooltipContent>
+              <TooltipContent side="right">{label}</TooltipContent>
             </Tooltip>
           );
         })}
