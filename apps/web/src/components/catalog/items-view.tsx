@@ -80,7 +80,7 @@ export function ItemsView({ gallery }: { gallery?: (item: CatalogItem) => ReactN
   if (overview.isError || !overview.data)
     return (
       <EmptyState
-        icon={<Icon name="alert" />}
+        mira="worried"
         title="Couldn't load the catalogue"
         description={errorText(overview.error)}
         action={<Button onClick={() => overview.refetch()}>Try again</Button>}
@@ -365,7 +365,7 @@ function Items({
         pageSize={500}
         empty={
           <EmptyState
-            icon={<Icon name="tag" />}
+            mira={filters.q || filters.typeId || filters.categoryId ? "curious" : "present"}
             title={filters.q || filters.typeId || filters.categoryId ? "Nothing matches" : "Nothing here yet"}
             description={
               filters.q || filters.typeId || filters.categoryId

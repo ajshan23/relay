@@ -2,7 +2,6 @@
 
 import { tryChars } from "@relay/core/learn";
 import { EmptyState } from "@relay/ui/components/empty-state";
-import { Icon } from "@relay/ui/components/icon";
 import { Button } from "@relay/ui/ui/button";
 import { Skeleton } from "@relay/ui/ui/skeleton";
 import { useCallback, useEffect, useState } from "react";
@@ -47,7 +46,7 @@ export function TryPage() {
       {problem ? (
         <div className="flex flex-1 items-center justify-center p-6">
           <EmptyState
-            icon={<Icon name={problem.gone ? "link" : "alert"} />}
+            mira={problem.gone ? "sleep" : "worried"}
             title={problem.gone ? "This link has ended" : "Couldn't open this"}
             description={
               problem.gone ? "Links to try an agent work for a week. Ask for a new one." : problem.text

@@ -32,11 +32,7 @@ export function KnowledgeView({ kind, canManage }: { kind: "website" | "file" | 
   if (sources.isPending) return <Skeleton className="h-48 w-full" />;
   if (sources.isError)
     return (
-      <EmptyState
-        icon={<Icon name="alert" />}
-        title="Couldn't load knowledge"
-        description={errorText(sources.error)}
-      />
+      <EmptyState mira="worried" title="Couldn't load knowledge" description={errorText(sources.error)} />
     );
   const of = (k: KnowledgeKind) => sources.data.filter((s) => s.kind === k);
   if (kind === "website")

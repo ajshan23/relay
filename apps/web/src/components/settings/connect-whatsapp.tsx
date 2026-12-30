@@ -1,6 +1,6 @@
 "use client";
 
-import { Icon } from "@relay/ui/components/icon";
+import { Mira } from "@relay/ui/components/mira";
 import { Modal, ModalActions } from "@relay/ui/components/modal";
 import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
@@ -232,8 +232,8 @@ export function useConnectWhatsApp() {
       <div className="flex items-start gap-3 px-6 pb-5 text-sm">
         {phase.step === "meta" || phase.step === "connecting" ? (
           <>
-            <Icon name="loading" className="mt-0.5 animate-spin text-muted-foreground" />
-            <p className="text-muted-foreground">
+            <Mira mood={phase.step === "meta" ? "listening" : "thinking"} size="md" className="-my-1" />
+            <p className="self-center text-muted-foreground">
               {phase.step === "meta"
                 ? "Finish the steps in Meta's window. Pick your business and the WhatsApp number to use."
                 : "Connecting your number: checking it with Meta and turning on messages…"}
@@ -241,11 +241,13 @@ export function useConnectWhatsApp() {
           </>
         ) : phase.step === "done" ? (
           <>
-            <Icon
-              name={phase.warning ? "warning" : "success"}
-              className={phase.warning ? "mt-0.5 text-warning" : "mt-0.5 text-good"}
+            <Mira
+              mood={phase.warning ? "worried" : "dance"}
+              once={!!phase.warning}
+              size="md"
+              className="-my-1"
             />
-            <div className="flex flex-col gap-1">
+            <div className="flex min-w-0 flex-1 flex-col gap-1 self-center">
               <p>
                 {phase.channel?.displayName ?? "Your number"}
                 {phase.channel?.displayPhone ? ` (${phase.channel.displayPhone})` : ""} is ready in Relay.
@@ -262,8 +264,8 @@ export function useConnectWhatsApp() {
           </>
         ) : phase.step === "error" ? (
           <>
-            <Icon name="alert" className="mt-0.5 text-destructive" />
-            <p>{phase.message}</p>
+            <Mira mood="worried" once size="md" className="-my-1" />
+            <p className="min-w-0 flex-1 self-center">{phase.message}</p>
           </>
         ) : null}
       </div>

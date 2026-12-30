@@ -43,13 +43,7 @@ function Gaps({ agent, canManage }: { agent: Agent; canManage: boolean }) {
   const gaps = useGaps();
   if (gaps.isPending) return <Skeleton className="h-40 w-full" />;
   if (gaps.isError)
-    return (
-      <EmptyState
-        icon={<Icon name="alert" />}
-        title="Couldn't load questions"
-        description={errorText(gaps.error)}
-      />
-    );
+    return <EmptyState mira="worried" title="Couldn't load questions" description={errorText(gaps.error)} />;
   if (!gaps.data.length)
     return (
       <EmptyState

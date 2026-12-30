@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon, type IconName } from "@relay/ui/components/icon";
+import { Mira, type MiraMood } from "@relay/ui/components/mira";
 import { Person } from "@relay/ui/components/person";
 import { Tag } from "@relay/ui/components/tag";
 import { SearchInput } from "@relay/ui/components/text-input";
@@ -12,7 +13,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@relay/ui/ui/dropdown-menu";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@relay/ui/ui/empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@relay/ui/ui/empty";
 import { Item, ItemContent, ItemMedia } from "@relay/ui/ui/item";
 import { Label } from "@relay/ui/ui/label";
 import { Skeleton } from "@relay/ui/ui/skeleton";
@@ -151,24 +152,24 @@ export function ConversationList({ filter, selectedId, onSelect, onViewChange, o
           <ListSkeleton />
         ) : list.isError ? (
           <ListEmpty
-            icon="alert"
+            mira="worried"
             title="Conversations didn't load"
             description="Check your connection; the list retries on its own."
           />
         ) : !shown.length ? (
           filter.q ? (
-            <ListEmpty icon="search" title="No matches" description={`Nothing found for "${filter.q}".`} />
+            <ListEmpty mira="curious" title="No matches" description={`Nothing found for "${filter.q}".`} />
           ) : unreadOnly ? (
-            <ListEmpty icon="check" title="All caught up" description="No unread conversations here." />
+            <ListEmpty mira="happy" title="All caught up" description="No unread conversations here." />
           ) : channels.data && channels.data.length === 0 ? (
             <ListEmpty
-              icon="whatsapp"
+              mira="present"
               title="No channels yet"
               description="Connect a WhatsApp number and its chats show up here."
             />
           ) : (
             <ListEmpty
-              icon="inbox"
+              mira={filter.view === "needs_you" ? "happy" : "sleep"}
               title={
                 filter.view === "needs_you"
                   ? "No one is waiting"
@@ -332,13 +333,11 @@ function ListSkeleton({ rows = 6 }: { rows?: number }) {
   );
 }
 
-function ListEmpty({ icon, title, description }: { icon: IconName; title: string; description: string }) {
+function ListEmpty({ mira, title, description }: { mira: MiraMood; title: string; description: string }) {
   return (
-    <Empty className="border-0 py-14">
+    <Empty className="border-0 py-10">
       <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Icon name={icon} />
-        </EmptyMedia>
+        <Mira mood={mira} still size="md" />
         <EmptyTitle className="text-base">{title}</EmptyTitle>
         <EmptyDescription>{description}</EmptyDescription>
       </EmptyHeader>

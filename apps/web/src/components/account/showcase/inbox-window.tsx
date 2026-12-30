@@ -4,7 +4,7 @@ import { AppWindow, Avatar, IconRail } from "./parts";
 
 /* Slide 1: the inbox, where Mira hands a billing question to a person. */
 
-type Channel = "whatsapp" | "instagram" | "website";
+type Channel = "whatsapp" | "website";
 
 type Row = {
   name: string;
@@ -23,7 +23,7 @@ const rows: Row[] = [
     name: "Omar Saleh",
     initials: "OS",
     tint: "bg-[#fde7d9] text-[#9a3d0b]",
-    channel: "instagram",
+    channel: "whatsapp",
     preview: "I think I was charged twice for my last visit",
     time: "9:44",
     state: "needs-you",
@@ -71,7 +71,6 @@ const rows: Row[] = [
 
 const channelIcon: Record<Channel, IconName> = {
   whatsapp: "whatsapp",
-  instagram: "instagram",
   website: "website",
 };
 
@@ -158,8 +157,8 @@ export function InboxWindow() {
           <div className="flex flex-col">
             <span className="text-[13px] font-semibold">{open.name}</span>
             <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-              <Icon name="instagram" size="xs" className="size-2.5" />
-              Instagram, Marina branch
+              <Icon name="whatsapp" size="xs" className="size-2.5" />
+              WhatsApp, Marina branch
             </span>
           </div>
           <span className="ml-auto inline-flex items-center gap-1.5 rounded-[6px] border border-border px-2 py-1 text-[11px]">

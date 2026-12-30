@@ -424,7 +424,7 @@ function Theirs({
           <MessageHeader className="gap-1.5 px-1">
             {"agent" in who ? (
               <>
-                <AgentAvatar name={who.agent} size="xs" decorative />
+                <AgentAvatar name={who.agent} size="xs" decorative plain />
                 {who.agent}
                 <span className="font-normal">AI assistant</span>
               </>

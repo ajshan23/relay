@@ -168,7 +168,7 @@ export function BranchesSettings() {
       {failed ? (
         <Panel padding="none">
           <EmptyState
-            icon={<Icon name="alert" />}
+            mira="worried"
             title="Couldn't load your branches"
             description="Check your connection and try again."
             action={

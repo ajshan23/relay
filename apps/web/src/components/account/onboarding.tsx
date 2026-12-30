@@ -3,10 +3,11 @@
 import { websiteAddress, websiteFromEmail } from "@relay/core/learn";
 import { FieldGroup } from "@relay/ui/components/field";
 import { Form, FormError, FormField, useZodForm } from "@relay/ui/components/form";
+import { type MiraMood, MiraSays } from "@relay/ui/components/mira";
 import { TextInput } from "@relay/ui/components/text-input";
 import { Button } from "@relay/ui/ui/button";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { inBranch } from "@/components/contacts/queries";
 import { ApiError, api, type Me } from "@/lib/api";
@@ -30,6 +31,7 @@ type Setup = {
 export function Onboarding() {
   const router = useRouter();
   const [setup, setSetup] = useState<Setup | null>(null);
+  const [says, setSays] = useState<Says>(hello);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,10 +51,18 @@ export function Onboarding() {
   }, [router]);
 
   return (
-    <AuthFrame panel="onboarding">
+    <AuthFrame
+      panel="onboarding"
+      guide={
+        <MiraSays mood={says.mood} once={says.once}>
+          {says.text}
+        </MiraSays>
+      }
+    >
       {setup ? (
         <SetupForm
           setup={setup}
+          onSays={setSays}
           onDone={() => {
             router.replace("/start");
             router.refresh();
@@ -63,6 +73,50 @@ export function Onboarding() {
       )}
     </AuthFrame>
   );
+}
+
+/** What Mira does and says above the form. */
+type Says = { mood: MiraMood; once?: boolean; text: string };
+const hello: Says = {
+  mood: "wave",
+  once: true,
+  text: "Hi, I'm Mira! I'll be answering your customers. What's your name?",
+};
+
+type Values = { person: string; name: string; website: string };
+
+/**
+ * Her side of the conversation while someone fills in the form. She talks about the field they're in, and
+ * uses what they typed before it, so she never greets half a name.
+ */
+function guide(
+  field: keyof Values | null,
+  v: Values,
+  state: { sending: boolean; wrong: boolean; failed: boolean },
+): Says {
+  if (state.sending) return { mood: "thinking", text: "Setting things up for you…" };
+  if (state.failed)
+    return { mood: "worried", once: true, text: "Oh no, that didn't work. The reason is above the button." };
+  if (state.wrong)
+    return { mood: "worried", once: true, text: "Almost! Have a look at the part marked in red." };
+  const first = v.person.trim().split(/\s+/)[0] ?? "";
+  const site = v.website.trim() ? websiteAddress(v.website) : null;
+  if (field === "website")
+    return site
+      ? {
+          mood: "excited",
+          once: true,
+          text: `I'll read ${new URL(site).hostname.replace(/^www\./, "")} and be ready to try in about a minute.`,
+        }
+      : {
+          mood: "listening",
+          text: "Do you have a website? I'll read it, so I know your prices and opening hours.",
+        };
+  if (field === "name")
+    return first
+      ? { mood: "happy", once: true, text: `Nice to meet you, ${first}! What's your business called?` }
+      : { mood: "listening", text: "What's your business called?" };
+  return hello;
 }
 
 /** Works out where to start from `/api/me`. */
@@ -131,7 +185,15 @@ async function createBusiness(name: string): Promise<void> {
   throw new Error("Couldn't save that name. Try a slightly different one.");
 }
 
-function SetupForm({ setup, onDone }: { setup: Setup; onDone: () => void }) {
+function SetupForm({
+  setup,
+  onDone,
+  onSays,
+}: {
+  setup: Setup;
+  onDone: () => void;
+  onSays: (says: Says) => void;
+}) {
   // What's made stays made: after an error, Continue carries on from there instead of making it twice.
   const [hasBusiness, setHasBusiness] = useState(!!setup.business);
   const form = useZodForm(schema, {
@@ -142,11 +204,31 @@ function SetupForm({ setup, onDone }: { setup: Setup; onDone: () => void }) {
     },
   });
 
+  const [field, setField] = useState<keyof Values | null>(setup.name ? "name" : null);
+  const values = form.watch() as Values;
+  const { isSubmitting, submitCount, errors } = form.formState;
+  const says = guide(field, values, {
+    sending: isSubmitting,
+    wrong: submitCount > 0 && Object.keys(errors).some((k) => k !== "root"),
+    failed: !!errors.root,
+  });
+  const latest = useRef(says);
+  latest.current = says;
+  // Only when her words change, not on every key.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `latest` is what the words belong to
+  useEffect(() => onSays(latest.current), [says.text, onSays]);
+
   return (
-    <>
+    <div
+      className="contents"
+      onFocusCapture={(e) => {
+        const name = (e.target as HTMLInputElement).name;
+        if (name === "person" || name === "name" || name === "website") setField(name);
+      }}
+    >
       <AuthHeading
         title="Tell us about your business"
-        description="Mira, your AI agent, reads your website and is ready to try in about a minute."
+        description="Mira is your AI agent. Three quick questions, and you can try her."
       />
       <Form
         form={form}
@@ -234,6 +316,6 @@ function SetupForm({ setup, onDone }: { setup: Setup; onDone: () => void }) {
           </Button>
         </FieldGroup>
       </Form>
-    </>
+    </div>
   );
 }

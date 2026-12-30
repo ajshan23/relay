@@ -1,7 +1,6 @@
 "use client";
 
 import { EmptyState } from "@relay/ui/components/empty-state";
-import { Icon } from "@relay/ui/components/icon";
 import { PageHeader } from "@relay/ui/components/page-header";
 import { Button } from "@relay/ui/ui/button";
 import { Skeleton } from "@relay/ui/ui/skeleton";
@@ -66,7 +65,7 @@ export function TodayPage() {
       {live ? (
         q.isError ? (
           <EmptyState
-            icon={<Icon name="alert" />}
+            mira="worried"
             title="Couldn't load today"
             description={
               q.error instanceof ApiError ? q.error.message : "Check your connection and try again."

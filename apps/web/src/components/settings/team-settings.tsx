@@ -310,7 +310,7 @@ export function TeamSettings() {
         {failed ? (
           <Panel padding="none">
             <EmptyState
-              icon={<Icon name="alert" />}
+              mira="worried"
               title="Couldn't load your team"
               description="Check your connection and try again."
               action={

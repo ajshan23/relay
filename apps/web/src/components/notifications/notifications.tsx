@@ -94,7 +94,7 @@ export function Notifications() {
       }
       const popup = new Notification(said.title, {
         body: said.body,
-        icon: "/apple-icon.png",
+        icon: "/mira.png",
         // A chat's newer message takes the place of its older one.
         tag: `relay:${e.conversationId}`,
         // The computer's own sound only when our chime should have played and couldn't.

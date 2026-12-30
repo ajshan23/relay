@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "../lib/utils";
+import miraFace from "../mira/face.webp";
 import { Avatar, AvatarFallback, AvatarImage } from "../ui/avatar";
 import { Icon, type IconName } from "./icon";
 
@@ -77,12 +78,14 @@ export type AgentAvatarProps = {
   letter?: string;
   size?: PersonSize;
   decorative?: boolean;
+  /** A letter even for Mira: for a business's own customers, who don't know Relay's mascot. */
+  plain?: boolean;
   className?: string;
 };
 
 /**
- * The AI agent's mark: a solid AI-violet tile with a letter or an icon. Never a human face.
- * Use it wherever the agent speaks or acts, so people can always tell the AI from a person.
+ * The AI agent's mark: Mira's face, or for an agent with another name a solid AI-violet tile with a
+ * letter or an icon. Never a human face. Use it wherever the agent speaks or acts, so people can always tell the AI from a person.
  */
 export function AgentAvatar({
   name,
@@ -90,9 +93,11 @@ export function AgentAvatar({
   letter,
   size = "md",
   decorative = false,
+  plain = false,
   className,
 }: AgentAvatarProps) {
   const s = agentSize[size];
+  const face = !plain && !icon && !letter && name.trim().toLowerCase() === "mira";
   const a11y = decorative
     ? { "aria-hidden": true as const }
     : { role: "img" as const, "aria-label": `${name}, AI agent` };
@@ -101,13 +106,20 @@ export function AgentAvatar({
       {...a11y}
       data-slot="agent-avatar"
       className={cn(
-        "inline-flex shrink-0 items-center justify-center bg-ai-strong font-bold text-ai-strong-foreground select-none",
+        "inline-flex shrink-0 items-center justify-center overflow-hidden font-bold select-none",
+        face ? "bg-ai" : "bg-ai-strong text-ai-strong-foreground",
         s.box,
         s.text,
         className,
       )}
     >
-      {icon ? <Icon name={icon} size={s.icon} /> : (letter ?? initials(name).slice(0, 1))}
+      {face ? (
+        <img src={miraFace.src} alt="" draggable={false} className="size-full object-cover" />
+      ) : icon ? (
+        <Icon name={icon} size={s.icon} />
+      ) : (
+        (letter ?? initials(name).slice(0, 1))
+      )}
     </span>
   );
 }

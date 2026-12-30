@@ -199,7 +199,7 @@ export function RolesSettings() {
         {failed ? (
           <Panel padding="none">
             <EmptyState
-              icon={<Icon name="alert" />}
+              mira="worried"
               title="Couldn't load roles"
               action={
                 <Button variant="outline" onClick={() => void load()}>

@@ -1,9 +1,12 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
+import { Mira, type MiraMood } from "./mira";
 
 export type EmptyStateProps = {
   /** A small icon shown in a soft circle above the title. */
   icon?: ReactNode;
+  /** Mira in this pose instead of the icon: for a first time, a finished list or a problem. */
+  mira?: MiraMood;
   title: ReactNode;
   description?: ReactNode;
   /** Usually one button that fixes the emptiness, e.g. "Add customer". */
@@ -14,9 +17,17 @@ export type EmptyStateProps = {
 
 /**
  * Use when a list, table or panel has nothing to show yet, or a search found nothing.
- * Calm and centred: an optional icon, one line of title, one of explanation, and at most one action.
+ * Calm and centred: an optional icon or Mira, one line of title, one of explanation, and at most one action.
  */
-export function EmptyState({ icon, title, description, action, size = "md", className }: EmptyStateProps) {
+export function EmptyState({
+  icon,
+  mira,
+  title,
+  description,
+  action,
+  size = "md",
+  className,
+}: EmptyStateProps) {
   const sm = size === "sm";
   return (
     <div
@@ -27,7 +38,9 @@ export function EmptyState({ icon, title, description, action, size = "md", clas
         className,
       )}
     >
-      {icon ? (
+      {mira ? (
+        <Mira mood={mira} still size={sm ? "sm" : "md"} className="mb-1" />
+      ) : icon ? (
         <span
           aria-hidden
           className={cn(

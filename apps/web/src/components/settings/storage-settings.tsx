@@ -99,7 +99,7 @@ export function StorageSettings({ title = "Usage" }: { title?: string }) {
   if (q.isError)
     return (
       <EmptyState
-        icon={<Icon name="alert" />}
+        mira="worried"
         title="Couldn't load your usage"
         description={q.error instanceof ApiError ? q.error.message : "Something went wrong. Try again."}
         action={<Button onClick={() => q.refetch()}>Try again</Button>}

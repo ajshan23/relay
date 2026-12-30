@@ -33,7 +33,7 @@ export function PlanSettings() {
   if (q.isError)
     return (
       <EmptyState
-        icon={<Icon name="alert" />}
+        mira="worried"
         title="Couldn't load your plan"
         description={q.error instanceof ApiError ? q.error.message : "Something went wrong. Try again."}
         action={<Button onClick={() => q.refetch()}>Try again</Button>}

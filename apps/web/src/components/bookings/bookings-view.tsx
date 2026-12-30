@@ -83,11 +83,7 @@ export function BookingsView() {
   if (settings.isPending) return <Skeleton className="h-48 w-full" />;
   if (settings.isError)
     return (
-      <EmptyState
-        icon={<Icon name="alert" />}
-        title="Couldn't load bookings"
-        description={errorText(settings.error)}
-      />
+      <EmptyState mira="worried" title="Couldn't load bookings" description={errorText(settings.error)} />
     );
   const { services } = settings.data;
   const enabled = settings.data.settings.enabled;
@@ -156,7 +152,7 @@ export function BookingsView() {
         <Skeleton className="h-40 w-full" />
       ) : !rows.length ? (
         <EmptyState
-          icon={<Icon name="calendar" />}
+          mira="sleep"
           title="No bookings in these two weeks"
           description="Bookings Mira makes on WhatsApp and ones your team adds show here."
         />

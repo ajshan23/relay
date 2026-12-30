@@ -80,7 +80,7 @@ export function TypesView() {
   if (!q.data)
     return (
       <EmptyState
-        icon={<Icon name="alert" />}
+        mira="worried"
         title="Couldn't load the types"
         description={errorText(q.error)}
         action={<Button onClick={() => q.refetch()}>Try again</Button>}

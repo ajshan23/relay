@@ -32,10 +32,13 @@ export function RelayMark({ className }: { className?: string }) {
 export function AuthFrame({
   children,
   wide = false,
+  guide,
   panel = "product",
 }: {
   children: ReactNode;
   wide?: boolean;
+  /** Mira, standing on the card. */
+  guide?: ReactNode;
   panel?: "product" | "onboarding";
 }) {
   return (
@@ -46,7 +49,16 @@ export function AuthFrame({
           className="pointer-events-none absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(60%_100%_at_50%_0%,var(--accent),transparent)]"
         />
         {/* Centred. Field messages sit in fixed slots, so the card keeps its height while people type. */}
-        <main className="relative flex w-full flex-1 flex-col items-center justify-center pt-10 pb-16">
+        <main className="relative flex w-full flex-1 flex-col items-center justify-center pt-6 pb-16">
+          {/* Her place is kept while she loads, so the card doesn't move. */}
+          <div
+            className={cn(
+              "relative -mb-1.5 min-h-[132px] w-full pl-3",
+              wide ? "max-w-[480px]" : "max-w-[408px]",
+            )}
+          >
+            {guide}
+          </div>
           <div
             className={cn(
               "w-full overflow-hidden rounded-[12px] border border-border bg-card text-card-foreground shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_40px_-12px_rgb(16_15_15/0.18)]",
@@ -77,7 +89,7 @@ export function AuthFrame({
             <Link href={`${siteUrl}/privacy`} className="hover:text-foreground">
               Privacy
             </Link>
-            <a href="mailto:support@relay.test" className="hover:text-foreground">
+            <a href="mailto:support@teamrelay.in" className="hover:text-foreground">
               Help
             </a>
           </nav>

@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
+import { Mira, type MiraMood } from "./mira";
 
 export type ModalSize = "sm" | "md" | "lg" | "xl";
 
@@ -20,6 +21,8 @@ export interface ModalProps {
   title: ReactNode;
   description?: ReactNode;
   size?: ModalSize;
+  /** Mira beside the title: for windows where she has something to do with it. */
+  mira?: MiraMood;
   children?: ReactNode;
   /** Rendered in a fixed bottom bar with a top border. Use `ModalActions` inside it. */
   footer?: ReactNode;
@@ -38,6 +41,7 @@ export function Modal({
   title,
   description,
   size = "md",
+  mira,
   children,
   footer,
   hideClose = false,
@@ -55,8 +59,20 @@ export function Modal({
         )}
       >
         <DialogHeader className={cn("shrink-0 gap-1 px-6 pt-5 pb-4 text-left", !hideClose && "pr-14")}>
-          <DialogTitle>{title}</DialogTitle>
-          {description ? <DialogDescription>{description}</DialogDescription> : null}
+          {mira ? (
+            <div className="flex items-center gap-3">
+              <Mira mood={mira} still size="sm" className="-my-1" />
+              <div className="flex min-w-0 flex-col gap-1">
+                <DialogTitle>{title}</DialogTitle>
+                {description ? <DialogDescription>{description}</DialogDescription> : null}
+              </div>
+            </div>
+          ) : (
+            <>
+              <DialogTitle>{title}</DialogTitle>
+              {description ? <DialogDescription>{description}</DialogDescription> : null}
+            </>
+          )}
         </DialogHeader>
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 pb-6 text-sm">{children}</div>
         {footer ? <div className="shrink-0 border-t border-border px-6 py-3">{footer}</div> : null}

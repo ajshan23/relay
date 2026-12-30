@@ -48,7 +48,7 @@ function Loading() {
 function Failed({ retry }: { retry: () => void }) {
   return (
     <EmptyState
-      icon={<Icon name="alert" />}
+      mira="worried"
       title="Couldn't load this report"
       description="Check your connection and try again."
       action={

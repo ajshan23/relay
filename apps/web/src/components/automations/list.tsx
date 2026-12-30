@@ -148,7 +148,7 @@ export function AutomationsPage() {
           getRowId={(x) => x.id}
           empty={
             <EmptyState
-              icon={<Icon name="automation" />}
+              mira={view === "all" ? "present" : "curious"}
               title={
                 view === "all" ? "No automations yet" : `No ${views[view]?.label.toLowerCase()} automations`
               }

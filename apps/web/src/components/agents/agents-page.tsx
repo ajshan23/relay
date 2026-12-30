@@ -2,6 +2,7 @@
 
 import { EmptyState } from "@relay/ui/components/empty-state";
 import { Icon } from "@relay/ui/components/icon";
+import { Mira } from "@relay/ui/components/mira";
 import { AgentAvatar } from "@relay/ui/components/person";
 import { Panel } from "@relay/ui/components/section";
 import { Tag } from "@relay/ui/components/tag";
@@ -127,7 +128,7 @@ export function AgentsPage() {
         </div>
       ) : q.isError ? (
         <EmptyState
-          icon={<Icon name="alert" />}
+          mira="worried"
           title="Couldn't load your AI agent"
           description={errorText(q.error)}
           action={<Button onClick={() => q.refetch()}>Try again</Button>}
@@ -230,7 +231,7 @@ function SetUpAgent({
     );
   return (
     <div className="flex flex-col items-center gap-8 py-10 text-center">
-      <AgentAvatar name="Mira" size="xl" decorative />
+      <Mira mood="wave" once size="xl" />
       <div className="flex max-w-lg flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Meet Mira, your AI agent</h1>
         <p className="text-sm text-muted-foreground">

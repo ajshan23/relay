@@ -48,6 +48,7 @@ export function TestOnWhatsApp({
       title={`Test ${agent.name} on WhatsApp`}
       description="She answers only the people who test. Customers get no answers from her yet."
       size="sm"
+      mira={testers.length ? "happy" : "present"}
       footer={
         data ? (
           <ModalActions>

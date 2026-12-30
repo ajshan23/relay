@@ -2,11 +2,13 @@
 
 import { hoursInShort } from "@relay/core/learn";
 import { Icon } from "@relay/ui/components/icon";
+import { Mira } from "@relay/ui/components/mira";
 import { Modal, ModalActions } from "@relay/ui/components/modal";
 import { Tag } from "@relay/ui/components/tag";
 import { notify } from "@relay/ui/components/toast";
 import { Button } from "@relay/ui/ui/button";
 import { RadioGroup, RadioGroupItem } from "@relay/ui/ui/radio-group";
+import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { errorText } from "./agents-page";
 import { type Agent, type AgentsOverview, useAgentActions } from "./queries";
@@ -30,7 +32,7 @@ export function useGoLive(
   { testFirst = false } = {},
 ) {
   const { setStatus } = useAgentActions();
-  const [open, setOpen] = useState<"ask" | "test" | null>(
+  const [open, setOpen] = useState<"ask" | "test" | "live" | null>(
     testFirst && agent.status !== "live" ? "test" : null,
   );
   const [who, setWho] = useState<Who>("everyone");
@@ -60,8 +62,11 @@ export function useGoLive(
       },
       {
         onSuccess: () => {
-          setOpen(null);
-          notify.success(`${agent.name} is live`, { description: words[who] });
+          // Putting her live is the moment all the setting up was for. Changing who she answers isn't.
+          if (agent.status === "live") {
+            setOpen(null);
+            notify.success(`${agent.name} is live`, { description: words[who] });
+          } else setOpen("live");
         },
         onError: (err) => notify.error("Not live", { description: errorText(err) }),
       },
@@ -128,6 +133,7 @@ export function useGoLive(
         title={`Who should ${agent.name} answer?`}
         description="You can change this or pause at any time."
         size="sm"
+        mira="listening"
         footer={
           <ModalActions>
             <Button variant="outline" onClick={() => setOpen(null)}>
@@ -172,6 +178,30 @@ export function useGoLive(
             </label>
           ))}
         </RadioGroup>
+      </Modal>
+      <Modal
+        open={open === "live"}
+        onOpenChange={(o) => !o && setOpen(null)}
+        title={<span className="sr-only">{agent.name} is live</span>}
+        size="sm"
+      >
+        <div className="flex flex-col items-center gap-4 pb-2 text-center">
+          <Mira mood="dance" size="xl" />
+          <div className="flex flex-col gap-1">
+            <p className="text-xl font-semibold tracking-tight">{agent.name} is live!</p>
+            <p className="text-sm text-pretty text-muted-foreground">
+              {who === "testers" ? null : words[who]} You can step into any chat, and she steps back.
+            </p>
+          </div>
+          <div className="flex w-full flex-col gap-2 pt-1">
+            <Button asChild size="lg">
+              <Link href="/conversations">Watch the inbox</Link>
+            </Button>
+            <Button variant="ghost" onClick={() => setOpen(null)}>
+              Stay here
+            </Button>
+          </div>
+        </div>
       </Modal>
       {open === "test" ? (
         <TestOnWhatsApp

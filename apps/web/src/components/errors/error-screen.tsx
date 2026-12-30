@@ -2,7 +2,6 @@
 
 import { asError, reportError } from "@relay/errors";
 import { EmptyState } from "@relay/ui/components/empty-state";
-import { Icon } from "@relay/ui/components/icon";
 import { Button } from "@relay/ui/ui/button";
 import { useEffect, useState } from "react";
 
@@ -40,14 +39,12 @@ export function ErrorScreen({ error, retry, area }: { error: unknown; retry: () 
   }, [error, area]);
 
   if (updating)
-    return (
-      <EmptyState className="min-h-[60dvh]" icon={<Icon name="refresh" />} title="Getting the new version" />
-    );
+    return <EmptyState className="min-h-[60dvh]" mira="thinking" title="Getting the new version" />;
 
   return (
     <EmptyState
       className="min-h-[60dvh]"
-      icon={<Icon name="alert" />}
+      mira="worried"
       title="This page ran into a problem"
       description={
         <>

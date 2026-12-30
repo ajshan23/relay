@@ -56,7 +56,7 @@ export function ToolsView({ agent }: { agent: Agent }) {
   if (q.isError)
     return (
       <EmptyState
-        icon={<Icon name="alert" />}
+        mira="worried"
         title="Couldn't load tools"
         description={errorText(q.error)}
         action={<Button onClick={() => q.refetch()}>Try again</Button>}

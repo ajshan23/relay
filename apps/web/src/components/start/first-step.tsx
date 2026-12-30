@@ -1,7 +1,7 @@
 "use client";
 
 import { Icon, IconButton } from "@relay/ui/components/icon";
-import { AgentAvatar } from "@relay/ui/components/person";
+import { Mira, type MiraMood } from "@relay/ui/components/mira";
 import { Panel } from "@relay/ui/components/section";
 import { Button } from "@relay/ui/ui/button";
 import Link from "next/link";
@@ -23,13 +23,12 @@ export function FirstStep() {
   if (closed === undefined) return null;
   const step = nextStep(data, closed);
   if (!step || closed.includes(step.id)) return null;
-  const name = data.agent?.name ?? "Mira";
   return (
     <Panel
       padding="lg"
       className="relative flex flex-wrap items-center gap-4 border-primary/40 bg-accent pr-14"
     >
-      <AgentAvatar name={name} size="lg" decorative />
+      <Mira mood={moods[step.id] ?? "present"} once={step.id !== "reading"} size="md" className="-my-2" />
       <div className="min-w-0 flex-1 basis-56">
         <p className="font-medium">{step.title}</p>
         <p className="text-[13px] text-muted-foreground">{step.note}</p>
@@ -55,6 +54,20 @@ export function FirstStep() {
     </Panel>
   );
 }
+
+/** What Mira does beside each step. */
+const moods: Record<string, MiraMood> = {
+  reading: "thinking",
+  learn: "wave",
+  connect: "present",
+  website: "present",
+  chats: "listening",
+  testing: "wink",
+  test: "excited",
+  waiting: "listening",
+  first_customer: "dance",
+  ready_made: "present",
+};
 
 type Step = {
   id: string;

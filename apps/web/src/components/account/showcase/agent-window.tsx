@@ -33,7 +33,7 @@ export function AgentWindow() {
             <span className="text-[13px] font-semibold">Mira</span>
             <span className="flex items-center gap-1 text-[10px] text-good">
               <span className="size-1.5 rounded-full bg-good" />
-              Live on WhatsApp and Instagram
+              Live on WhatsApp and your website
             </span>
           </div>
         </div>

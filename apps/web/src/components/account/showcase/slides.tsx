@@ -20,7 +20,7 @@ export const slides: Slide[] = [
     id: "inbox",
     label: "Inbox",
     title: "The inbox where your AI agent and your team work as one.",
-    body: "WhatsApp, Instagram and website chats for every branch. Mira answers the routine questions; your team gets the ones that need a person.",
+    body: "WhatsApp, email and website chats for every branch. Mira answers the routine questions; your team gets the ones that need a person.",
     window: <InboxWindow />,
     card: {
       icon: "sparkles",

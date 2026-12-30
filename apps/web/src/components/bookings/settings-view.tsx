@@ -56,11 +56,7 @@ export function BookingSettingsView() {
   if (q.isPending) return <Skeleton className="h-64 w-full" />;
   if (q.isError)
     return (
-      <EmptyState
-        icon={<Icon name="alert" />}
-        title="Couldn't load booking settings"
-        description={errorText(q.error)}
-      />
+      <EmptyState mira="worried" title="Couldn't load booking settings" description={errorText(q.error)} />
     );
   return <SettingsForm data={q.data} key={JSON.stringify(q.data.settings)} />;
 }

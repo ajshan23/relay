@@ -9,9 +9,11 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
+  AlertDialogMedia,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Mira } from "./mira";
 
 export type ConfirmTone = "default" | "danger";
 
@@ -75,6 +77,9 @@ export function ConfirmDialog({
     <AlertDialog open={open} onOpenChange={(next) => (busy && !next ? undefined : onOpenChange(next))}>
       <AlertDialogContent className="sm:max-w-[420px]">
         <AlertDialogHeader>
+          <AlertDialogMedia className="size-auto rounded-none bg-transparent">
+            <Mira mood={tone === "danger" ? "worried" : "curious"} still size="md" />
+          </AlertDialogMedia>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>

@@ -162,17 +162,17 @@ export function ChatRow({ chat, kind }: { chat: TodayChat; kind: "waiting" | "ha
 
 const empties = {
   waiting: {
-    icon: "check" as const,
+    mira: "happy" as const,
     title: "No one is waiting",
     description: "When a customer needs a person, or the AI agent hands a chat over, it shows up here.",
   },
   handling: {
-    icon: "sparkles" as const,
+    mira: "sleep" as const,
     title: "The AI agent isn't answering any chats right now",
     description: "Chats it's answering show up here. Reply in one, or take over, to answer it yourself.",
   },
   handled: {
-    icon: "inbox" as const,
+    mira: "listening" as const,
     title: "Nothing handled yet today",
     description: "Chats the AI agent finished and chats closed today show up here.",
   },
@@ -209,7 +209,7 @@ export function ChatList({ chats, kind }: { chats: TodayChat[]; kind: "waiting" 
           />
         ) : (
           <EmptyState
-            icon={<Icon name={empties[kind].icon} />}
+            mira={empties[kind].mira}
             title={empties[kind].title}
             description={empties[kind].description}
           />

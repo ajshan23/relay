@@ -207,3 +207,15 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
+
+/* Mira's frames: a grid 8 across and 6 down, seen one at a time (components/mira.tsx). */
+@keyframes mira-rows {
+  to {
+    transform: translateY(-83.3333%);
+  }
+}
+@keyframes mira-cols {
+  to {
+    transform: translateX(-87.5%);
+  }
+}

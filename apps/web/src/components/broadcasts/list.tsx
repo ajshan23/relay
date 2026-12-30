@@ -146,7 +146,7 @@ export function BroadcastsPage() {
           getRowId={(x) => x.id}
           empty={
             <EmptyState
-              icon={<Icon name="campaigns" />}
+              mira={view === "all" ? "present" : "curious"}
               title={
                 view === "all" ? "No broadcasts yet" : `No ${views[view]?.label.toLowerCase()} broadcasts`
               }

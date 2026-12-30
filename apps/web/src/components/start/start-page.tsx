@@ -3,7 +3,7 @@
 import { type BusinessFacts, hoursInShort } from "@relay/core/learn";
 import { EmptyState } from "@relay/ui/components/empty-state";
 import { Icon, type IconName } from "@relay/ui/components/icon";
-import { AgentAvatar } from "@relay/ui/components/person";
+import { Mira, type MiraMood, MiraSays } from "@relay/ui/components/mira";
 import { Panel } from "@relay/ui/components/section";
 import { cn } from "@relay/ui/lib/utils";
 import { Button } from "@relay/ui/ui/button";
@@ -62,7 +62,7 @@ export function StartPage() {
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-8 sm:px-6 sm:py-10">
         {q.isError ? (
           <EmptyState
-            icon={<Icon name="alert" />}
+            mira="worried"
             title="Couldn't load this"
             description={errorText(q.error)}
             action={<Button onClick={() => q.refetch()}>Try again</Button>}
@@ -74,7 +74,7 @@ export function StartPage() {
           </div>
         ) : !q.data.canManage && !run ? (
           <EmptyState
-            icon={<Icon name="lock" />}
+            mira="present"
             title="Ask a manager to set up Mira"
             description="Teaching the AI agent needs the “Teach and change the AI agent” permission."
           />
@@ -130,8 +130,8 @@ function Choose({
         : "website";
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col gap-6">
-      <div className="flex flex-col items-center gap-4 text-center">
-        <AgentAvatar name="Mira" size="xl" decorative />
+      <div className="flex flex-col items-center gap-3 text-center">
+        <Mira mood={run?.error ? "worried" : onBack ? "listening" : "wave"} once size="xl" />
         {onBack ? (
           <Heading title="What should Mira read next?">
             She adds it to what she already knows. It takes about a minute.
@@ -188,8 +188,8 @@ function Reading({ run }: { run: LearnRun }) {
     run.kind === "website" ? siteName(run.url) : run.kind === "files" ? "your files" : "your notes";
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col gap-6">
-      <div className="flex flex-col items-center gap-4 text-center">
-        <AgentAvatar name="Mira" size="xl" decorative />
+      <div className="flex flex-col items-center gap-3 text-center">
+        <Mira mood={facts ? "talking" : "thinking"} size="xl" />
         <div role="status">
           <Heading
             title={
@@ -292,13 +292,20 @@ function Meet({ start, run, agent }: { start: Start; run: LearnRun; agent: NonNu
   const answered = chat.lines.some((l) => l.from === "agent");
   return (
     <div className="flex flex-col gap-8">
-      <Heading
-        title={answered ? `${agent.name} knows your business` : `${agent.name} is ready. Ask her something.`}
-      >
-        {run.errorCode === "ai_failed"
-          ? run.error
-          : "Pretend you're a customer. Her answers come only from what she read. Nothing is sent to anyone."}
-      </Heading>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+        <div className="min-w-0 flex-1 basis-80">
+          <Heading
+            title={
+              answered ? `${agent.name} knows your business` : `${agent.name} is ready. Ask her something.`
+            }
+          >
+            {run.errorCode === "ai_failed"
+              ? run.error
+              : "Pretend you're a customer. Her answers come only from what she read. Nothing is sent to anyone."}
+          </Heading>
+        </div>
+        <Reaction chat={chat} />
+      </div>
       <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
         <div className="lg:sticky lg:top-6 lg:order-2">
           <TestChatPanel
@@ -346,6 +353,26 @@ function Meet({ start, run, agent }: { start: Start; run: LearnRun; agent: NonNu
   );
 }
 
+/** Mira following her own test chat: ready, thinking about a question, and pleased with an answer. */
+function Reaction({ chat }: { chat: ReturnType<typeof useTestChat> }) {
+  const answers = chat.lines.filter((l) => l.from === "agent").length;
+  const passedOn = chat.ended;
+  const [mood, text]: [MiraMood, string] = chat.pending
+    ? ["thinking", "Hmm, let me look that up…"]
+    : passedOn
+      ? ["present", "That one is for your team. I'd pass the chat to a person."]
+      : answers === 0
+        ? ["excited", "I've done my reading! Go on, ask me something."]
+        : answers === 1
+          ? ["happy", "How was that? If something's off, correct me and I'll remember."]
+          : ["proud", "I'm getting the hang of this. Try me with a hard one!"];
+  return (
+    <MiraSays mood={mood} once={mood !== "thinking"} className="sm:max-w-[380px]">
+      {text}
+    </MiraSays>
+  );
+}
+
 /** The one thing to do next. */
 function NextStep({ start, agent }: { start: Start; agent: NonNullable<Start["agent"]> }) {
   const live = agent.status === "live";
@@ -387,11 +414,12 @@ function NextStep({ start, agent }: { start: Start; agent: NonNullable<Start["ag
             };
   return (
     <Panel padding="lg" className="flex flex-wrap items-center gap-4 border-primary/40 bg-accent">
-      <span className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground">
-        <Icon
-          name={live && reachable ? "success" : start.whatsapp || !start.website ? "whatsapp" : "website"}
-        />
-      </span>
+      <Mira
+        mood={live && reachable ? "dance" : "present"}
+        once={!(live && reachable)}
+        size="md"
+        className="-my-2"
+      />
       <div className="min-w-0 flex-1 basis-52">
         <p className="font-medium">{next.title}</p>
         <p className="text-[13px] text-muted-foreground">{next.note}</p>

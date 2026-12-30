@@ -183,7 +183,7 @@ function PeopleList({ branch, onChanged }: { branch: Branch; onChanged: () => vo
     return (
       <EmptyState
         size="sm"
-        icon={<Icon name="alert" />}
+        mira="worried"
         title="Couldn't load the people in this branch"
         action={
           <Button size="sm" variant="outline" onClick={() => void load()}>
