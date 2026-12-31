@@ -26,6 +26,16 @@ export function shaHex(input: string | Uint8Array) {
 
 export const fileKey = (organizationId: string, sha: string) => `files/${organizationId}/${sha}`;
 
+/** Where the copy of a recording that every phone can play is kept, next to the original (made when it's played). */
+export const playableKey = (storageKey: string) => `${storageKey}.play.m4a`;
+
+/** Everything kept for a stored file: the file, its preview, and a recording's playable copy. */
+export const keysOf = (file: { storageKey: string; previewKey: string | null; mimeType: string | null }) => [
+  file.storageKey,
+  ...(file.previewKey ? [file.previewKey] : []),
+  ...(file.mimeType?.startsWith("audio/") ? [playableKey(file.storageKey)] : []),
+];
+
 /** The business's stored file with this hash, if any (and marks it used). */
 export async function findStoredFile(db: Db, organizationId: string, sha256: string) {
   const sha = shaHex(sha256);
@@ -114,13 +124,22 @@ export async function deleteFileIfUnused(
   const res = await db.execute(sql`
     delete from ${storedFile} f
     where f.id = ${fileId} and f.organization_id = ${organizationId} and not ${fileInUse}
-    returning f.storage_key, f.preview_key, f.size_bytes`);
+    returning f.storage_key, f.preview_key, f.mime_type, f.size_bytes`);
   const row = (Array.isArray(res) ? res[0] : undefined) as
-    | { storage_key: string; preview_key: string | null; size_bytes: string | number }
+    | {
+        storage_key: string;
+        preview_key: string | null;
+        mime_type: string | null;
+        size_bytes: string | number;
+      }
     | undefined;
   if (!row) return false;
   await releaseStorage(db, organizationId, Number(row.size_bytes));
-  await storage.delete(row.storage_key).catch(() => {});
-  if (row.preview_key) await storage.delete(row.preview_key).catch(() => {});
+  const keys = keysOf({
+    storageKey: row.storage_key,
+    previewKey: row.preview_key,
+    mimeType: row.mime_type,
+  });
+  for (const key of keys) await storage.delete(key).catch(() => {});
   return true;
 }

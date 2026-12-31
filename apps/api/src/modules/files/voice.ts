@@ -50,6 +50,38 @@ export async function toVoiceNote(input: Uint8Array): Promise<{ bytes: Uint8Arra
   }
 }
 
+/** What every phone plays by itself. Others (WhatsApp's Ogg/Opus voice notes, AMR) are converted first. */
+export const playsAnywhere = (mimeType: string | null) =>
+  /^audio\/(mp4|m4a|x-m4a|aac|mpeg|mp3|wav|x-wav)\b/.test(mimeType ?? "");
+
+/** The same recording as AAC in an MP4 file, which iPhones and Android both play. */
+export async function toPlayable(input: Uint8Array): Promise<Uint8Array> {
+  const base = join(tmpdir(), `relay-play-${randomUUID()}`);
+  const src = `${base}.in`;
+  const out = `${base}.m4a`;
+  await writeFile(src, input);
+  try {
+    await run([
+      "-hide_banner",
+      "-y",
+      "-i",
+      src,
+      "-vn",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "64k",
+      "-movflags",
+      "+faststart",
+      out,
+    ]);
+    return new Uint8Array(await readFile(out));
+  } finally {
+    await rm(src, { force: true });
+    await rm(out, { force: true });
+  }
+}
+
 function run(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     const proc = spawn(process.env.FFMPEG_PATH || "ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });

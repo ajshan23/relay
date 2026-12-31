@@ -6,6 +6,7 @@ import { Pressable, View } from "react-native";
 import { str } from "@/lib/message-words";
 import { type BubbleColors, radius, useBubbles, useCanvas, useColors, usePersonColors } from "@/lib/theme";
 import { Avatar } from "./avatar";
+import type { Shown } from "./media-viewer";
 import { buttonsOf, MessageBody, standsAlone } from "./message-body";
 import { CallLine, CallPermissionLine, NoteCard } from "./message-lines";
 import { Text } from "./text";
@@ -24,7 +25,7 @@ type Props = {
   myId: string | undefined;
   /** Who the chat is with, for a message they answered themselves. */
   them: string;
-  onOpenPhoto: (path: string) => void;
+  onOpen: (shown: Shown) => void;
   /** Given while sending again could work. */
   onRetry?: (m: Msg) => void;
 };
@@ -42,7 +43,7 @@ const ROUND = 20;
 const TIGHT = 6;
 const GROUP_AVATAR = 30;
 
-function Said({ message: m, first, last, isGroup, myId, them, onOpenPhoto, onRetry }: Props) {
+function Said({ message: m, first, last, isGroup, myId, them, onOpen, onRetry }: Props) {
   const bubbles = useBubbles();
   const canvas = useCanvas();
   const out = m.direction === "outbound";
@@ -87,7 +88,7 @@ function Said({ message: m, first, last, isGroup, myId, them, onOpenPhoto, onRet
         >
           <Advert message={m} colors={look} />
           <Quote message={m} colors={look} them={isGroup ? null : them} />
-          <MessageBody message={m} colors={look} onOpenPhoto={onOpenPhoto} />
+          <MessageBody message={m} colors={look} onOpen={onOpen} />
         </View>
         {buttons.map((b, i) => (
           <View

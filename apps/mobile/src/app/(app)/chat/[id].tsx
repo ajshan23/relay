@@ -3,7 +3,7 @@ import type { ConversationDetail, Message as Msg } from "@relay/core/inbox-types
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { router, useLocalSearchParams } from "expo-router";
-import { ArrowDown, ChevronLeft, Sparkles, Workflow, X } from "lucide-react-native";
+import { ArrowDown, ChevronLeft, Sparkles, Workflow } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -11,20 +11,20 @@ import {
   AppState,
   FlatList,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   View,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/avatar";
 import { Button } from "@/components/button";
+import { ChatSheet } from "@/components/chat-sheet";
 import { Composer } from "@/components/composer";
 import { EdgeFade } from "@/components/fade";
 import { Glass } from "@/components/glass";
+import { MediaViewer, type Shown } from "@/components/media-viewer";
 import { Message } from "@/components/message";
 import { OfflinePill } from "@/components/offline-pill";
-import { PrivateImage } from "@/components/private-image";
 import { Text } from "@/components/text";
 import { ApiError, errorText } from "@/lib/api";
 import { useChat, useHandler, useMarkRead, useMessages, useRetry, useTakeOver } from "@/lib/inbox";
@@ -33,6 +33,7 @@ import { replyLock } from "@/lib/message-words";
 import { lookingAt } from "@/lib/phone-push";
 import { radius, useCanvas, useColors } from "@/lib/theme";
 import { type TimelineItem, timeline, type Visit } from "@/lib/timeline";
+import { stopVoice } from "@/lib/voice-player";
 
 const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
 
@@ -50,15 +51,19 @@ function Chat({ id }: { id: string }) {
   const chat = useChat(id);
   const messages = useMessages(id);
   const d = chat.data;
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [shown, setShown] = useState<Shown | null>(null);
   const [away, setAway] = useState(false);
+  const [about, setAbout] = useState(false);
   // How much the floating pieces cover, so the first and the last message come clear of them.
   const [top, setTop] = useState(112);
   const [bottom, setBottom] = useState(90);
   const list = useRef<FlatList<TimelineItem>>(null);
   useEffect(() => {
     lookingAt(id);
-    return () => lookingAt(null);
+    return () => {
+      lookingAt(null);
+      stopVoice();
+    };
   }, [id]);
   const toEnd = () => list.current?.scrollToOffset({ offset: 0, animated: true });
 
@@ -132,7 +137,7 @@ function Chat({ id }: { id: string }) {
                   isGroup={d.conversation.kind === "group"}
                   myId={me?.id}
                   them={d.conversation.title}
-                  onOpenPhoto={setPhoto}
+                  onOpen={setShown}
                   onRetry={canRetry ? sendAgain : undefined}
                 />
               ) : item.kind === "day" ? (
@@ -183,7 +188,7 @@ function Chat({ id }: { id: string }) {
           onLayout={(e) => setTop(e.nativeEvent.layout.height)}
           style={{ position: "absolute", top: 0, left: 0, right: 0, gap: 8, paddingBottom: 6 }}
         >
-          <Header detail={d} />
+          <Header detail={d} onPress={() => setAbout(true)} />
           {d?.conversation.kind === "direct" ? <HandlerBar id={id} branch={d.branch?.id ?? ""} /> : null}
           <OfflinePill />
         </View>
@@ -211,7 +216,8 @@ function Chat({ id }: { id: string }) {
           </View>
         ) : null}
       </View>
-      <PhotoViewer path={photo} onClose={() => setPhoto(null)} />
+      {d ? <ChatSheet detail={d} open={about} onClose={() => setAbout(false)} onClosedChat={back} /> : null}
+      <MediaViewer shown={shown} onClose={() => setShown(null)} />
     </KeyboardAvoidingView>
   );
 }
@@ -245,7 +251,7 @@ function useReading(id: string, newestInbound: string | undefined): Visit | null
 const BAR = 46;
 
 /** Back, who this is, and their face, each on its own piece of glass. */
-function Header({ detail: d }: { detail: ConversationDetail | undefined }) {
+function Header({ detail: d, onPress }: { detail: ConversationDetail | undefined; onPress: () => void }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const about = d
@@ -276,23 +282,37 @@ function Header({ detail: d }: { detail: ConversationDetail | undefined }) {
       </Pressable>
       {d ? (
         <>
-          <Glass
-            radius={BAR / 2}
-            style={{ flexShrink: 1, minHeight: BAR, paddingHorizontal: 20, paddingVertical: 4, ...middle }}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${d.conversation.title}, ${about.join(", ")}. About this chat`}
+            onPress={onPress}
+            style={{ flexShrink: 1 }}
           >
-            <Text size="small" weight="semibold" numberOfLines={1} accessibilityRole="header">
-              {d.conversation.title}
-            </Text>
-            <Text size="tiny" color="mutedForeground" numberOfLines={1}>
-              {about.join(" · ")}
-            </Text>
-          </Glass>
-          <Avatar
-            name={d.conversation.title}
-            group={d.conversation.kind === "group"}
-            channel={d.channel.type}
-            size={BAR}
-          />
+            <Glass
+              radius={BAR / 2}
+              interactive
+              style={{ flexShrink: 1, minHeight: BAR, paddingHorizontal: 20, paddingVertical: 4, ...middle }}
+            >
+              <Text size="small" weight="semibold" numberOfLines={1}>
+                {d.conversation.title}
+              </Text>
+              <Text size="tiny" color="mutedForeground" numberOfLines={1}>
+                {about.join(" · ")}
+              </Text>
+            </Glass>
+          </Pressable>
+          <Pressable
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            onPress={onPress}
+          >
+            <Avatar
+              name={d.conversation.title}
+              group={d.conversation.kind === "group"}
+              channel={d.channel.type}
+              size={BAR}
+            />
+          </Pressable>
         </>
       ) : null}
     </View>
@@ -379,30 +399,5 @@ function UnreadLine({ count }: { count: number }) {
       </Text>
       {line}
     </View>
-  );
-}
-
-function PhotoViewer({ path, onClose }: { path: string | null; onClose: () => void }) {
-  return (
-    <Modal visible={!!path} animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <View style={{ flex: 1, backgroundColor: "#000000" }}>
-        {path ? (
-          <PrivateImage path={path} contentFit="contain" accessibilityLabel="Photo" style={{ flex: 1 }} />
-        ) : null}
-        <SafeAreaView style={{ position: "absolute", top: 0, right: 16 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close the photo"
-            hitSlop={8}
-            onPress={onClose}
-            style={{ marginTop: 8 }}
-          >
-            <Glass radius={BAR / 2} interactive style={{ width: BAR, height: BAR, ...middle }}>
-              <X size={22} color="#ffffff" />
-            </Glass>
-          </Pressable>
-        </SafeAreaView>
-      </View>
-    </Modal>
   );
 }

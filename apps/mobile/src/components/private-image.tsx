@@ -1,20 +1,16 @@
+import { useQuery } from "@tanstack/react-query";
 import { Image, type ImageProps } from "expo-image";
-import { useEffect, useState } from "react";
-import { authClient } from "@/lib/auth";
-import { SERVER_URL } from "@/lib/server";
+import { fileAddress } from "@/lib/files";
 
-/** A customer's photo: Relay only shows it to people who may see the chat, so the session goes along. */
+/** A customer's photo: Relay only shows it to people who may see the chat. */
 export function PrivateImage({ path, ...props }: Omit<ImageProps, "source"> & { path: string }) {
-  const [cookie, setCookie] = useState<string | null>(null);
-  useEffect(() => {
-    void authClient.getCookie().then(setCookie);
-  }, []);
-  return (
-    <Image
-      {...props}
-      source={
-        cookie === null ? null : { uri: `${SERVER_URL}${path}`, headers: cookie ? { cookie } : undefined }
-      }
-    />
-  );
+  const address = useQuery({
+    queryKey: ["file", path],
+    queryFn: () => fileAddress(path),
+    // The storage provider's links work for five minutes.
+    staleTime: 4 * 60_000,
+    gcTime: 4 * 60_000,
+  }).data;
+  // Kept by its path: the link is another one each time, the picture isn't.
+  return <Image {...props} source={address ? { ...address, cacheKey: path } : null} />;
 }

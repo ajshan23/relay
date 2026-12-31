@@ -7,6 +7,8 @@ import type {
   Message,
   MessagePage,
   MessageStatus,
+  Person,
+  Upload,
 } from "@relay/core/inbox-types";
 import {
   type InfiniteData,
@@ -166,32 +168,57 @@ export function useMarkRead() {
   });
 }
 
+export type Outgoing = {
+  text: string;
+  /** Sent to Relay before (files.ts). An email takes several, a chat message one. */
+  uploads: Upload[];
+};
+
 /** Sends a reply. It shows at once with a clock, and goes away again if the server doesn't take it. */
 export function useSend(id: string, options: { email: boolean; myName: string }) {
   const qc = useQueryClient();
   const key = keys.messages(id);
   return useMutation({
-    mutationFn: (text: string) =>
-      api<{ message: { id: string } }>(`/conversations/${id}/${options.email ? "emails" : "messages"}`, {
-        method: "POST",
-        json: { text },
-      }),
-    onMutate: async (text) => {
+    mutationFn: ({ text, uploads }: Outgoing) =>
+      options.email
+        ? api<{ message: { id: string } }>(`/conversations/${id}/emails`, {
+            method: "POST",
+            json: {
+              text: text || undefined,
+              uploadIds: uploads.length ? uploads.map((u) => u.id) : undefined,
+            },
+          })
+        : api<{ message: { id: string } }>(`/conversations/${id}/messages`, {
+            method: "POST",
+            json: {
+              text: text || undefined,
+              uploadId: uploads[0]?.id,
+              voice: uploads[0]?.voice || undefined,
+            },
+          }),
+    onMutate: async ({ text, uploads }) => {
       await qc.cancelQueries({ queryKey: key });
-      const type = options.email ? "email" : "text";
+      const type = options.email ? "email" : (uploads[0]?.kind ?? "text");
       const standIn: Message = {
-        id: `pending-${Date.now()}`,
+        id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         direction: "outbound",
         senderType: "user",
         sender: { kind: "user", id: null, name: options.myName },
         type,
-        content: { type, text },
+        content:
+          type === "text" || type === "email"
+            ? { type, text }
+            : {
+                type,
+                caption: text || null,
+                ...(uploads[0]?.voice ? { voice: true, transcriptSeconds: uploads[0].seconds } : {}),
+              },
         status: "queued",
         error: null,
         sentAt: new Date().toISOString(),
         deliveredAt: null,
         readAt: null,
-        attachments: [],
+        attachments: uploads.map((u) => ({ ...u, status: "stored" as const })),
         reactions: [],
         replyTo: null,
         receipts: null,
@@ -202,11 +229,11 @@ export function useSend(id: string, options: { email: boolean; myName: string })
       changeRow(qc, id, (row) => ({ ...row, preview, activityAt: standIn.sentAt }), true);
       return { standInId: standIn.id };
     },
-    onSuccess: (res, _text, sent) => {
-      qc.setQueryData<Chat>(key, (chat) => chat && settleStandIn(chat, sent.standInId, res.message.id));
+    onSuccess: (res, _sent, was) => {
+      qc.setQueryData<Chat>(key, (chat) => chat && settleStandIn(chat, was.standInId, res.message.id));
     },
-    onError: (_err, _text, sent) => {
-      if (sent) qc.setQueryData<Chat>(key, (chat) => chat && settleStandIn(chat, sent.standInId, null));
+    onError: (_err, _sent, was) => {
+      if (was) qc.setQueryData<Chat>(key, (chat) => chat && settleStandIn(chat, was.standInId, null));
     },
     onSettled: () => {
       void refreshNewest(qc, id);
@@ -214,6 +241,48 @@ export function useSend(id: string, options: { email: boolean; myName: string })
       // A person answered: the AI agent or automation steps aside.
       void qc.invalidateQueries({ queryKey: keys.handler(id) });
     },
+  });
+}
+
+/** Adds a note only the team sees. A mention is written "@[Name](their id)". */
+export function useAddNote(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (text: string) => api(`/conversations/${id}/notes`, { method: "POST", json: { text } }),
+    onSettled: () => refreshNewest(qc, id),
+  });
+}
+
+/** Teammates who can take this chat. */
+export function useAssignees(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["inbox", "assignees", id],
+    queryFn: async () => (await api<{ users: Person[] }>(`/conversations/${id}/assignees`)).users,
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+/** Gives the chat to someone, closes or reopens it. */
+export function useChangeChat(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (change: { assignedUserId?: string | null; status?: "open" | "closed" }) =>
+      api(`/conversations/${id}`, { method: "PATCH", json: change }),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.all }),
+  });
+}
+
+export type QuickReply = { id: string; shortcut: string; title: string; body: string };
+
+/** Saved answers for this branch and the whole business. */
+export function useQuickReplies(branch: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["quick-replies", branch],
+    queryFn: async () =>
+      (await api<{ quickReplies: QuickReply[] }>(`/quick-replies${query({ branch })}`)).quickReplies,
+    enabled: enabled && !!branch,
+    staleTime: 60_000,
   });
 }
 

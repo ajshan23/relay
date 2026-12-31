@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { fileStorage, newId } from "@relay/core";
-import { and, eq, schema, sql, storeFile } from "@relay/db";
+import { and, eq, playableKey, schema, sql, storeFile } from "@relay/db";
 import { Hono } from "hono";
 import sharp from "sharp";
 import { channels } from "../../channels";
@@ -9,13 +9,15 @@ import { enqueue } from "../../lib/enqueue";
 import { requireSession } from "../auth/session";
 import { type AccessEnv, fail, requireOrg } from "../branches/access";
 import { canWork, findConversation } from "../conversations/access";
-import { FfmpegMissing, toVoiceNote } from "./voice";
+import { FfmpegMissing, playsAnywhere, toPlayable, toVoiceNote } from "./voice";
 
 /*
  * Files in conversations.
  *   POST /api/uploads              a teammate's file, checked against the conversation's channel limits,
  *                                  then sent with POST /api/conversations/:id/messages { uploadId }
  *   GET  /api/attachments/:id      any stored file the caller may see (customer media and uploads)
+ *                                  ?preview=1 the small preview, ?play=1 a recording as any phone plays it,
+ *                                  ?link=1 only where to get it: { url }, or null for "right here"
  */
 
 const extensions: Record<string, string> = {
@@ -275,7 +277,26 @@ export function fileRoutes(ctx: AppContext) {
         contentType = "image/webp";
       }
     }
-    const name = (file.fileName ?? file.id).replace(/["\r\n]/g, "");
+    let name = (file.fileName ?? file.id).replace(/["\r\n]/g, "");
+    if (c.req.query("play") && file.mimeType?.startsWith("audio/") && !playsAnywhere(file.mimeType)) {
+      // Made the first time somebody listens, and kept next to the original.
+      const playKey = playableKey(file.storageKey);
+      try {
+        if (!(await storage.exists(playKey))) {
+          await storage.put(playKey, await toPlayable(await storage.get(file.storageKey)), {
+            contentType: "audio/mp4",
+          });
+        }
+      } catch (err) {
+        if (err instanceof FfmpegMissing)
+          return fail(c, 503, "voice_unavailable", "Voice messages need ffmpeg installed on the server.");
+        console.warn("playable copy", err);
+        return fail(c, 422, "voice_unreadable", "This recording can't be played.");
+      }
+      key = playKey;
+      contentType = "audio/mp4";
+      name = `${name.replace(/\.[^.]*$/, "")}.m4a`;
+    }
     // SVG can carry script, so never show a customer-supplied one inline on our origin — download it.
     const isSvg = (file.mimeType ?? "").toLowerCase().includes("svg");
     const inline =
@@ -287,6 +308,8 @@ export function fileRoutes(ctx: AppContext) {
       contentType,
       inline: inline || key !== file.storageKey,
     });
+    // Apps follow a link themselves: a redirect would take the session along to the storage provider.
+    if (c.req.query("link")) return c.json({ url });
     if (url) return c.redirect(url, 302);
     const bytes = await storage.get(key);
     return c.body(new Uint8Array(bytes).buffer as ArrayBuffer, 200, {

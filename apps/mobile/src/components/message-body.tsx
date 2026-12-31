@@ -1,5 +1,5 @@
 import { fileSize, kindWord } from "@relay/core/inbox-format";
-import type { Message } from "@relay/core/inbox-types";
+import type { Attachment, Message } from "@relay/core/inbox-types";
 import {
   Ban,
   CircleAlert,
@@ -8,20 +8,23 @@ import {
   FileText,
   type LucideIcon,
   MapPin,
-  Mic,
   Paperclip,
   Play,
   ShoppingBag,
   User,
 } from "lucide-react-native";
-import type { ReactNode } from "react";
-import { Linking, Pressable, View } from "react-native";
+import { type ReactNode, useState } from "react";
+import { Alert, Linking, Pressable, View } from "react-native";
+import { errorText } from "@/lib/api";
 import { onlyEmoji } from "@/lib/emoji";
-import { minutes, str, unsupportedWords } from "@/lib/message-words";
+import { openFile } from "@/lib/files";
+import { str, unsupportedWords } from "@/lib/message-words";
 import { type BubbleColors, fonts, radius } from "@/lib/theme";
 import { FormattedText } from "./formatted-text";
+import type { Shown } from "./media-viewer";
 import { PrivateImage } from "./private-image";
 import { Text } from "./text";
+import { VoiceMessage } from "./voice-message";
 
 /*
  * What's inside a bubble, by kind. The kinds and their wording follow the web's inbox/message-bubble.tsx; the
@@ -67,6 +70,36 @@ export function buttonsOf(m: Message): string[] {
   }
 }
 
+/** A document: pressing it fetches it and shows it in the phone's own viewer. */
+function Document({
+  name,
+  path,
+  file,
+  card,
+}: {
+  name: string;
+  path: string;
+  file: Attachment;
+  card: (icon: LucideIcon, title: string, detail?: string | null) => ReactNode;
+}) {
+  const [opening, setOpening] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${name}`}
+      disabled={opening}
+      onPress={() => {
+        setOpening(true);
+        openFile(path, name, file.mimeType)
+          .catch((err) => Alert.alert("It can't be opened", errorText(err)))
+          .finally(() => setOpening(false));
+      }}
+    >
+      {card(FileText, name, opening ? "Opening…" : fileSize(file.sizeBytes) || "Press to open")}
+    </Pressable>
+  );
+}
+
 const PHOTO = 248;
 
 /** A picture at its own shape, between a wide and a tall one. */
@@ -108,11 +141,11 @@ function Photo({
 export function MessageBody({
   message: m,
   colors,
-  onOpenPhoto,
+  onOpen,
 }: {
   message: Message;
   colors: BubbleColors;
-  onOpenPhoto: (path: string) => void;
+  onOpen: (shown: Shown) => void;
 }) {
   const c = m.content;
   const media = mediaOf(m);
@@ -170,8 +203,6 @@ export function MessageBody({
         </View>
       </View>,
     );
-  /** What the app can't do with a file yet (docs/mobile-app.md, step 3). */
-  const onTheWebsite = (what: string) => quiet(`${what} on the Relay website for now`);
   const withCaption = (top: ReactNode) => (
     <>
       {top}
@@ -250,33 +281,31 @@ export function MessageBody({
           width={file?.width}
           height={file?.height}
           label={caption ? `${kindWord(m.type)}: ${caption}` : kindWord(m.type)}
-          onPress={() => onOpenPhoto(ready)}
+          onPress={() => onOpen({ kind: "photo", path: ready })}
         />,
       );
     case "video":
       if (!ready) return missing("Video");
-      if (!file?.hasPreview) return withCaption(card(Play, "Video", null, onTheWebsite("Play it")));
+      if (!file?.hasPreview)
+        return withCaption(
+          <Pressable accessibilityRole="button" onPress={() => onOpen({ kind: "video", path: ready })}>
+            {card(Play, "Video", "Press to play")}
+          </Pressable>,
+        );
       return withPicture(
-        <Photo path={`${ready}?preview=1`} width={file.width} height={file.height} label="Video">
+        <Photo
+          path={`${ready}?preview=1`}
+          width={file.width}
+          height={file.height}
+          label="Play the video"
+          onPress={() => onOpen({ kind: "video", path: ready })}
+        >
           <View
             pointerEvents="none"
             style={{ position: "absolute", inset: 0, alignItems: "center", justifyContent: "center" }}
           >
-            <View
-              style={{
-                flexDirection: "row",
-                gap: 6,
-                alignItems: "center",
-                paddingHorizontal: 13,
-                paddingVertical: 8,
-                borderRadius: radius.full,
-                backgroundColor: "rgba(0, 0, 0, 0.55)",
-              }}
-            >
-              <Play size={13} color="#ffffff" fill="#ffffff" />
-              <Text size="caption" weight="medium" style={{ color: "#ffffff" }}>
-                Play on the website for now
-              </Text>
+            <View style={{ padding: 15, borderRadius: radius.full, backgroundColor: "rgba(0, 0, 0, 0.5)" }}>
+              <Play size={22} color="#ffffff" fill="#ffffff" />
             </View>
           </View>
         </Photo>,
@@ -284,31 +313,27 @@ export function MessageBody({
     case "audio": {
       const voice = c.voice !== false;
       if (!ready) return missing(voice ? "Voice message" : "Audio file");
-      const seconds = typeof c.transcriptSeconds === "number" ? c.transcriptSeconds : null;
       const said = str(c.transcript);
-      const title = voice ? "Voice message" : (str(media?.fileName) ?? file?.fileName ?? "Audio file");
-      return (
+      const name = voice ? "Voice message" : (str(media?.fileName) ?? file?.fileName ?? "Audio file");
+      return padded(
         <>
-          {card(
-            Mic,
-            seconds === null ? title : `${title} · ${minutes(seconds)}`,
-            null,
-            onTheWebsite("Listen"),
-          )}
-          {said ? <View style={{ marginTop: -6 }}>{padded(words(`“${said}”`))}</View> : null}
-        </>
+          <VoiceMessage
+            id={m.id}
+            path={ready}
+            label={name}
+            seconds={typeof c.transcriptSeconds === "number" ? c.transcriptSeconds : null}
+            colors={colors}
+          />
+          {said ? <View style={{ paddingTop: 2 }}>{words(`“${said}”`)}</View> : null}
+        </>,
       );
     }
-    case "document":
+    case "document": {
       if (c.notStored === true) return missing("Document");
-      return withCaption(
-        card(
-          FileText,
-          str(media?.fileName) ?? file?.fileName ?? "Document",
-          fileSize(file?.sizeBytes),
-          onTheWebsite("Open it"),
-        ),
-      );
+      const name = str(media?.fileName) ?? file?.fileName ?? "Document";
+      if (!ready || !file) return missing(name);
+      return withCaption(<Document name={name} path={ready} file={file} card={card} />);
+    }
     case "location": {
       const place = `${Number(c.latitude) || 0},${Number(c.longitude) || 0}`;
       const map = str(c.url) ?? `https://www.google.com/maps/search/?api=1&query=${place}`;

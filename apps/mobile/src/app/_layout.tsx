@@ -14,7 +14,9 @@ import { AppState } from "react-native";
 import { ApiError } from "@/lib/api";
 import { authClient, useSession } from "@/lib/auth";
 import { forgetDrafts } from "@/lib/drafts";
+import { forgetFiles } from "@/lib/files";
 import { useColors, useIsDark } from "@/lib/theme";
+import { stopVoice } from "@/lib/voice-player";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -96,6 +98,8 @@ export default function RootLayout() {
     () => () => {
       queryClient.clear();
       forgetDrafts();
+      forgetFiles();
+      stopVoice();
       void Image.clearMemoryCache();
       void Image.clearDiskCache();
     },

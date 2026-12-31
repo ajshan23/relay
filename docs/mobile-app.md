@@ -9,12 +9,15 @@ people who already have a Relay account; signing up, billing and settings stay o
 |---|---|---|
 | 1 | Setup: project, icon, colours, sign-in, branch switch, sign out | Done |
 | 2 | Inbox: chat list, one chat, text and email replies, live updates, taking over from Mira | Done |
-| 3 | Send photos and files, play voice messages and videos, open documents, assign, close, notes, quick replies | Next |
-| 4 | Notifications on the phone, with "every new message" as a choice | |
-| 5 | App Store and Google Play | |
+| 3 | Notifications: every message or only when the team is needed, quiet hours, per branch | Done |
+| 4 | Photos, camera, files and voice messages, both ways; videos and documents open in the app | Done |
+| 5 | Finish a chat: assign, close, open again, quick replies, notes with mentions | Done |
+| 6 | App Store and Google Play | Next |
 
-Until step 3, a voice message shows its length and its transcript (when Relay made one), and a video or
-document says to open it on the website. Templates, for a closed reply window, are sent from the website.
+Everything was tried in a browser (`pnpm preview`) against a real server. Not yet on a real phone: the glass, the
+keyboard, the camera, the microphone and real notifications.
+
+On the website only: templates (for a closed reply window), snoozing a chat, contacts, settings.
 
 ## Try it on your phone
 
@@ -67,7 +70,19 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   or when the phone changes network. Without it, the inbox is refreshed every 30 seconds.
 - **A reply either goes out now or comes back.** Without a signal the app says so and gives the words back; it
   never keeps a message to send later.
-- **Signing out** clears the chats, unsent replies and photos kept on the phone.
+- **Files.** `lib/files.ts` is the only place that touches them. Photos and files go up as soon as they're picked
+  and are sent with the message; a chat message carries one file, so three photos are three messages, the words
+  with the first. A customer's file is asked for with `GET /api/attachments/:id?link=1`: it answers with a short
+  link at the storage provider, or null for "from Relay itself". The session never goes to the storage provider.
+- **Voice messages.** WhatsApp's are Ogg/Opus, which iPhones don't play in an app. `?play=1` gives an AAC copy that
+  the server makes with ffmpeg the first time and keeps next to the original (`playableKey` in `@relay/db`). What
+  the app records is turned into WhatsApp's format by the server, like on the website.
+- **Notifications.** Each phone has a row in `push_device` with its own choices. The worker's "push" queue
+  (`apps/worker/src/push`) decides who hears about a message and sends it through Expo's push service, which
+  passes it to Apple or Google. So the words of a message go through them, unless "Show the message" is off on
+  that phone. Told: people who may see the chat, only its assignee when it has one, and not whoever has it open
+  on a computer. Replying from a notification opens the app: iOS drops an answer to an app that was closed.
+- **Signing out** clears the chats, unsent replies, photos and files kept on the phone, and its notifications.
 - **Shared code:** take types and rules from `@relay/core/...` rather than copying them. Import only parts
   that don't need Node (not `storage`, `net` or `sheets`).
 - **The server doesn't install or restart for it.** `scripts/auto-deploy.sh` leaves this app out.

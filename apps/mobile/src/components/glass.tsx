@@ -58,16 +58,16 @@ export function Glass({
       <BlurView
         intensity={isDark ? 55 : 45}
         tint={isDark ? "dark" : "light"}
-        style={[
-          shape,
-          edge,
-          {
-            overflow: "hidden",
-            backgroundColor: tint ? fade(tint, 0.82) : fade(colors.card, isDark ? 0.5 : 0.62),
-          },
-          style,
-        ]}
+        style={[shape, edge, { overflow: "hidden" }, style]}
       >
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            inset: 0,
+            backgroundColor: tint ? fade(tint, 0.85) : fade(colors.card, isDark ? 0.5 : 0.62),
+          }}
+        />
         {children}
       </BlurView>
     </View>

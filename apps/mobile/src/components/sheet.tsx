@@ -7,11 +7,14 @@ import { Text } from "./text";
 /** A few choices that slide up from the bottom. Press outside to leave it as it was. */
 export function Sheet({
   title,
+  header,
   open,
   onClose,
   children,
 }: {
   title: string;
+  /** Instead of the title, for more than words. */
+  header?: ReactNode;
   open: boolean;
   onClose: () => void;
   children: ReactNode;
@@ -29,7 +32,7 @@ export function Sheet({
       <View
         accessibilityViewIsModal
         style={{
-          maxHeight: "70%",
+          maxHeight: "78%",
           backgroundColor: colors.background,
           borderTopLeftRadius: radius.xl,
           borderTopRightRadius: radius.xl,
@@ -39,14 +42,16 @@ export function Sheet({
           paddingBottom: insets.bottom + 12,
         }}
       >
-        <Text
-          size="heading"
-          weight="semibold"
-          accessibilityRole="header"
-          style={{ paddingHorizontal: 20, paddingBottom: 8 }}
-        >
-          {title}
-        </Text>
+        {header ?? (
+          <Text
+            size="heading"
+            weight="semibold"
+            accessibilityRole="header"
+            style={{ paddingHorizontal: 20, paddingBottom: 8 }}
+          >
+            {title}
+          </Text>
+        )}
         <ScrollView>{children}</ScrollView>
       </View>
     </Modal>

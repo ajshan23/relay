@@ -1,5 +1,5 @@
 import type { FileStorage } from "@relay/core";
-import { type createDb, fileInUse, recountStorage, releaseStorage, schema, sql } from "@relay/db";
+import { type createDb, fileInUse, keysOf, recountStorage, releaseStorage, schema, sql } from "@relay/db";
 
 /*
  * Deletes stored files nothing uses any more (their conversations or templates were deleted), once
@@ -18,7 +18,7 @@ export function createFileSweep({ db, storage }: { db: Db; storage: FileStorage 
     let deleted = 0;
     for (;;) {
       const res = await db.execute(sql`
-        select f.id, f.organization_id, f.size_bytes, f.storage_key, f.preview_key
+        select f.id, f.organization_id, f.size_bytes, f.storage_key, f.preview_key, f.mime_type
         from ${f} f
         where f.last_used_at < (now() at time zone 'utc') - interval '7 days' and not ${fileInUse}
         limit ${BATCH}`);
@@ -30,12 +30,12 @@ export function createFileSweep({ db, storage }: { db: Db; storage: FileStorage 
           sizeBytes: Number(row.size_bytes),
           storageKey: String(row.storage_key),
           previewKey: row.preview_key ? String(row.preview_key) : null,
+          mimeType: row.mime_type ? String(row.mime_type) : null,
         };
       });
       if (!orphans.length) break;
       for (const o of orphans) {
-        await storage.delete(o.storageKey);
-        if (o.previewKey) await storage.delete(o.previewKey);
+        for (const key of keysOf(o)) await storage.delete(key);
         await db.delete(f).where(sql`${f.id} = ${o.id}`);
         await releaseStorage(db, o.organizationId, o.sizeBytes);
         deleted++;

@@ -49,7 +49,22 @@
             "image": "./assets/splash.png"
           }
         }
-      ]
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Relay needs your photos so you can send them to customers.",
+          "cameraPermission": "Relay needs the camera so you can photograph something for a customer.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Relay needs the microphone so you can record voice messages for customers."
+        }
+      ],
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": true,

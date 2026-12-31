@@ -3,8 +3,10 @@ import { after, before, describe, it } from "node:test";
 import {
   createDb,
   defaultStorageLimitBytes,
+  deleteFileIfUnused,
   eq,
   getStorageUsage,
+  playableKey,
   StorageFullError,
   schema,
   sql,
@@ -46,6 +48,19 @@ after(async () => {
 });
 
 describe("storage per business", () => {
+  it("deletes a recording together with its playable copy", async () => {
+    const { file } = await storeFile(db, storage, {
+      organizationId: org,
+      bytes: bytes(700, 77),
+      mimeType: "audio/ogg",
+      newId,
+      quota: "enforce",
+    });
+    await storage.put(playableKey(file.storageKey), bytes(10, 1));
+    assert.equal(await deleteFileIfUnused(db, storage, org, file.id), true);
+    assert.deepEqual([...objects.keys()], []);
+  });
+
   it("counts a new file once and a re-used file not at all", async () => {
     const before = await used();
     await storeFile(db, storage, { organizationId: org, bytes: bytes(1000, 1), newId, quota: "enforce" });
