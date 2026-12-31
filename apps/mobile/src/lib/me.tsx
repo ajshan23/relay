@@ -1,20 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
-import { api, type BranchSummary, type Counts, type Me } from "./api";
+import { api, type BranchSummary, type Me } from "./api";
 import { storage } from "./storage";
 
 /** The signed-in person, their business and the branches they can reach. */
 export function useMe() {
   return useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/me") });
-}
-
-/** How many chats the branch has: unread, waiting for the team, theirs. */
-export function useCounts(branchId: string | undefined) {
-  return useQuery({
-    queryKey: ["counts", branchId],
-    queryFn: () => api<Counts>(`/conversations/counts?branch=${encodeURIComponent(branchId ?? "")}`),
-    enabled: !!branchId,
-  });
 }
 
 const BRANCH_KEY = "relay.branch";

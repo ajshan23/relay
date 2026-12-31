@@ -23,9 +23,6 @@ export type Me = {
   branches: BranchSummary[];
 };
 
-/** Chats of one branch, by the inbox's views (GET /api/conversations/counts). */
-export type Counts = { open: number; needs_you: number; mine: number; unassigned: number; unread: number };
-
 export class ApiError extends Error {
   constructor(
     readonly status: number,

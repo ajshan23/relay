@@ -1,13 +1,19 @@
 import { Stack } from "expo-router";
+import { LiveUpdates } from "@/lib/live";
 import { BranchProvider } from "@/lib/me";
 import { useColors } from "@/lib/theme";
 
-/** Everything behind sign-in. */
+/** Behind a chat opened from a notification or a link there is always the list to go back to. */
+export const unstable_settings = { initialRouteName: "(tabs)" };
+
+/** Everything behind sign-in: the tabs, and a chat on top of them. */
 export default function AppLayout() {
   const colors = useColors();
   return (
     <BranchProvider>
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
+      <LiveUpdates>
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
+      </LiveUpdates>
     </BranchProvider>
   );
 }

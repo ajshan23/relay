@@ -58,6 +58,29 @@ export function useColors(): Colors {
   return useColorScheme() === "dark" ? dark : light;
 }
 
+/** Chat bubbles: the web's (components/ui/whatsapp/styles/whatsapp.css), which are WhatsApp's own. */
+export const bubblesLight = {
+  outgoing: "#e7ffdb",
+  incoming: "#ffffff",
+  textPrimary: "#111b21",
+  textSecondary: "#667781",
+  read: "#53bdeb",
+  delivered: "#8696a0",
+};
+
+export const bubblesDark: typeof bubblesLight = {
+  outgoing: "#005c4b",
+  incoming: "#202c33",
+  textPrimary: "#e9edef",
+  textSecondary: "#8696a0",
+  read: "#53bdeb",
+  delivered: "#aebac1",
+};
+
+export function useBubbles() {
+  return useColorScheme() === "dark" ? bubblesDark : bubblesLight;
+}
+
 export const radius = { sm: 4, md: 6, lg: 8, full: 999 } as const;
 
 /** Inter, loaded in app/_layout.tsx. On phones a weight is its own font, so never set fontWeight. */
@@ -65,4 +88,5 @@ export const fonts = {
   regular: "Inter_400Regular",
   medium: "Inter_500Medium",
   semibold: "Inter_600SemiBold",
+  italic: "Inter_400Regular_Italic",
 } as const;

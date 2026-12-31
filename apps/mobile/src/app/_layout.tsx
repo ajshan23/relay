@@ -1,8 +1,10 @@
 import { Inter_400Regular } from "@expo-google-fonts/inter/400Regular";
+import { Inter_400Regular_Italic } from "@expo-google-fonts/inter/400Regular_Italic";
 import { Inter_500Medium } from "@expo-google-fonts/inter/500Medium";
 import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useFonts } from "expo-font";
+import { Image } from "expo-image";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -11,13 +13,18 @@ import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 import { ApiError } from "@/lib/api";
 import { authClient, useSession } from "@/lib/auth";
+import { forgetDrafts } from "@/lib/drafts";
 import { useColors } from "@/lib/theme";
 
 void SplashScreen.preventAutoHideAsync();
 
+// "always": try, and say so when it fails. Otherwise a reply written without a signal is held back without a
+// word and goes out whenever the signal returns, maybe hours later. (Back online, live.tsx refreshes.)
 const queryClient = new QueryClient({
   defaultOptions: {
+    mutations: { networkMode: "always" },
     queries: {
+      networkMode: "always",
       staleTime: 15_000,
       // Asking again won't change a "no" from the server, only a failure on the way or on our side.
       retry: (count, err) => count < 2 && !(err instanceof ApiError && err.status < 500),
@@ -41,7 +48,12 @@ export default function RootLayout() {
   const colors = useColors();
   const session = useSession();
   const kept = useKeptSession();
-  const [fontsLoaded, fontsFailed] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold });
+  const [fontsLoaded, fontsFailed] = useFonts({
+    Inter_400Regular,
+    Inter_400Regular_Italic,
+    Inter_500Medium,
+    Inter_600SemiBold,
+  });
   const userId = session.data?.user.id;
 
   // The logo stays until we know which screen to show. With no session kept here that's at once; otherwise
@@ -64,7 +76,15 @@ export default function RootLayout() {
 
   // Nothing of one person's is left for the next one who signs in on this phone.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the person changes
-  useEffect(() => () => queryClient.clear(), [userId]);
+  useEffect(
+    () => () => {
+      queryClient.clear();
+      forgetDrafts();
+      void Image.clearMemoryCache();
+      void Image.clearDiskCache();
+    },
+    [userId],
+  );
 
   if (!ready) return null;
   return (

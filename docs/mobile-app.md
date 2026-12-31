@@ -8,10 +8,13 @@ people who already have a Relay account; signing up, billing and settings stay o
 | Step | What | State |
 |---|---|---|
 | 1 | Setup: project, icon, colours, sign-in, branch switch, sign out | Done |
-| 2 | Inbox: chat list, one chat, replying, live updates | Next |
-| 3 | Take over from Mira, assign, quick replies, photos | |
+| 2 | Inbox: chat list, one chat, text and email replies, live updates, taking over from Mira | Done |
+| 3 | Send photos and files, play voice messages and videos, open documents, assign, close, notes, quick replies | Next |
 | 4 | Notifications on the phone, with "every new message" as a choice | |
 | 5 | App Store and Google Play | |
+
+Until step 3, a voice message shows its length and its transcript (when Relay made one), and a video or
+document says to open it on the website. Templates, for a closed reply window, are sent from the website.
 
 ## Try it on your phone
 
@@ -30,7 +33,7 @@ version, the app has to be moved to that SDK (`npx expo install expo@latest --fi
 `EXPO_PUBLIC_RELAY_URL=http://<your computer's Wi-Fi address>:3200`, put the same address in `WEB_URL` in the
 root `.env`, and restart both. Sign-in only works from the address in `WEB_URL`.
 
-**Screens in a browser, no phone:** with the API running and the web app stopped,
+**Screens in a browser, no phone:** with the API and realtime running and the web app stopped,
 `pnpm --filter @relay/mobile preview`, then open http://localhost:3200.
 
 Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile test`.
@@ -46,6 +49,15 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   sign-in, such as Sign in with Apple, too.
 - **Colours** are the tokens of `packages/ui/src/styles/globals.css`, copied into `src/lib/theme.ts`. A test
   fails when they differ. Same rules as `packages/ui/README.md`: violet-lilac only for what the AI did.
+- **The inbox** follows the web's rules: `src/lib/inbox.ts` and `chat-cache.ts` are its `inbox/queries.ts`,
+  `live.tsx` its `inbox/live.tsx`, `components/message.tsx` its `message-bubble.tsx`. What the API returns and
+  the wording (times, previews, why a message failed) are shared: `@relay/core/inbox-types` and `inbox-format`.
+- **Live updates** (`src/lib/live-connection.ts`): one stream from `/api/events` while the app is on screen. It
+  closes in the background and goes on from the last event when the app comes back, when the signal returns
+  or when the phone changes network. Without it, the inbox is refreshed every 30 seconds.
+- **A reply either goes out now or comes back.** Without a signal the app says so and gives the words back; it
+  never keeps a message to send later.
+- **Signing out** clears the chats, unsent replies and photos kept on the phone.
 - **Shared code:** take types and rules from `@relay/core/...` rather than copying them. Import only parts
   that don't need Node (not `storage`, `net` or `sheets`).
 - **The server doesn't install or restart for it.** `scripts/auto-deploy.sh` leaves this app out.

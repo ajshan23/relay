@@ -6,9 +6,10 @@ const sizes = {
   heading: { fontSize: 17, lineHeight: 24, letterSpacing: -0.2 },
   body: { fontSize: 16, lineHeight: 23 },
   small: { fontSize: 14, lineHeight: 20 },
+  tiny: { fontSize: 12, lineHeight: 17 },
 } as const;
 
-/** All words in the app: Inter, in one of four sizes and a token colour. */
+/** All words in the app: Inter, in one of five sizes and a token colour. */
 export function Text({
   size = "body",
   weight = "regular",

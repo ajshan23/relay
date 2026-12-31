@@ -7,6 +7,8 @@
     ".": "./src/index.ts",
     "./batch": "./src/batch.ts",
     "./inbox": "./src/inbox.ts",
+    "./inbox-format": "./src/inbox-format.ts",
+    "./inbox-types": "./src/inbox-types.ts",
     "./templates": "./src/templates.ts",
     "./template-library": "./src/template-library.ts",
     "./chat-lessons": "./src/chat-lessons.ts",

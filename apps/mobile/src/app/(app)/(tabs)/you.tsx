@@ -9,22 +9,21 @@ import { Row, Rows } from "@/components/rows";
 import { Text } from "@/components/text";
 import { errorText } from "@/lib/api";
 import { signOut } from "@/lib/auth";
-import { useBranch, useCounts, useMe } from "@/lib/me";
+import { useBranch, useMe } from "@/lib/me";
 import { IS_LIVE, SERVER_URL } from "@/lib/server";
 import { useColors } from "@/lib/theme";
 
-/** The first screen after signing in: the business, its branches, how many chats wait, and the account. */
-export default function Home() {
+/** The business, which branch is on screen, and the account. */
+export default function You() {
   const colors = useColors();
   const me = useMe();
   const { branch, branches, choose } = useBranch();
-  const counts = useCounts(branch?.id);
   const [refreshing, setRefreshing] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
   async function refresh() {
     setRefreshing(true);
-    await Promise.all([me.refetch(), branch ? counts.refetch() : null]);
+    await me.refetch();
     setRefreshing(false);
   }
 
@@ -33,15 +32,6 @@ export default function Home() {
     await signOut();
     setLeaving(false);
   }
-
-  const number = (n: number | undefined) =>
-    counts.isError ? (
-      <Text color="mutedForeground">–</Text>
-    ) : n === undefined ? (
-      <ActivityIndicator size="small" color={colors.mutedForeground} />
-    ) : (
-      <Text weight="semibold">{n}</Text>
-    );
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
@@ -87,20 +77,6 @@ export default function Home() {
               />
             ))}
           </Rows>
-        ) : null}
-
-        {branch ? (
-          <Rows title={branches.length > 1 ? `Chats in ${branch.name}` : "Chats"}>
-            <Row title="Unread" end={number(counts.data?.unread)} />
-            <Row title="Needs you" end={number(counts.data?.needs_you)} />
-            <Row title="Yours" end={number(counts.data?.mine)} />
-            <Row title="Open" end={number(counts.data?.open)} />
-          </Rows>
-        ) : null}
-        {branch && counts.isError ? (
-          <Text size="small" color="destructive" style={{ marginTop: -16 }}>
-            {errorText(counts.error)}
-          </Text>
         ) : null}
 
         <View style={{ gap: 12 }}>
