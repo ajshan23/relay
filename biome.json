@@ -6,6 +6,8 @@
       "packages/**",
       "!**/.next",
       "!**/node_modules",
+      "!**/.expo",
+      "!apps/mobile/dist",
       "!**/migrations",
       "!apps/web/src/components/ui",
       "!apps/lab/src/components/ui",

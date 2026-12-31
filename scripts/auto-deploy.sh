@@ -85,7 +85,8 @@ log "Deploying ${deployed:0:7} -> ${remote:0:7}: $(git log --format=%s -1 "$remo
 step "git merge" git merge --ff-only --quiet "origin/$BRANCH"
 
 if [ "$changed" = '*' ] || has '(^|/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$'; then
-  step "pnpm install" pnpm install --frozen-lockfile
+  # The phone app isn't run here (docs/mobile-app.md), so its packages (about 600 MB) stay out.
+  step "pnpm install" pnpm install --frozen-lockfile --filter '!@relay/mobile'
 fi
 
 if [ "$changed" = '*' ] || has '^packages/db/migrations/'; then
@@ -110,9 +111,9 @@ if pm2 describe kairos-dashboard >/dev/null 2>&1 &&
   reload="$reload,kairos-dashboard"
 fi
 
-# Only docs or notes changed: nothing to restart.
-if [ "$changed" != '*' ] && ! grep -qvE '^docs/|\.md$' <<<"$changed"; then
-  log "  only docs changed, no restart"
+# Only docs, notes or the phone app changed: nothing to restart.
+if [ "$changed" != '*' ] && ! grep -qvE '^docs/|^apps/mobile/|\.md$' <<<"$changed"; then
+  log "  only docs or the phone app changed, no restart"
 else
   step "pm2 reload ($reload)" pm2 reload ecosystem.config.cjs --only "$reload"
 fi

@@ -38,6 +38,7 @@ function setup(baseURL = "http://localhost:9") {
       passwordProof(),
       emailOTP({
         sendVerificationOnSignUp: true,
+        disableSignUp: true,
         overrideDefaultEmailVerification: true,
         sendVerificationOTP: async ({ otp }) => void codes.push(otp),
       }),
@@ -73,6 +74,9 @@ function setup(baseURL = "http://localhost:9") {
       signIn: async (password: string) => (await call("/sign-in/email", { email: EMAIL, password })).status,
       sendCode: () => call("/email-otp/send-verification-otp", { email: EMAIL, type: "email-verification" }),
       enterCode: () => call("/email-otp/verify-email", { email: EMAIL, otp: codes.at(-1) }),
+      /** The phone app's other way in: a code instead of a password. */
+      askForCode: (email = EMAIL) => call("/email-otp/send-verification-otp", { email, type: "sign-in" }),
+      signInWithCode: (otp = codes.at(-1), email = EMAIL) => call("/sign-in/email-otp", { email, otp }),
       signedIn: async () => !!(await call("/get-session")).json?.user,
     };
   }
@@ -162,5 +166,43 @@ describe("Passwords set before the email was confirmed", () => {
     assert.deepEqual(confirmed, fresh);
     assert.match(String(fresh[1]), /__Host-relay\.password-proof=\(64\);.*HttpOnly/i);
     assert.match(String(fresh[1]), /Secure/);
+  });
+});
+
+describe("Signing in with an emailed code (the phone app)", () => {
+  it("clears a stranger's password when the owner signs in with a code", async () => {
+    const { browser } = setup();
+    const stranger = browser();
+    const owner = browser();
+    await stranger.signUp(THEIRS);
+    await owner.askForCode();
+    assert.equal((await owner.signInWithCode()).status, 200);
+    assert.equal(await owner.signedIn(), true);
+    assert.equal(await stranger.signIn(THEIRS), 401);
+    assert.equal(await stranger.signedIn(), false);
+  });
+
+  it("keeps the password of an account whose email was confirmed", async () => {
+    const { browser } = setup();
+    const owner = browser();
+    await owner.signUp(OWN);
+    await owner.sendCode();
+    await owner.enterCode();
+    const phone = browser();
+    await phone.askForCode();
+    assert.equal((await phone.signInWithCode()).status, 200);
+    assert.equal(await browser().signIn(OWN), 200);
+  });
+
+  it("never makes an account, and doesn't say that there is none", async () => {
+    const { browser, codes, db } = setup();
+    await browser().signUp(OWN);
+    const known = await browser().askForCode();
+    const sent = codes.length;
+    const unknown = await browser().askForCode("nobody@else.test");
+    assert.deepEqual([unknown.status, unknown.json], [known.status, known.json]);
+    assert.equal(codes.length, sent);
+    assert.equal((await browser().signInWithCode("123456", "nobody@else.test")).status, 400);
+    assert.equal(db.user?.length, 1);
   });
 });

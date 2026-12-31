@@ -178,6 +178,9 @@ export const auth = betterAuth({
       expiresIn: CODE_MINUTES * 60,
       allowedAttempts: 5,
       sendVerificationOnSignUp: true,
+      // The phone app signs people in with a code too (docs/mobile-app.md). A code never makes an account:
+      // an email Relay doesn't know gets no code, and the answer doesn't say so.
+      disableSignUp: true,
       // Every verification email Better Auth sends (sign-up, sign-in when unverified) is a code, not a link.
       overrideDefaultEmailVerification: true,
       sendVerificationOTP: async ({ email, otp, type }) => {

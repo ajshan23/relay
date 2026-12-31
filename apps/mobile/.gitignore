@@ -1,0 +1,16 @@
+# Made by Expo; never edited by hand
+.expo/
+expo-env.d.ts
+dist/
+ios/
+android/
+
+# Signing keys and store credentials
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist

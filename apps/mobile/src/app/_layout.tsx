@@ -1,0 +1,83 @@
+import { Inter_400Regular } from "@expo-google-fonts/inter/400Regular";
+import { Inter_500Medium } from "@expo-google-fonts/inter/500Medium";
+import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useFonts } from "expo-font";
+import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
+import * as SystemUI from "expo-system-ui";
+import { useEffect, useState } from "react";
+import { AppState } from "react-native";
+import { ApiError } from "@/lib/api";
+import { authClient, useSession } from "@/lib/auth";
+import { useColors } from "@/lib/theme";
+
+void SplashScreen.preventAutoHideAsync();
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 15_000,
+      // Asking again won't change a "no" from the server, only a failure on the way or on our side.
+      retry: (count, err) => count < 2 && !(err instanceof ApiError && err.status < 500),
+    },
+  },
+});
+
+/** Whether a session is kept on this phone; null while looking. */
+function useKeptSession() {
+  const [kept, setKept] = useState<boolean | null>(null);
+  useEffect(() => {
+    authClient
+      .getCookie()
+      .then((cookie) => setKept(!!cookie))
+      .catch(() => setKept(false));
+  }, []);
+  return kept;
+}
+
+export default function RootLayout() {
+  const colors = useColors();
+  const session = useSession();
+  const kept = useKeptSession();
+  const [fontsLoaded, fontsFailed] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold });
+  const userId = session.data?.user.id;
+
+  // The logo stays until we know which screen to show. With no session kept here that's at once; otherwise
+  // the last known one opens the app right away and Relay is asked in the background if it still counts.
+  const ready = (fontsLoaded || !!fontsFailed) && (!!userId || kept === false || !session.isPending);
+  useEffect(() => {
+    if (ready) SplashScreen.hide();
+  }, [ready]);
+
+  // Coming back to the app refreshes what's on screen.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => focusManager.setFocused(state === "active"));
+    return () => sub.remove();
+  }, []);
+
+  // Behind the screens too, so turning the phone or opening the keyboard never flashes white in dark mode.
+  useEffect(() => {
+    void SystemUI.setBackgroundColorAsync(colors.background);
+  }, [colors.background]);
+
+  // Nothing of one person's is left for the next one who signs in on this phone.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the person changes
+  useEffect(() => () => queryClient.clear(), [userId]);
+
+  if (!ready) return null;
+  return (
+    <QueryClientProvider client={queryClient}>
+      <StatusBar style="auto" />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+        <Stack.Protected guard={!!userId}>
+          <Stack.Screen name="(app)" />
+        </Stack.Protected>
+        <Stack.Protected guard={!userId}>
+          <Stack.Screen name="sign-in" options={{ animation: "fade" }} />
+        </Stack.Protected>
+      </Stack>
+    </QueryClientProvider>
+  );
+}

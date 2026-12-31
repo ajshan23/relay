@@ -1,0 +1,57 @@
+# The phone app
+
+`apps/mobile`: Relay for iPhone and Android, one codebase (Expo SDK 58, React Native, TypeScript). It's for
+people who already have a Relay account; signing up, billing and settings stay on the website.
+
+## Where it stands
+
+| Step | What | State |
+|---|---|---|
+| 1 | Setup: project, icon, colours, sign-in, branch switch, sign out | Done |
+| 2 | Inbox: chat list, one chat, replying, live updates | Next |
+| 3 | Take over from Mira, assign, quick replies, photos | |
+| 4 | Notifications on the phone, with "every new message" as a choice | |
+| 5 | App Store and Google Play | |
+
+## Try it on your phone
+
+1. Install **Expo Go** from the App Store or Google Play.
+2. On the computer, in the repo: `pnpm install`, then `pnpm --filter @relay/mobile start`.
+3. Phone and computer on the same Wi-Fi: scan the QR code (iPhone: with the Camera app; Android: inside
+   Expo Go). On different networks, add `--tunnel` to the command.
+
+It talks to the live Relay (`https://app.relay.operium.pro`), so you sign in with your own account and see
+your own business.
+
+Expo Go runs one SDK version, the newest one Expo has put in the store. If it says the project needs another
+version, the app has to be moved to that SDK (`npx expo install expo@latest --fix` in `apps/mobile`).
+
+**Against a Relay on your computer:** run `pnpm dev`, then make `apps/mobile/.env.local` with
+`EXPO_PUBLIC_RELAY_URL=http://<your computer's Wi-Fi address>:3200`, put the same address in `WEB_URL` in the
+root `.env`, and restart both. Sign-in only works from the address in `WEB_URL`.
+
+**Screens in a browser, no phone:** with the API running and the web app stopped,
+`pnpm --filter @relay/mobile preview`, then open http://localhost:3200.
+
+Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile test`.
+
+## How it works
+
+- **Sign-in** uses the same `/api/auth` as the web. A phone has no browser cookies, so Better Auth's Expo
+  plugin keeps the session in the iOS Keychain or Android Keystore and `src/lib/api.ts` sends it with each
+  request. Every `/api` route works as it is.
+- **Email and password, or a code by email.** People who joined with Google have no password, so the code is
+  their way in. A code never makes an account (`disableSignUp` in `apps/api/src/modules/auth/auth.ts`).
+- **No "Sign in with Google" button on purpose:** Apple asks apps that have one to offer another private
+  sign-in, such as Sign in with Apple, too.
+- **Colours** are the tokens of `packages/ui/src/styles/globals.css`, copied into `src/lib/theme.ts`. A test
+  fails when they differ. Same rules as `packages/ui/README.md`: violet-lilac only for what the AI did.
+- **Shared code:** take types and rules from `@relay/core/...` rather than copying them. Import only parts
+  that don't need Node (not `storage`, `net` or `sheets`).
+- **The server doesn't install or restart for it.** `scripts/auto-deploy.sh` leaves this app out.
+
+## Before the stores
+
+- Apple Developer account ($99 a year) and Google Play account ($25 once).
+- The app's permanent id is `pro.operium.relay` (`app.json`). It can't change after the first upload.
+- A privacy policy link, and a way to ask for the account to be deleted.
