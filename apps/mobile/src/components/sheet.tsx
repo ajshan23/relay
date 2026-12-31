@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Modal, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useColors } from "@/lib/theme";
+import { radius, useColors } from "@/lib/theme";
 import { Text } from "./text";
 
 /** A few choices that slide up from the bottom. Press outside to leave it as it was. */
@@ -31,7 +31,11 @@ export function Sheet({
         style={{
           maxHeight: "70%",
           backgroundColor: colors.background,
-          paddingTop: 18,
+          borderTopLeftRadius: radius.xl,
+          borderTopRightRadius: radius.xl,
+          borderCurve: "continuous",
+          marginTop: -radius.xl,
+          paddingTop: 22,
           paddingBottom: insets.bottom + 12,
         }}
       >

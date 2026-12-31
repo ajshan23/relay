@@ -1,28 +1,30 @@
 import type { ConversationDetail } from "@relay/core/inbox-types";
-import { ArrowUp } from "lucide-react-native";
+import * as Haptics from "expo-haptics";
+import { ArrowUp, CircleAlert, Lock } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Keyboard, Pressable, TextInput, View } from "react-native";
+import { Keyboard, Platform, Pressable, TextInput, View } from "react-native";
+import Animated, { ZoomIn, ZoomOut } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { errorText } from "@/lib/api";
 import { draftOf, keepDraft } from "@/lib/drafts";
 import { useSend, useTypingSignal } from "@/lib/inbox";
 import { replyLock } from "@/lib/message-words";
-import { fonts, useColors } from "@/lib/theme";
+import { fonts, radius, useColors } from "@/lib/theme";
+import { Glass } from "./glass";
 import { Text } from "./text";
 
 /** Whether the keyboard is up: then it covers the phone's bottom edge, and no room is needed for that. */
 function useKeyboardUp() {
   const [up, setUp] = useState(false);
   useEffect(() => {
-    const show = Keyboard.addListener("keyboardWillShow", () => setUp(true));
-    const shown = Keyboard.addListener("keyboardDidShow", () => setUp(true));
-    const hide = Keyboard.addListener("keyboardWillHide", () => setUp(false));
-    const hidden = Keyboard.addListener("keyboardDidHide", () => setUp(false));
+    const listeners = [
+      Keyboard.addListener("keyboardWillShow", () => setUp(true)),
+      Keyboard.addListener("keyboardDidShow", () => setUp(true)),
+      Keyboard.addListener("keyboardWillHide", () => setUp(false)),
+      Keyboard.addListener("keyboardDidHide", () => setUp(false)),
+    ];
     return () => {
-      show.remove();
-      shown.remove();
-      hide.remove();
-      hidden.remove();
+      for (const l of listeners) l.remove();
     };
   }, []);
   return up;
@@ -38,7 +40,9 @@ function useNow() {
   return now;
 }
 
-/** The reply box, or why nothing can be written here. */
+const HEIGHT = 48;
+
+/** The reply box, floating over the chat, or why nothing can be written here. */
 export function Composer({
   detail: d,
   myName,
@@ -73,6 +77,7 @@ export function Composer({
   function submit() {
     const reply = text.trim();
     if (!ready) return;
+    if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     change("");
     onSent();
     send.mutate(reply, {
@@ -87,80 +92,104 @@ export function Composer({
     });
   }
 
-  const box = {
-    paddingBottom: keyboardUp ? 8 : Math.max(insets.bottom, 8),
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    backgroundColor: colors.background,
+  const place = {
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: keyboardUp ? 8 : Math.max(insets.bottom, 12),
+    gap: 8,
   };
 
   if (lock)
     return (
-      <View style={[box, { paddingHorizontal: 20, paddingTop: 12 }]}>
-        <Text size="small" color="mutedForeground" align="center">
-          {lock}
-        </Text>
+      <View style={place}>
+        <Glass
+          radius={radius.xl}
+          style={{ flexDirection: "row", gap: 12, paddingHorizontal: 18, paddingVertical: 14 }}
+        >
+          <Lock size={17} color={colors.mutedForeground} style={{ marginTop: 2 }} />
+          <Text size="small" style={{ flex: 1 }}>
+            {lock}
+          </Text>
+        </Glass>
       </View>
     );
 
   return (
-    <View style={[box, { paddingHorizontal: 10, paddingTop: 8, gap: 6 }]}>
+    <View style={place}>
       {error || over ? (
-        <Text
-          size="small"
-          color="destructive"
+        <View
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
-          style={{ paddingHorizontal: 6 }}
+          style={{
+            flexDirection: "row",
+            gap: 8,
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            borderRadius: radius.lg,
+            borderCurve: "continuous",
+            backgroundColor: colors.dangerSoft,
+          }}
         >
-          {error ? `Not sent. ${error}` : `${text.length - limit} characters too long for this channel.`}
-        </Text>
+          <CircleAlert size={16} color={colors.destructive} style={{ marginTop: 2 }} />
+          <Text size="small" color="destructive" style={{ flex: 1 }}>
+            {error ? `Not sent. ${error}` : `${text.length - limit} characters too long for this channel.`}
+          </Text>
+        </View>
       ) : null}
-      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
+      <Glass
+        radius={HEIGHT / 2}
+        interactive
+        style={{ flexDirection: "row", alignItems: "flex-end", minHeight: HEIGHT, paddingRight: 6 }}
+      >
         <TextInput
           value={text}
           onChangeText={change}
           multiline
           accessibilityLabel={email ? "Write an email reply" : "Write a reply"}
-          placeholder={email ? "Write an email reply" : "Write a reply"}
+          placeholder={email ? "Email reply" : "Message"}
           placeholderTextColor={colors.mutedForeground}
           selectionColor={colors.primary}
           style={{
             flex: 1,
             minWidth: 0,
-            minHeight: 42,
-            maxHeight: 132,
-            paddingHorizontal: 14,
-            paddingTop: 10,
-            paddingBottom: 10,
-            borderRadius: 21,
-            backgroundColor: colors.muted,
+            minHeight: HEIGHT,
+            maxHeight: 144,
+            outlineWidth: 0,
+            paddingLeft: 18,
+            paddingRight: 8,
+            paddingTop: 13,
+            paddingBottom: 13,
             color: colors.foreground,
             fontFamily: fonts.regular,
-            fontSize: 16,
-            lineHeight: 21,
+            fontSize: 16.5,
+            lineHeight: 22,
           }}
         />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Send"
-          accessibilityState={{ disabled: !ready }}
-          disabled={!ready}
-          onPress={submit}
-          hitSlop={6}
-          style={({ pressed }) => ({
-            width: 42,
-            height: 42,
-            borderRadius: 21,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: ready ? colors.primary : colors.muted,
-            opacity: pressed ? 0.75 : 1,
-          })}
-        >
-          <ArrowUp size={21} color={ready ? colors.primaryForeground : colors.mutedForeground} />
-        </Pressable>
-      </View>
+        {text.trim() ? (
+          <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send"
+              accessibilityState={{ disabled: !ready }}
+              disabled={!ready}
+              onPress={submit}
+              hitSlop={8}
+              style={({ pressed }) => ({
+                width: 36,
+                height: 36,
+                marginBottom: (HEIGHT - 36) / 2,
+                borderRadius: 18,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: ready ? colors.primary : colors.input,
+                transform: [{ scale: pressed ? 0.92 : 1 }],
+              })}
+            >
+              <ArrowUp size={20} strokeWidth={2.6} color={colors.primaryForeground} />
+            </Pressable>
+          </Animated.View>
+        ) : null}
+      </Glass>
     </View>
   );
 }

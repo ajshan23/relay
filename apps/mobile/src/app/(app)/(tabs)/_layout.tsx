@@ -1,49 +1,45 @@
-import { Tabs } from "expo-router/js-tabs";
-import { CircleUser, MessageCircle } from "lucide-react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { NativeTabs } from "expo-router/native-tabs";
 import { useCounts } from "@/lib/inbox";
 import { useBranch } from "@/lib/me";
-import { fonts, useColors } from "@/lib/theme";
+import { useColors } from "@/lib/theme";
 
+/** The phone's own tab bar: Liquid Glass on iOS 26, with Search as its own button, and Material on Android. */
 export default function TabsLayout() {
   const colors = useColors();
-  const insets = useSafeAreaInsets();
   const { branch } = useBranch();
   const unread = useCounts(branch?.id ?? "").data?.unread ?? 0;
   return (
-    <Tabs
-      screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.mutedForeground,
-        tabBarStyle: {
-          height: 56 + insets.bottom,
-          backgroundColor: colors.background,
-          borderTopColor: colors.border,
-        },
-        tabBarLabelStyle: { fontFamily: fonts.medium, fontSize: 11 },
-        tabBarBadgeStyle: {
-          backgroundColor: colors.primary,
-          color: colors.primaryForeground,
-          fontFamily: fonts.semibold,
-          fontSize: 11,
-        },
-        sceneStyle: { backgroundColor: colors.background },
-      }}
+    <NativeTabs
+      tintColor={colors.primary}
+      badgeBackgroundColor={colors.primary}
+      badgeTextColor={colors.primaryForeground}
+      // Android draws these; on iOS 26 the bar takes its look from what's behind it.
+      backgroundColor={colors.background}
+      indicatorColor={colors.accent}
+      rippleColor={colors.accent}
+      disableTransparentOnScrollEdge
     >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: "Chats",
-          tabBarIcon: ({ color }) => <MessageCircle size={23} color={color} />,
-          tabBarBadge: unread ? (unread > 99 ? "99+" : unread) : undefined,
-          tabBarAccessibilityLabel: unread ? `Chats, ${unread} unread` : "Chats",
-        }}
-      />
-      <Tabs.Screen
-        name="you"
-        options={{ title: "You", tabBarIcon: ({ color }) => <CircleUser size={23} color={color} /> }}
-      />
-    </Tabs>
+      <NativeTabs.Trigger name="(chats)">
+        <NativeTabs.Trigger.Label>Chats</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: "bubble.left.and.bubble.right", selected: "bubble.left.and.bubble.right.fill" }}
+          md="forum"
+        />
+        <NativeTabs.Trigger.Badge hidden={!unread}>
+          {unread > 99 ? "99+" : String(unread)}
+        </NativeTabs.Trigger.Badge>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="you">
+        <NativeTabs.Trigger.Label>You</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: "person.crop.circle", selected: "person.crop.circle.fill" }}
+          md="account_circle"
+        />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="search" role="search">
+        <NativeTabs.Trigger.Label>Search</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="magnifyingglass" md="search" />
+      </NativeTabs.Trigger>
+    </NativeTabs>
   );
 }

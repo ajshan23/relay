@@ -5,16 +5,16 @@ import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useFonts } from "expo-font";
 import { Image } from "expo-image";
-import { Stack } from "expo-router";
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppState } from "react-native";
 import { ApiError } from "@/lib/api";
 import { authClient, useSession } from "@/lib/auth";
 import { forgetDrafts } from "@/lib/drafts";
-import { useColors } from "@/lib/theme";
+import { useColors, useIsDark } from "@/lib/theme";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -46,6 +46,22 @@ function useKeptSession() {
 
 export default function RootLayout() {
   const colors = useColors();
+  const isDark = useIsDark();
+  // The system's own bars and glass take their light or dark from this.
+  const theme = useMemo(() => {
+    const base = isDark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: colors.primary,
+        background: colors.background,
+        card: colors.background,
+        text: colors.foreground,
+        border: colors.border,
+      },
+    };
+  }, [isDark, colors]);
   const session = useSession();
   const kept = useKeptSession();
   const [fontsLoaded, fontsFailed] = useFonts({
@@ -90,14 +106,16 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <StatusBar style="auto" />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-        <Stack.Protected guard={!!userId}>
-          <Stack.Screen name="(app)" />
-        </Stack.Protected>
-        <Stack.Protected guard={!userId}>
-          <Stack.Screen name="sign-in" options={{ animation: "fade" }} />
-        </Stack.Protected>
-      </Stack>
+      <ThemeProvider value={theme}>
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+          <Stack.Protected guard={!!userId}>
+            <Stack.Screen name="(app)" />
+          </Stack.Protected>
+          <Stack.Protected guard={!userId}>
+            <Stack.Screen name="sign-in" options={{ animation: "fade" }} />
+          </Stack.Protected>
+        </Stack>
+      </ThemeProvider>
     </QueryClientProvider>
   );
 }

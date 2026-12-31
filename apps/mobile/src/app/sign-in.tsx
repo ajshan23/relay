@@ -1,14 +1,17 @@
+import { LinearGradient } from "expo-linear-gradient";
 import { Pencil } from "lucide-react-native";
 import { type ReactNode, useEffect, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, Pressable, ScrollView, View } from "react-native";
+import Animated, { SlideInRight } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "@/components/button";
+import { CodeField } from "@/components/code-field";
 import { RelayMark } from "@/components/relay-mark";
 import { Text } from "@/components/text";
 import { TextField } from "@/components/text-field";
 import { attempt, authClient } from "@/lib/auth";
 import { authErrorMessage, looksLikeEmail } from "@/lib/auth-messages";
-import { fonts, radius, useColors } from "@/lib/theme";
+import { fade, radius, useColors } from "@/lib/theme";
 
 const CODE_LENGTH = 6;
 const RESEND_AFTER = 30;
@@ -28,40 +31,53 @@ export default function SignIn() {
   const startAgain = () => setStep({ name: "email" });
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ flexGrow: 1, padding: 24, paddingTop: 56, gap: 28 }}
-        >
-          <RelayMark size={48} />
-          {step.name === "email" ? (
-            <EmailStep
-              email={email}
-              onDone={(value) => {
-                setEmail(value);
-                setStep({ name: "password" });
-              }}
-            />
-          ) : step.name === "password" ? (
-            <PasswordStep
-              email={email}
-              onChangeEmail={startAgain}
-              onCode={(purpose) => setStep({ name: "code", for: purpose })}
-            />
-          ) : (
-            <CodeStep email={email} purpose={step.for} onChangeEmail={startAgain} />
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <LinearGradient
+        pointerEvents="none"
+        colors={[colors.accent, fade(colors.accent, 0)]}
+        style={{ position: "absolute", top: 0, left: 0, right: 0, height: 380 }}
+      />
+      <SafeAreaView style={{ flex: 1 }}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ flexGrow: 1, padding: 24, paddingTop: 64, gap: 32 }}
+          >
+            <RelayMark size={60} />
+            <Animated.View
+              key={step.name}
+              entering={step.name === "email" ? undefined : SlideInRight.duration(240)}
+              style={{ gap: 32 }}
+            >
+              {step.name === "email" ? (
+                <EmailStep
+                  email={email}
+                  onDone={(value) => {
+                    setEmail(value);
+                    setStep({ name: "password" });
+                  }}
+                />
+              ) : step.name === "password" ? (
+                <PasswordStep
+                  email={email}
+                  onChangeEmail={startAgain}
+                  onCode={(purpose) => setStep({ name: "code", for: purpose })}
+                />
+              ) : (
+                <CodeStep email={email} purpose={step.for} onChangeEmail={startAgain} />
+              )}
+            </Animated.View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <View style={{ gap: 8 }}>
-      <Text size="title" weight="semibold" accessibilityRole="header">
+    <View style={{ gap: 12 }}>
+      <Text size="hero" weight="semibold" accessibilityRole="header">
         {title}
       </Text>
       {children}
@@ -84,11 +100,10 @@ function EmailPill({ email, onPress }: { email: string; onPress: () => void }) {
         alignSelf: "flex-start",
         maxWidth: "100%",
         gap: 8,
-        paddingHorizontal: 12,
-        paddingVertical: 6,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
         borderRadius: radius.full,
-        borderWidth: 1,
-        borderColor: colors.border,
+        backgroundColor: colors.muted,
       }}
     >
       <Text size="small" numberOfLines={1} style={{ flexShrink: 1 }}>
@@ -216,7 +231,7 @@ function PasswordStep({
         </Text>
         <Button
           label="Email me a code"
-          kind="outline"
+          kind="quiet"
           loading={busy === "code"}
           disabled={busy === "password"}
           onPress={() => void sendCode()}
@@ -282,23 +297,17 @@ function CodeStep({
         <EmailPill email={email} onPress={onChangeEmail} />
       </Heading>
       <View style={{ gap: 16 }}>
-        <TextField
-          label="6-digit code"
+        <CodeField
+          length={CODE_LENGTH}
           value={code}
           error={error}
-          editable={!checking}
-          onChangeText={(text) => {
-            const digits = text.replace(/\D/g, "").slice(0, CODE_LENGTH);
+          disabled={checking}
+          onChange={(digits) => {
             setCode(digits);
             setError(null);
             // The last digit is enough; nobody has to press the button.
             if (digits.length === CODE_LENGTH && digits !== code) void check(digits);
           }}
-          keyboardType="number-pad"
-          textContentType="oneTimeCode"
-          autoComplete="one-time-code"
-          autoFocus
-          style={{ fontFamily: fonts.semibold, fontSize: 22, letterSpacing: 8 }}
         />
         <Button
           label={checking ? "Checking" : "Sign in"}
@@ -312,7 +321,7 @@ function CodeStep({
           </Text>
         ) : null}
       </View>
-      <View style={{ alignItems: "flex-start", marginLeft: -16 }}>
+      <View style={{ alignItems: "flex-start", marginLeft: -20 }}>
         <Button
           label={wait > 0 ? `Send a new code in ${wait}s` : "Send a new code"}
           kind="plain"

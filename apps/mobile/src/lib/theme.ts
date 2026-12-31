@@ -53,35 +53,77 @@ export const dark: Colors = {
   warningSoft: "#33290a",
 };
 
+export const useIsDark = () => useColorScheme() === "dark";
+
 /** The colours for the phone's current setting (light or dark). */
 export function useColors(): Colors {
-  return useColorScheme() === "dark" ? dark : light;
+  return useIsDark() ? dark : light;
 }
 
-/** Chat bubbles: the web's (components/ui/whatsapp/styles/whatsapp.css), which are WhatsApp's own. */
+/**
+ * Chat bubbles. The phone's own look, not the web's WhatsApp green: what the team writes is Relay's purple,
+ * what the customer writes is plain, and what the AI agent writes is lilac, so who said it shows at a glance.
+ */
 export const bubblesLight = {
-  outgoing: "#e7ffdb",
-  incoming: "#ffffff",
-  textPrimary: "#111b21",
-  textSecondary: "#667781",
-  read: "#53bdeb",
-  delivered: "#8696a0",
+  ours: { background: "#6941c6", text: "#ffffff", quiet: "rgba(255, 255, 255, 0.76)", link: "#ffffff" },
+  theirs: { background: "#ffffff", text: "#100f0f", quiet: "#656565", link: "#5b35b8" },
+  ai: { background: "#ddd3fa", text: "#21163f", quiet: "#5d4d88", link: "#5128b0" },
 };
 
 export const bubblesDark: typeof bubblesLight = {
-  outgoing: "#005c4b",
-  incoming: "#202c33",
-  textPrimary: "#e9edef",
-  textSecondary: "#8696a0",
-  read: "#53bdeb",
-  delivered: "#aebac1",
+  ours: { background: "#6941c6", text: "#ffffff", quiet: "rgba(255, 255, 255, 0.76)", link: "#ffffff" },
+  theirs: { background: "#2a292f", text: "#f5f5f5", quiet: "#a8a6b0", link: "#c3adff" },
+  ai: { background: "#3a2d63", text: "#f1ecff", quiet: "#bcaee3", link: "#d6c8ff" },
 };
 
-export function useBubbles() {
-  return useColorScheme() === "dark" ? bubblesDark : bubblesLight;
+/** What a chat is written on, from top to bottom. A little colour, so the glass over it has something to catch. */
+const canvasLight = ["#f6f5fa", "#ece7f7"] as const;
+const canvasDark = ["#131216", "#1d1829"] as const;
+
+export const useCanvas = () => (useIsDark() ? canvasDark : canvasLight);
+
+export type BubbleColors = (typeof bubblesLight)["ours"];
+
+export const useBubbles = () => (useIsDark() ? bubblesDark : bubblesLight);
+
+/** Soft pairs for people's initials, so faces in a list are easy to tell apart. No violet: that's the AI's. */
+const peopleLight = [
+  ["#dcebfd", "#1c5fae"],
+  ["#d5f2ea", "#0b6b57"],
+  ["#fdebd0", "#915608"],
+  ["#fde0e4", "#ab2b43"],
+  ["#dff1d8", "#3b6e22"],
+  ["#d8f0f6", "#13667c"],
+  ["#fbe3f2", "#9c2f74"],
+  ["#ece7dc", "#6b5836"],
+] as const;
+const peopleDark = [
+  ["#1c3350", "#9ecbff"],
+  ["#143a32", "#7fdcc3"],
+  ["#41300f", "#f3c77c"],
+  ["#472029", "#ffaebb"],
+  ["#253a1b", "#aedb95"],
+  ["#143844", "#8fd6ea"],
+  ["#43203a", "#f5add9"],
+  ["#36302a", "#dccaa6"],
+] as const;
+
+/** The pair for this name: always the same one. */
+export function usePersonColors(name: string): readonly [background: string, words: string] {
+  const pairs = useIsDark() ? peopleDark : peopleLight;
+  let h = 2_166_136_261;
+  for (const ch of name) h = Math.imul(h ^ ch.charCodeAt(0), 16_777_619) >>> 0;
+  return pairs[(h >>> 8) % pairs.length] ?? pairs[0];
 }
 
-export const radius = { sm: 4, md: 6, lg: 8, full: 999 } as const;
+/** The colour with this much of it showing: `fade("#ffffff", 0)` is see-through white, not see-through black. */
+export const fade = (hex: string, opacity: number) =>
+  `${hex}${Math.round(opacity * 255)
+    .toString(16)
+    .padStart(2, "0")}`;
+
+/** Rounder than the web, to sit well next to the phone's own glass. Always with `borderCurve: "continuous"`. */
+export const radius = { sm: 8, md: 14, lg: 20, xl: 26, full: 999 } as const;
 
 /** Inter, loaded in app/_layout.tsx. On phones a weight is its own font, so never set fontWeight. */
 export const fonts = {

@@ -1,6 +1,7 @@
 import { Users } from "lucide-react-native";
 import { View } from "react-native";
-import { fonts, useColors } from "@/lib/theme";
+import { fonts, usePersonColors } from "@/lib/theme";
+import { ChannelIcon } from "./channel-icon";
 import { Text } from "./text";
 
 /** "Priya Shah" gives "PS", "+91 98450" gives "9". As packages/ui's Person. */
@@ -19,9 +20,22 @@ function initials(name: string): string {
   );
 }
 
-/** A person's initials, or the group sign. The name is always written next to it, so it isn't read out. */
-export function Avatar({ name, group = false, size = 46 }: { name: string; group?: boolean; size?: number }) {
-  const colors = useColors();
+/**
+ * A person's initials in their own soft colour, or the group sign, with the channel's mark in the corner. The
+ * name is always written next to it, so it isn't read out.
+ */
+export function Avatar({
+  name,
+  group = false,
+  channel,
+  size = 54,
+}: {
+  name: string;
+  group?: boolean;
+  channel?: string;
+  size?: number;
+}) {
+  const [background, words] = usePersonColors(name);
   return (
     <View
       accessible={false}
@@ -31,22 +45,26 @@ export function Avatar({ name, group = false, size = 46 }: { name: string; group
         width: size,
         height: size,
         borderRadius: size / 2,
-        backgroundColor: colors.muted,
+        backgroundColor: background,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
       {group ? (
-        <Users size={size * 0.45} color={colors.mutedForeground} />
+        <Users size={size * 0.44} color={words} />
       ) : (
         <Text
-          color="mutedForeground"
           allowFontScaling={false}
-          style={{ fontFamily: fonts.medium, fontSize: size * 0.35, lineHeight: size * 0.45 }}
+          style={{ fontFamily: fonts.semibold, fontSize: size * 0.35, lineHeight: size * 0.45, color: words }}
         >
           {initials(name)}
         </Text>
       )}
+      {channel ? (
+        <View style={{ position: "absolute", right: -3, bottom: -2 }}>
+          <ChannelIcon type={channel} size={Math.round(size * 0.41)} />
+        </View>
+      ) : null}
     </View>
   );
 }

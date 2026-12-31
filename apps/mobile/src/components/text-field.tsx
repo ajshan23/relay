@@ -29,11 +29,12 @@ export function TextField({
         style={{
           flexDirection: "row",
           alignItems: "center",
-          minHeight: 50,
-          borderRadius: radius.lg,
-          borderWidth: 1,
-          borderColor: error ? colors.destructive : focused ? colors.ring : colors.input,
-          backgroundColor: colors.card,
+          minHeight: 54,
+          borderRadius: radius.md,
+          borderCurve: "continuous",
+          borderWidth: 1.5,
+          borderColor: error ? colors.destructive : focused ? colors.primary : colors.muted,
+          backgroundColor: colors.muted,
         }}
       >
         <TextInput
@@ -56,10 +57,10 @@ export function TextField({
               // Browsers (`pnpm preview`) give a box its own width and focus ring; phones don't.
               minWidth: 0,
               outlineWidth: 0,
-              minHeight: 48,
-              paddingHorizontal: 14,
+              minHeight: 51,
+              paddingHorizontal: 16,
               fontFamily: fonts.regular,
-              fontSize: 16,
+              fontSize: 17,
               color: colors.foreground,
             },
             style,

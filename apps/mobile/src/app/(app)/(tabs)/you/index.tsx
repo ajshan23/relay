@@ -1,0 +1,128 @@
+import Constants from "expo-constants";
+import { Stack } from "expo-router";
+import { Check } from "lucide-react-native";
+import { useState } from "react";
+import { ActivityIndicator, Platform, RefreshControl, ScrollView, View } from "react-native";
+import { Avatar } from "@/components/avatar";
+import { Button } from "@/components/button";
+import { Row, Rows } from "@/components/rows";
+import { Text } from "@/components/text";
+import { errorText } from "@/lib/api";
+import { signOut } from "@/lib/auth";
+import { useBranch, useMe } from "@/lib/me";
+import { IS_LIVE, SERVER_URL } from "@/lib/server";
+import { useColors } from "@/lib/theme";
+
+/** Who's signed in, their business, and which branch is on screen. */
+export default function You() {
+  const colors = useColors();
+  const me = useMe();
+  const { branch, branches, choose } = useBranch();
+  const [refreshing, setRefreshing] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const user = me.data?.user;
+  const role = branch?.role;
+  return (
+    <>
+      <Stack.Screen options={{ title: "You" }} />
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={{
+          flexGrow: 1,
+          gap: 30,
+          paddingHorizontal: 18,
+          paddingTop: 10,
+          paddingBottom: Platform.OS === "web" ? 120 : 24,
+        }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            tintColor={colors.mutedForeground}
+            onRefresh={async () => {
+              setRefreshing(true);
+              await me.refetch();
+              setRefreshing(false);
+            }}
+          />
+        }
+      >
+        {me.isPending ? <ActivityIndicator color={colors.mutedForeground} /> : null}
+        {me.isError && !me.data ? (
+          <View style={{ gap: 14 }}>
+            <Text color="mutedForeground">{errorText(me.error)}</Text>
+            <Button label="Try again" kind="outline" onPress={() => void me.refetch()} />
+          </View>
+        ) : null}
+
+        {user ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+            <Avatar name={user.name || user.email} size={68} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text size="title" weight="semibold" numberOfLines={1}>
+                {user.name || user.email}
+              </Text>
+              <Text size="small" color="mutedForeground" numberOfLines={1}>
+                {user.email}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
+        {me.data?.organization ? (
+          <Rows title="Business">
+            <Row
+              title={me.data.organization.name}
+              detail={branches.length === 1 ? branch?.name : null}
+              end={
+                role ? (
+                  <Text size="small" color="mutedForeground">
+                    {role}
+                  </Text>
+                ) : null
+              }
+            />
+          </Rows>
+        ) : me.data ? (
+          <Text color="mutedForeground">
+            This account isn't part of a business yet. Set one up on the Relay website, or ask your team to
+            invite you, then pull down to refresh.
+          </Text>
+        ) : null}
+
+        {branches.length > 1 ? (
+          <Rows title="Branch on this phone">
+            {branches.map((b) => (
+              <Row
+                key={b.id}
+                title={b.name}
+                selected={b.id === branch?.id}
+                onPress={() => choose(b.id)}
+                end={
+                  b.id === branch?.id ? <Check size={20} color={colors.primary} strokeWidth={2.5} /> : null
+                }
+              />
+            ))}
+          </Rows>
+        ) : null}
+
+        <View style={{ gap: 14, marginTop: "auto" }}>
+          <Button
+            label="Sign out"
+            kind="quiet"
+            tone="danger"
+            loading={leaving}
+            onPress={async () => {
+              setLeaving(true);
+              await signOut();
+              setLeaving(false);
+            }}
+          />
+          <Text size="caption" color="mutedForeground" align="center">
+            Relay {Constants.expoConfig?.version}
+            {IS_LIVE ? "" : ` · ${SERVER_URL}`}
+          </Text>
+        </View>
+      </ScrollView>
+    </>
+  );
+}

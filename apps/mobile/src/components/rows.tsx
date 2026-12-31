@@ -8,15 +8,20 @@ export function Rows({ title, children }: { title: string; children: ReactNode }
   const colors = useColors();
   return (
     <View style={{ gap: 8 }}>
-      <Text size="small" weight="medium" color="mutedForeground" accessibilityRole="header">
+      <Text
+        size="caption"
+        weight="medium"
+        color="mutedForeground"
+        accessibilityRole="header"
+        style={{ paddingHorizontal: 18 }}
+      >
         {title}
       </Text>
       <View
         style={{
-          borderRadius: radius.lg,
-          borderWidth: 1,
-          borderColor: colors.border,
-          backgroundColor: colors.card,
+          borderRadius: radius.xl,
+          borderCurve: "continuous",
+          backgroundColor: colors.muted,
           overflow: "hidden",
         }}
       >
@@ -24,8 +29,8 @@ export function Rows({ title, children }: { title: string; children: ReactNode }
           <View
             // biome-ignore lint/suspicious/noArrayIndexKey: the rows of a box never change places
             key={i}
-            style={{ borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}
           >
+            {i ? <View style={{ height: 1, marginLeft: 18, backgroundColor: colors.border }} /> : null}
             {row}
           </View>
         ))}
@@ -66,8 +71,8 @@ export function Row({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    minHeight: 52,
-    paddingHorizontal: 14,
+    minHeight: 54,
+    paddingHorizontal: 18,
     paddingVertical: 10,
   } as const;
   if (!onPress) return <View style={layout}>{content}</View>;
@@ -76,7 +81,7 @@ export function Row({
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={({ pressed }) => [layout, pressed && { backgroundColor: colors.muted }]}
+      style={({ pressed }) => [layout, pressed && { backgroundColor: colors.border }]}
     >
       {content}
     </Pressable>

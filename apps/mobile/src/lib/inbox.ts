@@ -33,7 +33,8 @@ export const keys = {
   handler: (id: string) => ["inbox", "handler", id] as const,
 };
 
-export type ListFilter = { branch: string; view: InboxView; q: string };
+/** "all" is every chat, open or not: for searching. */
+export type ListFilter = { branch: string; view: InboxView | "all"; q: string };
 
 const query = (params: Record<string, string | null | undefined>) => {
   const s = new URLSearchParams();

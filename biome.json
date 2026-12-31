@@ -23,6 +23,14 @@
   "linter": {
     "rules": {
       "recommended": true,
+      "correctness": {
+        "noReactNativeRawText": {
+          "level": "error",
+          "options": {
+            "skip": ["NativeTabs.Trigger.Label", "Stack.Toolbar.Label", "Stack.Toolbar.MenuAction"]
+          }
+        }
+      },
       "a11y": {
         "noLabelWithoutControl": {
           "level": "error",

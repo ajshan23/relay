@@ -93,7 +93,9 @@ export function replyLock(d: ConversationDetail, now = Date.now()): string | nul
   if (!d.canWork) return "You can read this chat but not reply. Ask a manager for access.";
   if (!caps) return "Replies on this channel aren't available yet.";
   if (d.channel.status !== "active")
-    return `This channel is ${d.channel.status}. Reconnect it on the Relay website to reply.`;
+    return d.channel.status === "setting_up"
+      ? "This channel is still being set up on the Relay website."
+      : "This channel isn't connected any more. Reconnect it on the Relay website to reply.";
   if (d.group && d.group.status !== "active")
     return `This group is ${d.group.status}. Messages can't be sent to it.`;
   if (!c.windowExpiresAt || Date.parse(c.windowExpiresAt) <= now)

@@ -47,8 +47,18 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   their way in. A code never makes an account (`disableSignUp` in `apps/api/src/modules/auth/auth.ts`).
 - **No "Sign in with Google" button on purpose:** Apple asks apps that have one to offer another private
   sign-in, such as Sign in with Apple, too.
-- **Colours** are the tokens of `packages/ui/src/styles/globals.css`, copied into `src/lib/theme.ts`. A test
-  fails when they differ. Same rules as `packages/ui/README.md`: violet-lilac only for what the AI did.
+- **Colours** are the tokens of `packages/ui/src/styles/globals.css`, copied into `src/lib/theme.ts`; a test
+  fails when they differ. Chat bubbles are the phone's own: solid purple is what the team wrote, plain is the
+  customer, lilac is the AI agent. Same rule as the web: lilac is never used for anything a person did.
+- **Glass.** On iOS 26 the tab bar, the Search button, the headers and their menus are the system's own
+  (`expo-router/native-tabs` and the native stack), so they are Liquid Glass by themselves: give them no
+  background. Our own floating pieces (a chat's header, Mira's bar, the reply box) use `components/glass.tsx`:
+  real glass on iOS 26, frosted on older iPhones, a plain raised surface on Android. Never fade glass in or
+  out, or anything around it: it stops drawing.
+- **A chat** fills the screen and everything else floats over it. Messages from one sender close together are
+  one block, with the name once above and the time and ticks once below (`lib/timeline.ts`).
+- **`*.web.tsx` files** are only for `pnpm preview`. They imitate the phone's own bars, so judge the glass and
+  the headers on an iPhone, never in the browser.
 - **The inbox** follows the web's rules: `src/lib/inbox.ts` and `chat-cache.ts` are its `inbox/queries.ts`,
   `live.tsx` its `inbox/live.tsx`, `components/message.tsx` its `message-bubble.tsx`. What the API returns and
   the wording (times, previews, why a message failed) are shared: `@relay/core/inbox-types` and `inbox-format`.

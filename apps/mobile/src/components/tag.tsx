@@ -19,15 +19,15 @@ export function Tag({ tone, label, icon }: { tone: keyof typeof tones; label: st
         flexDirection: "row",
         alignItems: "center",
         gap: 4,
-        maxWidth: 130,
-        paddingHorizontal: 6,
+        maxWidth: 190,
+        paddingHorizontal: 8,
         paddingVertical: 1,
-        borderRadius: radius.sm,
+        borderRadius: radius.full,
         backgroundColor: colors[background],
       }}
     >
       {icon}
-      <Text size="tiny" weight="medium" color={words} numberOfLines={1} style={{ flexShrink: 1 }}>
+      <Text size="caption" weight="medium" color={words} numberOfLines={1} style={{ flexShrink: 1 }}>
         {label}
       </Text>
     </View>

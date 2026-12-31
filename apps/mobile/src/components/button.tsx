@@ -1,8 +1,12 @@
 import { ActivityIndicator, Pressable, View } from "react-native";
-import { radius, useColors } from "@/lib/theme";
+import { type Colors, radius, useColors } from "@/lib/theme";
+import { Glass, hasGlass } from "./glass";
 import { Text } from "./text";
 
-/** `primary`: the screen's main action. `outline`: another way. `plain`: words only. */
+/**
+ * `primary`: the screen's main action, in tinted glass where the phone has it. `outline`: another way.
+ * `quiet`: a soft filled one that doesn't ask for attention. `plain`: words only.
+ */
 export function Button({
   label,
   onPress,
@@ -13,14 +17,14 @@ export function Button({
 }: {
   label: string;
   onPress: () => void;
-  kind?: "primary" | "outline" | "plain";
+  kind?: "primary" | "outline" | "quiet" | "plain";
   tone?: "normal" | "danger";
   loading?: boolean;
   disabled?: boolean;
 }) {
   const colors = useColors();
   const off = disabled || loading;
-  const color =
+  const color: keyof Colors =
     kind === "primary"
       ? "primaryForeground"
       : tone === "danger"
@@ -28,31 +32,57 @@ export function Button({
         : kind === "plain"
           ? "primary"
           : "foreground";
+  const height = kind === "plain" ? 44 : 54;
+  const shape = {
+    minHeight: height,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  } as const;
+  const words = (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
+      {loading ? <ActivityIndicator size="small" color={colors[color]} /> : null}
+      <Text weight="semibold" color={disabled ? "mutedForeground" : color}>
+        {label}
+      </Text>
+    </View>
+  );
+  // Glass can't be faded, so a button that's off is drawn plain.
+  const glass = kind === "primary" && hasGlass && !disabled;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled: off, busy: loading }}
       disabled={off}
       onPress={onPress}
-      style={({ pressed }) => ({
-        minHeight: kind === "plain" ? 44 : 50,
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-        borderRadius: radius.lg,
-        borderWidth: kind === "outline" ? 1 : 0,
-        borderColor: colors.input,
-        backgroundColor: kind === "primary" ? colors.primary : "transparent",
-        opacity: disabled ? 0.5 : pressed ? 0.75 : 1,
-        alignItems: "center",
-        justifyContent: "center",
-      })}
+      style={({ pressed }) => [
+        { transform: [{ scale: pressed && !glass ? 0.98 : 1 }] },
+        glass
+          ? null
+          : {
+              ...shape,
+              borderRadius: radius.full,
+              borderWidth: kind === "outline" ? 1.5 : 0,
+              borderColor: colors.border,
+              backgroundColor:
+                kind === "plain" || kind === "outline"
+                  ? "transparent"
+                  : kind === "quiet" || disabled
+                    ? tone === "danger" && !disabled
+                      ? colors.dangerSoft
+                      : colors.muted
+                    : colors.primary,
+            },
+      ]}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        {loading ? <ActivityIndicator size="small" color={colors[color]} /> : null}
-        <Text weight="semibold" color={color}>
-          {label}
-        </Text>
-      </View>
+      {glass ? (
+        <Glass radius={height / 2} tint={colors.primary} interactive style={shape}>
+          {words}
+        </Glass>
+      ) : (
+        words
+      )}
     </Pressable>
   );
 }
