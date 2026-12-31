@@ -15,6 +15,7 @@ import { authErrorMessage, safeNext } from "./auth-helpers";
 import { useAuthOptions } from "./auth-options";
 import { PasswordField, passwordStrength, StrengthMeter } from "./password-field";
 import { TypingInput } from "./typing-input";
+import { useReady } from "./use-ready";
 
 const requestSchema = z.object({
   email: z
@@ -27,6 +28,7 @@ const requestSchema = z.object({
 
 /** Asks for a reset link. Always shows the same confirmation, so it never reveals who has an account. */
 export function ForgotPassword() {
+  const ready = useReady();
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const form = useZodForm(requestSchema, { defaultValues: { email: "" }, mode: "onTouched" });
@@ -71,6 +73,7 @@ export function ForgotPassword() {
         description="Enter your email and we'll send you a link to choose a new password."
       />
       <form
+        method="post"
         noValidate
         className="flex flex-col gap-6"
         onSubmit={form.handleSubmit(async ({ email }) => {
@@ -103,7 +106,7 @@ export function ForgotPassword() {
             />
             <FieldNote error={errors.email?.message ?? serverError} />
           </Field>
-          <Button type="submit" className={authButton} disabled={isSubmitting}>
+          <Button type="submit" className={authButton} disabled={!ready || isSubmitting}>
             {isSubmitting ? <Spinner /> : null}
             {isSubmitting ? "Sending link" : "Send reset link"}
           </Button>
@@ -197,6 +200,7 @@ export function ChoosePassword({ next }: { next: string | null }) {
 
 /** One new password with its strength. `onSave` returns what went wrong, or null. */
 function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<string | null> }) {
+  const ready = useReady();
   const { passwordMinLength: min } = useAuthOptions();
   const [serverError, setServerError] = useState<string | null>(null);
   const schema = z.object({ password: z.string().min(min, `Use at least ${min} characters.`).max(128) });
@@ -206,6 +210,7 @@ function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<str
 
   return (
     <form
+      method="post"
       noValidate
       className="flex flex-col gap-6"
       onSubmit={form.handleSubmit(async ({ password: value }) => {
@@ -231,7 +236,7 @@ function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<str
             }
           />
         </Field>
-        <Button type="submit" className={authButton} disabled={isSubmitting}>
+        <Button type="submit" className={authButton} disabled={!ready || isSubmitting}>
           {isSubmitting ? <Spinner /> : null}
           {isSubmitting ? "Saving" : "Save new password"}
         </Button>

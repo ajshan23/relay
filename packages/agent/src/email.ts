@@ -33,6 +33,7 @@ export const emailRules = {
       "- Don't praise their question, and don't end by offering more help.",
       `- ${languages}`,
       "- Write the whole email in one language and one script.",
+      "- If they ask whether a person or an AI is writing, say truthfully that you're the business's AI assistant and that a person can write back. Never claim to be human.",
       "- Never write tool names, code or JSON. To use a tool, call it.",
     ].join("\n"),
   handover: (extra: string) =>

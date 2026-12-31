@@ -24,6 +24,7 @@ import { rememberPendingEmail, useAuthOptions } from "./auth-options";
 import { PasswordField, passwordStrength, StrengthMeter } from "./password-field";
 import { SocialButtons } from "./social-buttons";
 import { TypingInput } from "./typing-input";
+import { useReady } from "./use-ready";
 
 /** Reads `?next=`, so render it inside a Suspense boundary. */
 export function SignUpWithParams() {
@@ -35,6 +36,7 @@ export function SignUpWithParams() {
  * email with a 6-digit code, then goes to `next` (for example an invitation) or onboarding.
  */
 export function SignUpForm({ next }: { next: string | null }) {
+  const ready = useReady();
   const router = useRouter();
   const { passwordMinLength: min } = useAuthOptions();
   const target = safeNext(next, "/onboarding");
@@ -80,7 +82,7 @@ export function SignUpForm({ next }: { next: string | null }) {
       <AuthHeading title="Create your account" description="It only takes a minute." />
       <div className="flex flex-col gap-5">
         <SocialButtons next={target} disabled={isSubmitting} />
-        <form noValidate onSubmit={onSubmit} className="flex flex-col">
+        <form method="post" noValidate onSubmit={onSubmit} className="flex flex-col">
           <FieldGroup className="gap-2.5">
             <Field data-invalid={!!errors.email || undefined} className="gap-2">
               <FieldLabel htmlFor="email">Email address</FieldLabel>
@@ -114,7 +116,7 @@ export function SignUpForm({ next }: { next: string | null }) {
             </Field>
             <AuthError>{serverError}</AuthError>
             <Field className="mt-1 gap-2.5">
-              <Button type="submit" className={authButton} disabled={isSubmitting}>
+              <Button type="submit" className={authButton} disabled={!ready || isSubmitting}>
                 {isSubmitting ? (
                   <>
                     <Spinner />

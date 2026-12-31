@@ -59,6 +59,8 @@ function useNow(every = 30_000) {
   return now;
 }
 
+const onTouchKeyboard = () => window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+
 export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHandled }: Props) {
   const { me } = useMe();
   const id = detail.conversation.id;
@@ -304,7 +306,8 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // On a phone's keyboard Enter starts a new line, as in WhatsApp; the Send button sends.
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !onTouchKeyboard()) {
       e.preventDefault();
       submit();
     }
@@ -518,7 +521,8 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
           }
           className="border-0 bg-transparent px-1.5 py-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
-        <div className="flex items-center gap-1">
+        {/* Wraps when the chat is narrow (a phone, or a laptop with both menus open): Send must never be cut off. */}
+        <div className="flex flex-wrap items-center gap-1">
           {detail.canWork && detail.canNote ? (
             <Segmented
               size="sm"
@@ -664,6 +668,7 @@ export function Composer({ detail, replyTo, onClearReply, dropped, onDroppedHand
                       variant="ghost"
                       size="sm"
                       className="text-ai-foreground hover:bg-ai hover:text-ai-foreground"
+                      aria-label="Draft with AI"
                       disabled={draft.isPending || !!pending}
                       onClick={requestDraft}
                     >

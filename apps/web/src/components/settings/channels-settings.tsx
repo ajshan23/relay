@@ -47,6 +47,12 @@ const statusTag: Record<string, { label: string; tone: "warning" | "danger" | "p
   disconnected: { label: "Disconnected", tone: "plain" },
 };
 
+const channelTypes: Record<string, string> = {
+  whatsapp: "WhatsApp",
+  webchat: "Website chat",
+  email: "Email",
+};
+
 const limitLabel = (v: ChannelMeta["messagingLimit"]) => {
   if (v === undefined || v === null) return null;
   if (v === -1 || v === "TIER_UNLIMITED" || v === "UNLIMITED") return "Unlimited a day";
@@ -239,7 +245,7 @@ export function ChannelsSettings() {
         </Panel>
       ) : !channels.data?.length ? (
         <EmptyState
-          icon="message"
+          mira="present"
           title="No channels yet"
           description="Connect your WhatsApp number, add a chat to your website or connect your support email to start talking to customers here. You can keep using the WhatsApp Business app on your phone."
           action={connectButton}
@@ -277,7 +283,7 @@ export function ChannelsSettings() {
                         {ch.type === "email"
                           ? (ch.displayPhone ??
                             (meta as { inboundAddress?: string } | undefined)?.inboundAddress)
-                          : (ch.displayPhone ?? ch.type)}
+                          : (ch.displayPhone ?? channelTypes[ch.type] ?? ch.type)}
                         {branchName(ch.branchId) ? ` · ${branchName(ch.branchId)}` : ""}
                         {facts.length ? ` · ${facts.join(" · ")}` : ""}
                       </ItemDescription>

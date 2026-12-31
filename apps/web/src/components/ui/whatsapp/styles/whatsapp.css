@@ -260,7 +260,7 @@
   --wa-bubble-incoming: #ffffff;
   --wa-bubble-system: #ffecd2;
   --wa-bubble-radius: 7.5px;
-  --wa-bubble-meta: rgba(17, 27, 33, 0.45);
+  --wa-bubble-meta: rgba(17, 27, 33, 0.65);
 
   /* Lines */
   --wa-border: #e9edef;

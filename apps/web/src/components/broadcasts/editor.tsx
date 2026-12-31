@@ -14,6 +14,7 @@ import { Skeleton } from "@relay/ui/ui/skeleton";
 import { Switch } from "@relay/ui/ui/switch";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { ConnectChannel } from "@/components/settings/connect-channel";
 import { purposeMeans, purposeStory } from "@/components/templates/purpose-news";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -430,6 +431,12 @@ function Editor({ initial, id: initialId, options }: { initial: Form; id?: strin
                   );
                 })}
               </div>
+              {!options.channels.length ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-accent px-4 py-3">
+                  <p className="text-sm">Connect WhatsApp or your email first. Then you can send from it.</p>
+                  <ConnectChannel size="sm" />
+                </div>
+              ) : null}
               {accounts.length ? (
                 <div className="flex max-w-md flex-col gap-1.5">
                   <span className="text-sm font-medium">Send from</span>
@@ -820,7 +827,10 @@ function Editor({ initial, id: initialId, options }: { initial: Form; id?: strin
           ) : null}
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-            <span className="text-sm text-destructive">{step !== "review" ? problems[step] : null}</span>
+            {/* What's left to do before Next works. Nobody made a mistake yet, so it isn't red. */}
+            <span className="text-sm text-muted-foreground" aria-live="polite">
+              {step !== "review" && options.channels.length ? problems[step] : null}
+            </span>
             <div className="flex gap-2">
               {index > 0 ? (
                 <Button variant="outline" onClick={() => setStep(steps[index - 1]?.id ?? "channel")}>

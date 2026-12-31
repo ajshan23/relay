@@ -5,12 +5,13 @@ import { type ReactNode, useState } from "react";
 import { AskRelay } from "./ask-relay";
 import { CommandPalette } from "./command-palette";
 import { MobileNav } from "./mobile-nav";
+import { ASK_RELAY } from "./nav-config";
 import { PlanBanner } from "./plan-banner";
 import { Sidebar } from "./sidebar";
 
 /**
- * The Board shell: sidebar and a scrolling content area. Ask Relay lives in a tab on the right edge
- * that opens a popup (also from the sidebar and ⌘J). The page itself never scrolls; only the content does.
+ * The Board shell: sidebar and a scrolling content area. Ask Relay (when it's on) lives in a tab on the
+ * right edge that opens a popup, also from the sidebar and ⌘J. The page itself never scrolls; only the content does.
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -28,7 +29,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <main className="scroll-thin min-h-0 flex-1 overflow-y-auto">{children}</main>
         </div>
       </div>
-      <AskRelay open={askOpen} onOpenChange={setAskOpen} />
+      {ASK_RELAY ? <AskRelay open={askOpen} onOpenChange={setAskOpen} /> : null}
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </TooltipProvider>
   );

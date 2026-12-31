@@ -8,3 +8,12 @@
 [data-message-id] .bg-wa-bubble-incoming {
   box-shadow: 0 0 0 1px var(--border);
 }
+
+/* An iPhone zooms the whole page in when you tap a box with text smaller than 16px, and stays zoomed. */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}

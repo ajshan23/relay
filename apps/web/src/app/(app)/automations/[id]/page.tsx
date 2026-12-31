@@ -1,5 +1,7 @@
 import { AutomationEditor } from "@/components/automations/editor";
 
+export const metadata = { title: "Automation" };
+
 export const instant = false;
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {

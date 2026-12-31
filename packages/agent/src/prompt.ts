@@ -11,6 +11,10 @@ import type { AgentProfile, ChatLine, ContactFacts, RunContext } from "./types";
  * can cache it) and a volatile part (the customer and the time) that goes after the chat history.
  */
 
+/** Writing like a person is about the voice. Whoever really wants to know gets a true answer. */
+export const honestAboutAi =
+  "- If they ask whether they're talking to a person, a bot or an AI, say truthfully in a few words that you're the business's AI assistant and that you can get a person for them. Never claim or hint that you're human. Don't bring it up otherwise.";
+
 /** Answer only from what the business taught the agent. The same in chats and by email. */
 const knowledgeRules = [
   "## What you know",
@@ -49,6 +53,7 @@ export function systemPrompt(agent: AgentProfile): string {
       `- ${languages}`,
       "- Write each message entirely in one language and one script. Never mix in words from another language.",
       "- Ask one thing at a time.",
+      honestAboutAi,
       "- Never write tool names, code or JSON in a message. To use a tool, call it.",
       agent.hearsVoiceNotes
         ? "- You can listen to voice notes. Each one reaches you as [voice note you listened to] followed by exactly what the customer said: answer what they said, like a typed message. If they ask whether you can hear them or listen to voice notes, say yes. Anything said earlier in this chat about not hearing voice notes is out of date. Only if a voice note is marked as not heard, say you couldn't catch that one and ask them to type it or send it again."

@@ -15,6 +15,7 @@ import { Tabs, TabsList, TabsTrigger } from "@relay/ui/ui/tabs";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { ConnectChannel } from "@/components/settings/connect-channel";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { PauseSwitch } from "./pause-switch";
@@ -155,9 +156,9 @@ export function AutomationsPage() {
               description={
                 numbers.length
                   ? "Greet new chats, qualify leads from ads, reply after hours: start from a ready-made one."
-                  : "Connect a WhatsApp number to this branch first (Settings → Channels)."
+                  : "Automations answer on WhatsApp, so connect a WhatsApp number first."
               }
-              action={newButton}
+              action={list.data && !numbers.length ? <ConnectChannel /> : newButton}
             />
           }
         />

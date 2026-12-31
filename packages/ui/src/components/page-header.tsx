@@ -71,7 +71,9 @@ export function PageHeader({ title, description, actions, breadcrumb, compact, c
         ) : (
           <div className="flex-1" />
         )}
-        {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
+        {actions ? (
+          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>
+        ) : null}
       </header>
     );
   }
@@ -80,11 +82,13 @@ export function PageHeader({ title, description, actions, breadcrumb, compact, c
     <header className={cn("flex flex-col gap-2 px-5 pt-7 pb-5 sm:px-8", className)}>
       {trail}
       <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[min(100%,15rem)] flex-1">
           <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
           {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
         </div>
-        {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
+        {actions ? (
+          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>
+        ) : null}
       </div>
     </header>
   );

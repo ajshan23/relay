@@ -41,7 +41,15 @@ import { BranchLogo } from "@/components/settings/branch-logo";
 import { signOut } from "@/lib/auth-client";
 import { useMe } from "@/lib/me";
 import { useBranch } from "./branch-context";
-import { currentSubTopic, type Section, type SectionId, sectionForPath, sections } from "./nav-config";
+import {
+  ASK_RELAY,
+  currentSubTopic,
+  HELP_LINK,
+  type Section,
+  type SectionId,
+  sectionForPath,
+  sections,
+} from "./nav-config";
 import { ThemeToggle } from "./theme-toggle";
 import { useSectionAccess, useSettingsAccess } from "./use-sections";
 
@@ -308,11 +316,13 @@ function FullNav({
       <nav aria-label="Main" className="flex flex-col">
         <div className="flex flex-col gap-px">
           {mainOrder.filter(allowed).map(link)}
-          <button type="button" onClick={onOpenAsk} className={sideItem(false)}>
-            <Sparkles className="size-3.5 shrink-0" />
-            <span className="flex-1">Ask Relay</span>
-            <kbd className="font-sans text-[11px] text-nav-muted">⌘J</kbd>
-          </button>
+          {ASK_RELAY ? (
+            <button type="button" onClick={onOpenAsk} className={sideItem(false)}>
+              <Sparkles className="size-3.5 shrink-0" />
+              <span className="flex-1">Ask Relay</span>
+              <kbd className="font-sans text-[11px] text-nav-muted">⌘J</kbd>
+            </button>
+          ) : null}
         </div>
         <SideGroup label="Workspace">{workspaceOrder.filter(allowed).map(link)}</SideGroup>
       </nav>
@@ -331,11 +341,11 @@ function FullNav({
         <ThemeToggle className="size-6" />
         <Tooltip>
           <TooltipTrigger asChild>
-            <button type="button" aria-label="Help" className={cn(sideIcon, "size-6")}>
+            <a href={HELP_LINK} aria-label="Email us for help" className={cn(sideIcon, "size-6")}>
               <CircleHelp className="size-3.5" />
-            </button>
+            </a>
           </TooltipTrigger>
-          <TooltipContent>Help</TooltipContent>
+          <TooltipContent>Email us for help</TooltipContent>
         </Tooltip>
       </div>
     </div>
@@ -386,7 +396,7 @@ function IconRail({ onExpand, onOpenPalette }: { onExpand: () => void; onOpenPal
         })}
       </nav>
       <div className="mt-auto flex flex-col items-center gap-1">
-        <RailButton label="Search or ask Relay" onClick={onOpenPalette}>
+        <RailButton label="Search or jump to" onClick={onOpenPalette}>
           <Search className="size-4" />
         </RailButton>
         <RailButton label="Settings" onClick={() => router.push("/settings/branches")}>
@@ -405,7 +415,15 @@ function IconRail({ onExpand, onOpenPalette }: { onExpand: () => void; onOpenPal
 /* ------------------------------------------------------------ sub-menu */
 
 /** The section's sub-topics. `current` is the selected view, or null while it is unknown. */
-function SubTopicLinks({ section, current }: { section: Section; current: string | null }) {
+function SubTopicLinks({
+  section,
+  current,
+  itemClass = sideItem,
+}: {
+  section: Section;
+  current: string | null;
+  itemClass?: (active: boolean) => string;
+}) {
   return section.groups.map((g, gi) => (
     <div key={g.label} className={cn("flex flex-col gap-px", gi > 0 && "mt-4")}>
       <p className="mb-0.5 px-2 text-xs text-nav-muted">{g.label}</p>
@@ -414,7 +432,7 @@ function SubTopicLinks({ section, current }: { section: Section; current: string
           key={t.view}
           href={t.href}
           aria-current={current === t.view ? "page" : undefined}
-          className={sideItem(current === t.view)}
+          className={itemClass(current === t.view)}
         >
           <span className="truncate">{t.label}</span>
         </Link>
@@ -424,13 +442,25 @@ function SubTopicLinks({ section, current }: { section: Section; current: string
 }
 
 /** Reads `?view=`, so it sits in its own Suspense boundary and the rest of the sidebar stays prerendered. */
-function SubTopicLinksFromUrl({ section }: { section: Section }) {
+export function SubTopicLinksFromUrl({
+  section,
+  itemClass,
+}: {
+  section: Section;
+  itemClass?: (active: boolean) => string;
+}) {
   const view = useSearchParams().get("view");
-  return <SubTopicLinks section={section} current={currentSubTopic(section, view)?.view ?? null} />;
+  return (
+    <SubTopicLinks
+      section={section}
+      current={currentSubTopic(section, view)?.view ?? null}
+      itemClass={itemClass}
+    />
+  );
 }
 
 /** Switches branch. Drops what belonged to the old one from the address: the open chat, a channel, a list or saved view. */
-function useSwitchBranch() {
+export function useSwitchBranch() {
   const { branch, setBranch } = useBranch();
   const pathname = usePathname();
   const router = useRouter();

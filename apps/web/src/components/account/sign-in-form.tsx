@@ -14,6 +14,7 @@ import { PasswordField } from "./password-field";
 import { PasswordChangedNotice } from "./password-reset";
 import { SocialButtons } from "./social-buttons";
 import { TypingInput } from "./typing-input";
+import { useReady } from "./use-ready";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -29,6 +30,12 @@ export function SignInWithParams() {
   );
 }
 
+/** What was typed before the page's code had loaded: it stays in the box instead of being wiped. */
+const typedEarly = () =>
+  typeof document === "undefined"
+    ? ""
+    : (document.querySelector<HTMLInputElement>("input#email")?.value ?? "");
+
 /**
  * Sign in, one question at a time: email first, then password, the way Clerk and Vercel do it.
  * Nothing is sent to the server until the password step, so the email step never reveals
@@ -43,12 +50,13 @@ export function SignInForm({
   googleFailed?: boolean;
   passwordChanged?: boolean;
 }) {
+  const ready = useReady();
   const router = useRouter();
   const target = safeNext(next, "/today");
   const keepNext = target === next ? next : null;
 
   const [step, setStep] = useState<"email" | "password">("email");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(typedEarly);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
@@ -114,7 +122,7 @@ export function SignInForm({
           <div className="flex flex-col gap-6">
             {showChanged ? <PasswordChangedNotice /> : null}
             <SocialButtons next={target} disabled={pending} />
-            <form noValidate onSubmit={continueWithEmail} className="flex flex-col gap-3">
+            <form method="post" noValidate onSubmit={continueWithEmail} className="flex flex-col gap-3">
               <Field data-invalid={!!emailError || undefined} className="gap-2">
                 <FieldLabel htmlFor="email">Email address</FieldLabel>
                 <TypingInput
@@ -136,14 +144,14 @@ export function SignInForm({
                 />
                 <FieldNote error={emailError ?? serverError} />
               </Field>
-              <Button type="submit" className={authButton}>
+              <Button type="submit" className={authButton} disabled={!ready}>
                 Continue
                 <Icon name="chevronRight" size="sm" />
               </Button>
             </form>
           </div>
         ) : (
-          <form noValidate onSubmit={signInWithPassword} className="flex flex-col gap-3">
+          <form method="post" noValidate onSubmit={signInWithPassword} className="flex flex-col gap-3">
             <div className="-mt-3 mb-2 flex items-center justify-center">
               <button
                 type="button"

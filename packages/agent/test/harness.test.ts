@@ -167,6 +167,11 @@ describe("prompt", () => {
     assert.match(kept.at(-1)?.text ?? "", /message 49/);
   });
 
+  it("never passes for a human when a customer asks, on chat or email", () => {
+    for (const p of [profile, { ...profile, website: true }, { ...profile, email: true }])
+      assert.match(systemPrompt(p), /say truthfully .*AI assistant/);
+  });
+
   it("can restrict reply languages", () => {
     assert.match(
       systemPrompt({ ...profile, languages: ["English", "Hindi"] }),

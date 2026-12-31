@@ -9,7 +9,9 @@ import { Tag } from "@relay/ui/components/tag";
 import { Button } from "@relay/ui/ui/button";
 import { Progress } from "@relay/ui/ui/progress";
 import Link from "next/link";
+import { useChannels } from "@/components/inbox/queries";
 import { count, percent } from "@/components/insights/format";
+import { ConnectChannel } from "@/components/settings/connect-channel";
 import { ChatRow } from "./chat-lists";
 import type { Today } from "./queries";
 
@@ -51,6 +53,8 @@ function StatLink({ href, children }: { href: string; children: React.ReactNode 
 }
 
 export function Everything({ data }: { data: Today }) {
+  const channels = useChannels();
+  const noChannels = channels.data?.length === 0;
   const c = data.counts;
   const m = data.mira;
   return (
@@ -95,7 +99,7 @@ export function Everything({ data }: { data: Today }) {
         </StatLink>
       </StatGroup>
 
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Section
           title="Waiting longest"
           description="Customers waiting for a person, the longest first."
@@ -120,9 +124,14 @@ export function Everything({ data }: { data: Today }) {
             ) : (
               <EmptyState
                 size="sm"
-                icon={<Icon name="check" />}
-                title="No one is waiting"
-                description="Every customer has had an answer. Nice work."
+                icon={<Icon name={noChannels ? "conversations" : "check"} />}
+                title={noChannels ? "No customers here yet" : "No one is waiting"}
+                description={
+                  noChannels
+                    ? "Connect WhatsApp, your email or your website, and people waiting for you show up here."
+                    : "Every customer has had an answer. Nice work."
+                }
+                action={noChannels ? <ConnectChannel size="sm" /> : null}
               />
             )}
           </Panel>

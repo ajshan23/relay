@@ -29,11 +29,9 @@ const trendLabel = { up: "Up", down: "Down", flat: "No change" } as const;
 export function Stat({ value, label, note, trend, className }: StatProps) {
   const groupVariant = useContext(StatVariantContext);
   const strip = groupVariant === "strip";
-  // Outside a StatGroup the stat brings its own <dl> so the dt/dd pair stays valid.
-  const Root = groupVariant ? "div" : "dl";
   const TrendIcon = trend ? trendIcon[trend] : null;
   return (
-    <Root
+    <dl
       data-slot="stat"
       className={cn(
         "flex min-w-0 flex-col",
@@ -61,7 +59,7 @@ export function Stat({ value, label, note, trend, className }: StatProps) {
           {note}
         </dd>
       ) : null}
-    </Root>
+    </dl>
   );
 }
 
@@ -79,7 +77,8 @@ export type StatGroupProps = {
 export function StatGroup({ children, variant = "tiles", className }: StatGroupProps) {
   return (
     <StatVariantContext.Provider value={variant}>
-      <dl
+      {/* Each stat is its own <dl>: some are inside a link, where a shared list would be broken. */}
+      <div
         data-slot="stat-group"
         className={cn(
           variant === "strip"
@@ -89,7 +88,7 @@ export function StatGroup({ children, variant = "tiles", className }: StatGroupP
         )}
       >
         {children}
-      </dl>
+      </div>
     </StatVariantContext.Provider>
   );
 }

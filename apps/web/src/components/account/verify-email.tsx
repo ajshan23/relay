@@ -19,6 +19,7 @@ import {
 import { authErrorMessage, safeNext, withNext } from "./auth-helpers";
 import { forgetPendingEmail, readPendingEmail, rememberPendingEmail } from "./auth-options";
 import { TypingInput } from "./typing-input";
+import { useReady } from "./use-ready";
 
 const RESEND_AFTER = 30;
 const CODE_LENGTH = 6;
@@ -46,6 +47,7 @@ export function VerifyEmail({ next }: { next: string | null }) {
 
 /** When the email isn't known in this tab (a new tab, or storage blocked). */
 function AskForEmail({ onEmail }: { onEmail: (email: string) => void }) {
+  const ready = useReady();
   const [value, setValue] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +58,7 @@ function AskForEmail({ onEmail }: { onEmail: (email: string) => void }) {
         description="Enter the email you signed up with and we'll send a new code."
       />
       <form
+        method="post"
         noValidate
         className="flex flex-col gap-5"
         onSubmit={async (event) => {
@@ -84,7 +87,7 @@ function AskForEmail({ onEmail }: { onEmail: (email: string) => void }) {
           />
           <FieldNote error={error} />
         </Field>
-        <Button type="submit" className={authButton} disabled={sending}>
+        <Button type="submit" className={authButton} disabled={!ready || sending}>
           {sending ? <Spinner /> : null}
           Send code
         </Button>
@@ -151,6 +154,7 @@ function EnterCode({ email, next }: { email: string; next: string | null }) {
         }
       />
       <form
+        method="post"
         noValidate
         className="flex flex-col gap-5"
         onSubmit={(event) => {

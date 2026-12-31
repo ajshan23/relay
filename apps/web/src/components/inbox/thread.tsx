@@ -465,141 +465,186 @@ function ThreadHeader({
       : undefined;
 
   return (
-    <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-card px-3 sm:px-4">
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Back to conversations"
-        className="lg:hidden"
-        onClick={onBack}
-      >
-        <Icon name="arrowLeft" />
-      </Button>
-      <button
-        type="button"
-        onClick={onDetails}
-        className="flex min-w-0 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-      >
-        {c.kind === "group" ? (
-          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <Icon name="users" />
-          </span>
-        ) : (
-          <Person name={c.title} size="lg" decorative className="size-9" />
-        )}
-        <span className="min-w-0">
-          <span className="block truncate text-sm font-semibold">{c.title}</span>
-          <span className="flex items-center gap-1 truncate text-xs text-muted-foreground">
-            <Icon name={channelIcon(d.channel.type)} size="xs" className="shrink-0" />
-            <span className="truncate">{subtitle}</span>
-          </span>
-        </span>
-      </button>
-
-      <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        <TeammatesHere conversationId={c.id} />
+    // What fits depends on the width of the chat, not of the window: both menus may be open beside it.
+    <header className="@container/chat shrink-0 border-b bg-card">
+      <div className="flex h-16 items-center gap-2 px-3 @xl/chat:gap-3 @xl/chat:px-4">
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label="Search this conversation"
-          title="Search (Ctrl F)"
-          onClick={onSearch}
+          aria-label="Back to conversations"
+          className="lg:hidden"
+          onClick={onBack}
         >
-          <Icon name="search" />
+          <Icon name="arrowLeft" />
         </Button>
-        {c.kind === "direct" && d.contact ? <TagButton conversationId={c.id} contact={d.contact} /> : null}
-        {d.canWork ? (
-          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="gap-1.5">
-                {d.assignee ? (
-                  <Person name={d.assignee.name} src={d.assignee.image ?? undefined} size="xs" decorative />
+        <button
+          type="button"
+          onClick={onDetails}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          {c.kind === "group" ? (
+            <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+              <Icon name="users" />
+            </span>
+          ) : (
+            <Person name={c.title} size="lg" decorative className="size-9" />
+          )}
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-semibold">{c.title}</span>
+            <span className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+              <Icon name={channelIcon(d.channel.type)} size="xs" className="shrink-0" />
+              <span className="truncate">{subtitle}</span>
+            </span>
+          </span>
+        </button>
+
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <TeammatesHere conversationId={c.id} />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Search this conversation"
+            title="Search (Ctrl F)"
+            className="hidden @xl/chat:inline-flex"
+            onClick={onSearch}
+          >
+            <Icon name="search" />
+          </Button>
+          {c.kind === "direct" && d.contact ? (
+            <span className="hidden @xl/chat:contents">
+              <TagButton conversationId={c.id} contact={d.contact} />
+            </span>
+          ) : null}
+          {d.canWork ? (
+            <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5"
+                  aria-label={
+                    d.assignee
+                      ? `Handled by ${d.assignee.id === me.user.id ? "you" : d.assignee.name}. Change`
+                      : "Assign"
+                  }
+                >
+                  {d.assignee ? (
+                    <Person name={d.assignee.name} src={d.assignee.image ?? undefined} size="xs" decorative />
+                  ) : (
+                    <Icon name="addUser" size="sm" />
+                  )}
+                  <span className="hidden max-w-32 truncate @2xl/chat:inline">
+                    {d.assignee ? (d.assignee.id === me.user.id ? "You" : d.assignee.name) : "Assign"}
+                  </span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60">
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                  Who handles this conversation
+                </DropdownMenuLabel>
+                {d.assignee?.id !== me.user.id ? (
+                  <DropdownMenuItem
+                    onSelect={() => change({ assignedUserId: me.user.id }, "Assigned to you")}
+                  >
+                    <Icon name="user" size="sm" />
+                    Assign to me
+                  </DropdownMenuItem>
+                ) : null}
+                {d.assignee && d.canAssign ? (
+                  <DropdownMenuItem onSelect={() => change({ assignedUserId: null }, "Unassigned")}>
+                    <Icon name="close" size="sm" />
+                    Unassign
+                  </DropdownMenuItem>
+                ) : null}
+                {d.canAssign ? <DropdownMenuSeparator /> : null}
+                {!d.canAssign ? null : people.isPending ? (
+                  <div className="flex justify-center py-3">
+                    <Spinner />
+                  </div>
                 ) : (
-                  <Icon name="addUser" size="sm" />
+                  (people.data ?? [])
+                    .filter((p) => p.id !== me.user.id)
+                    .map((p) => (
+                      <DropdownMenuItem
+                        key={p.id}
+                        onSelect={() => change({ assignedUserId: p.id }, `Assigned to ${p.name}`)}
+                        className="justify-between"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Person name={p.name} src={p.image ?? undefined} size="xs" decorative />
+                          <span className="truncate">{p.name}</span>
+                        </span>
+                        {d.assignee?.id === p.id ? <Icon name="check" size="sm" /> : null}
+                      </DropdownMenuItem>
+                    ))
                 )}
-                <span className="hidden max-w-32 truncate sm:inline">
-                  {d.assignee ? (d.assignee.id === me.user.id ? "You" : d.assignee.name) : "Assign"}
-                </span>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+          {c.kind === "direct" ? (
+            <CallButton conversationId={c.id} channelId={d.channel.id} contactName={c.title} />
+          ) : null}
+          {c.kind === "direct" ? <RunAutomationButton conversationId={c.id} /> : null}
+          {d.canAssign && c.status === "open" ? (
+            <SnoozeMenu
+              snoozedUntil={c.snoozedUntil}
+              busy={update.isPending}
+              onSnooze={(until, label) => change({ snoozedUntil: until }, label)}
+            />
+          ) : null}
+          {d.canAssign ? (
+            c.status === "open" ? (
+              <Button
+                ref={closeRef}
+                size="sm"
+                aria-label="Close this conversation"
+                onClick={() => change({ status: "closed" }, "Conversation closed")}
+                disabled={update.isPending}
+              >
+                <Icon name="check" />
+                <span className="hidden @md/chat:inline">Close</span>
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label="Reopen this conversation"
+                onClick={() => change({ status: "open" }, "Conversation reopened")}
+                disabled={update.isPending}
+              >
+                <Icon name="refresh" />
+                <span className="hidden @md/chat:inline">Reopen</span>
+              </Button>
+            )
+          ) : null}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Customer details"
+            onClick={onDetails}
+            className="hidden @xl/chat:inline-flex"
+          >
+            <Icon name="panelOpen" />
+          </Button>
+          {/* What didn't fit. Tags are in the customer's details. */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="More" className="@xl/chat:hidden">
+                <Icon name="more" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60">
-              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                Who handles this conversation
-              </DropdownMenuLabel>
-              {d.assignee?.id !== me.user.id ? (
-                <DropdownMenuItem onSelect={() => change({ assignedUserId: me.user.id }, "Assigned to you")}>
-                  <Icon name="user" size="sm" />
-                  Assign to me
-                </DropdownMenuItem>
-              ) : null}
-              {d.assignee && d.canAssign ? (
-                <DropdownMenuItem onSelect={() => change({ assignedUserId: null }, "Unassigned")}>
-                  <Icon name="close" size="sm" />
-                  Unassign
-                </DropdownMenuItem>
-              ) : null}
-              {d.canAssign ? <DropdownMenuSeparator /> : null}
-              {!d.canAssign ? null : people.isPending ? (
-                <div className="flex justify-center py-3">
-                  <Spinner />
-                </div>
-              ) : (
-                (people.data ?? [])
-                  .filter((p) => p.id !== me.user.id)
-                  .map((p) => (
-                    <DropdownMenuItem
-                      key={p.id}
-                      onSelect={() => change({ assignedUserId: p.id }, `Assigned to ${p.name}`)}
-                      className="justify-between"
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <Person name={p.name} src={p.image ?? undefined} size="xs" decorative />
-                        <span className="truncate">{p.name}</span>
-                      </span>
-                      {d.assignee?.id === p.id ? <Icon name="check" size="sm" /> : null}
-                    </DropdownMenuItem>
-                  ))
-              )}
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuItem onSelect={onDetails}>
+                <Icon name="user" size="sm" />
+                Customer details and tags
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={onSearch}>
+                <Icon name="search" size="sm" />
+                Search this conversation
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-        ) : null}
-        {c.kind === "direct" ? (
-          <CallButton conversationId={c.id} channelId={d.channel.id} contactName={c.title} />
-        ) : null}
-        {c.kind === "direct" ? <RunAutomationButton conversationId={c.id} /> : null}
-        {d.canAssign && c.status === "open" ? (
-          <SnoozeMenu
-            snoozedUntil={c.snoozedUntil}
-            busy={update.isPending}
-            onSnooze={(until, label) => change({ snoozedUntil: until }, label)}
-          />
-        ) : null}
-        {d.canAssign ? (
-          c.status === "open" ? (
-            <Button
-              ref={closeRef}
-              size="sm"
-              onClick={() => change({ status: "closed" }, "Conversation closed")}
-              disabled={update.isPending}
-            >
-              <Icon name="check" />
-              <span className="hidden sm:inline">Close</span>
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => change({ status: "open" }, "Conversation reopened")}
-              disabled={update.isPending}
-            >
-              <Icon name="refresh" />
-              <span className="hidden sm:inline">Reopen</span>
-            </Button>
-          )
-        ) : null}
-        <Button variant="ghost" size="icon-sm" aria-label="Customer details" onClick={onDetails}>
-          <Icon name="panelOpen" />
-        </Button>
+        </div>
       </div>
     </header>
   );
@@ -773,9 +818,15 @@ function SnoozeMenu({
     <>
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className="gap-1.5" disabled={busy}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            disabled={busy}
+            aria-label={snoozedUntil ? `Snoozed until ${whenLabel(snoozedUntil)}. Change` : "Snooze"}
+          >
             <Icon name="clock" size="sm" />
-            <span className="hidden max-w-36 truncate sm:inline">
+            <span className="hidden max-w-36 truncate @2xl/chat:inline">
               {snoozedUntil ? `Snoozed · ${whenLabel(snoozedUntil)}` : "Snooze"}
             </span>
           </Button>

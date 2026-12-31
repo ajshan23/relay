@@ -1,5 +1,7 @@
 import { EditTemplate } from "@/components/templates/pages";
 
+export const metadata = { title: "Template" };
+
 /** Driven by the URL (?from= or the template id) and live data: nothing to prerender. */
 export const instant = false;
 

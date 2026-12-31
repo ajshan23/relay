@@ -356,7 +356,7 @@ function ResizeHandle<T>({
         if (e.key === "ArrowLeft") onResize(column.id, Math.max(min, width - 16));
         if (e.key === "ArrowRight") onResize(column.id, width + 16);
       }}
-      className="absolute top-0 -right-1 z-10 h-full w-2 cursor-col-resize touch-none outline-none after:absolute after:top-2 after:bottom-2 after:left-1/2 after:w-px after:bg-border after:opacity-0 group-hover/th:after:opacity-100 focus-visible:after:bg-ring focus-visible:after:opacity-100"
+      className="pointer-coarse:hidden absolute top-0 -right-1 z-10 h-full w-2 cursor-col-resize touch-none outline-none after:absolute after:top-2 after:bottom-2 after:left-1/2 after:w-px after:bg-border after:opacity-0 group-hover/th:after:opacity-100 focus-visible:after:bg-ring focus-visible:after:opacity-100"
     />
   );
 }

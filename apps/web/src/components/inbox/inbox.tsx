@@ -75,8 +75,12 @@ export function Inbox() {
               <EmptyMedia variant="icon">
                 <Icon name="conversations" />
               </EmptyMedia>
-              <EmptyTitle>Pick a conversation</EmptyTitle>
-              <EmptyDescription>Choose a chat on the left to read it and reply.</EmptyDescription>
+              <EmptyTitle>{ids.length ? "Pick a conversation" : "Your chats open here"}</EmptyTitle>
+              <EmptyDescription>
+                {ids.length
+                  ? "Choose a chat on the left to read it and reply."
+                  : "When a customer writes, choose their chat on the left to read it and reply."}
+              </EmptyDescription>
             </EmptyHeader>
           </Empty>
         </div>

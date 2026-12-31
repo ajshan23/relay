@@ -309,7 +309,7 @@ export function EmailComposer({
             ))}
           </div>
         ) : null}
-        <div className="flex items-center gap-1 px-2 pb-2">
+        <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
           {modeSwitch}
           <input
             ref={picker}
@@ -344,6 +344,7 @@ export function EmailComposer({
                 variant="ghost"
                 size="sm"
                 className="ml-auto text-ai-foreground hover:bg-ai hover:text-ai-foreground"
+                aria-label="Draft with AI"
                 disabled={draft.isPending}
                 onClick={requestDraft}
               >

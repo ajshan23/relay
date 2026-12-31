@@ -18,8 +18,9 @@ import { Item, ItemContent, ItemMedia } from "@relay/ui/ui/item";
 import { Label } from "@relay/ui/ui/label";
 import { Skeleton } from "@relay/ui/ui/skeleton";
 import { Switch } from "@relay/ui/ui/switch";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { NotificationsPrompt } from "@/components/notifications/controls";
+import { ConnectChannel } from "@/components/settings/connect-channel";
 import { useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
 import { listTime, members, previewLine } from "./format";
@@ -146,7 +147,7 @@ export function ConversationList({ filter, selectedId, onSelect, onViewChange, o
           </p>
         ) : null}
       </header>
-      <NotificationsPrompt />
+      {channels.data?.length ? <NotificationsPrompt /> : null}
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-1.5">
         {list.isPending ? (
@@ -166,7 +167,8 @@ export function ConversationList({ filter, selectedId, onSelect, onViewChange, o
             <ListEmpty
               mira="present"
               title="No channels yet"
-              description="Connect a WhatsApp number and its chats show up here."
+              description="Connect WhatsApp, your email or your website, and its chats show up here."
+              action={<ConnectChannel size="sm" />}
             />
           ) : (
             <ListEmpty
@@ -330,7 +332,18 @@ function ListSkeleton({ rows = 6 }: { rows?: number }) {
   );
 }
 
-function ListEmpty({ mira, title, description }: { mira: MiraMood; title: string; description: string }) {
+function ListEmpty({
+  mira,
+  title,
+  description,
+  action,
+}: {
+  mira: MiraMood;
+  title: string;
+  description: string;
+  /** The one button that fixes it, if there is one. */
+  action?: ReactNode;
+}) {
   return (
     <Empty className="border-0 py-10">
       <EmptyHeader>
@@ -338,6 +351,7 @@ function ListEmpty({ mira, title, description }: { mira: MiraMood; title: string
         <EmptyTitle className="text-base">{title}</EmptyTitle>
         <EmptyDescription>{description}</EmptyDescription>
       </EmptyHeader>
+      {action}
     </Empty>
   );
 }

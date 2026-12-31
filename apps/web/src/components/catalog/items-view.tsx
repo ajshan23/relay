@@ -116,6 +116,7 @@ function FirstSteps({ overview }: { overview: CatalogOverview }) {
           value={currency}
           onValueChange={setCurrency}
           options={commonCurrencies.map((c) => ({ value: c, label: c }))}
+          aria-label="Currency"
           className="w-40"
         />
         <Button

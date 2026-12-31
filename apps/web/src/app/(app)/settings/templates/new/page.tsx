@@ -1,6 +1,8 @@
 import { Suspense } from "react";
 import { NewTemplate } from "@/components/templates/pages";
 
+export const metadata = { title: "New template" };
+
 /** Driven by the URL (?from= or the template id) and live data: nothing to prerender. */
 export const instant = false;
 

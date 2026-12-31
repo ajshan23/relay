@@ -10,6 +10,15 @@ import {
   Workflow,
 } from "lucide-react";
 
+/**
+ * "Ask Relay" (the tab on the right edge, the menu entry and ⌘J) can't answer anything yet: it stays
+ * hidden until the assistant behind it is built.
+ */
+export const ASK_RELAY = false;
+
+/** Where a question about Relay itself goes. */
+export const HELP_LINK = "mailto:support@teamrelay.in?subject=Help%20with%20Relay";
+
 /** The main sections of the app, in sidebar order, and the sub-topics shown in the sub-menu. */
 
 export type SectionId =
@@ -85,7 +94,7 @@ export const sections: Section[] = [
     "conversations",
     "Conversations",
     MessageCircle,
-    "Every WhatsApp, Instagram and website chat in one inbox.",
+    "Every WhatsApp, email and website chat in one inbox.",
     [
       // The inbox's own sub-menu (inbox-nav.tsx) adds live counts and the business's channels.
       {
