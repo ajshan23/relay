@@ -23,18 +23,12 @@
   "linter": {
     "rules": {
       "recommended": true,
-      "correctness": {
-        "noReactNativeRawText": {
-          "level": "error",
-          "options": {
-            "skip": ["NativeTabs.Trigger.Label", "Stack.Toolbar.Label", "Stack.Toolbar.MenuAction"]
-          }
-        }
-      },
       "a11y": {
         "noLabelWithoutControl": {
           "level": "error",
-          "options": { "inputComponents": ["Checkbox", "Switch"] }
+          "options": {
+            "inputComponents": ["Checkbox", "Switch"]
+          }
         }
       }
     }
@@ -43,5 +37,22 @@
     "parser": {
       "tailwindDirectives": true
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["apps/mobile/**"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noReactNativeRawText": {
+              "level": "error",
+              "options": {
+                "skip": ["NativeTabs.Trigger.Label", "Stack.Toolbar.Label", "Stack.Toolbar.MenuAction"]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

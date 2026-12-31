@@ -2,7 +2,7 @@ import Constants from "expo-constants";
 import { router, Stack } from "expo-router";
 import { Check, ChevronRight } from "lucide-react-native";
 import { useState } from "react";
-import { ActivityIndicator, Platform, RefreshControl, ScrollView, View } from "react-native";
+import { ActivityIndicator, Alert, Linking, Platform, RefreshControl, ScrollView, View } from "react-native";
 import { Avatar } from "@/components/avatar";
 import { Button } from "@/components/button";
 import { Row, Rows } from "@/components/rows";
@@ -11,8 +11,15 @@ import { errorText } from "@/lib/api";
 import { signOut } from "@/lib/auth";
 import { useBranch, useMe } from "@/lib/me";
 import { usePush } from "@/lib/push";
-import { IS_LIVE, SERVER_URL } from "@/lib/server";
+import { HELP_EMAIL, IS_LIVE, SERVER_URL, SITE_URL } from "@/lib/server";
 import { useColors } from "@/lib/theme";
+
+const LINKS = [
+  { title: "Get help", url: `mailto:${HELP_EMAIL}` },
+  { title: "Privacy Policy", url: `${SITE_URL}/privacy` },
+  { title: "Terms", url: `${SITE_URL}/terms` },
+  { title: "Delete your account", url: `${SITE_URL}/data-deletion` },
+];
 
 /** Who's signed in, their business, and which branch is on screen. */
 export default function You() {
@@ -126,6 +133,19 @@ export default function You() {
               </View>
             }
           />
+        </Rows>
+
+        <Rows title="Relay">
+          {LINKS.map(({ title, url }) => (
+            <Row
+              key={title}
+              title={title}
+              onPress={() =>
+                void Linking.openURL(url).catch(() => Alert.alert(title, url.replace(/^mailto:/, "")))
+              }
+              end={<ChevronRight size={18} color={colors.mutedForeground} />}
+            />
+          ))}
         </Rows>
 
         <View style={{ gap: 14, marginTop: "auto" }}>

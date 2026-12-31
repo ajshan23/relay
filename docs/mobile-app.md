@@ -12,7 +12,7 @@ people who already have a Relay account; signing up, billing and settings stay o
 | 3 | Notifications: every message or only when the team is needed, quiet hours, per branch | Done |
 | 4 | Photos, camera, files and voice messages, both ways; videos and documents open in the app | Done |
 | 5 | Finish a chat: assign, close, open again, quick replies, notes with mentions | Done |
-| 6 | App Store and Google Play | Next |
+| 6 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
 
 Everything was tried in a browser (`pnpm preview`) against a real server. Not yet on a real phone: the glass, the
 keyboard, the camera, the microphone and real notifications.
@@ -79,7 +79,7 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   the app records is turned into WhatsApp's format by the server, like on the website.
 - **Notifications.** Each phone has a row in `push_device` with its own choices. The worker's "push" queue
   (`apps/worker/src/push`) decides who hears about a message and sends it through Expo's push service, which
-  passes it to Apple or Google. So the words of a message go through them, unless "Show the message" is off on
+  passes it to Apple or Google. So the words of a message go through them, unless "Show what they wrote" is off on
   that phone. Told: people who may see the chat, only its assignee when it has one, and not whoever has it open
   on a computer. Replying from a notification opens the app: iOS drops an answer to an app that was closed.
 - **Signing out** clears the chats, unsent replies, photos and files kept on the phone, and its notifications.
@@ -89,6 +89,7 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
 
 ## Before the stores
 
-- Apple Developer account ($99 a year) and Google Play account ($25 once).
-- The app's permanent id is `pro.operium.relay` (`app.json`). It can't change after the first upload.
-- A privacy policy link, and a way to ask for the account to be deleted.
+`docs/mobile-app-stores.md` has every step and the texts to paste. The app's permanent id is `pro.operium.relay`
+(`app.json`); it can't change after the first upload. `test/app-config.test.ts` checks which permissions the finished
+app asks for: plugins can take them away from each other, and an iPhone closes an app that uses the microphone
+without having said why.

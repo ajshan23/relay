@@ -59,16 +59,14 @@ async function phone(
   expiresAt = new Date(Date.now() + 1e8),
 ) {
   const sessionId = `ses_${who}${Math.random().toString(36).slice(2)}`;
-  await db
-    .insert(schema.session)
-    .values({
-      id: sessionId,
-      token: sessionId,
-      userId: who,
-      expiresAt,
-      updatedAt: new Date(),
-      activeOrganizationId: org,
-    });
+  await db.insert(schema.session).values({
+    id: sessionId,
+    token: sessionId,
+    userId: who,
+    expiresAt,
+    updatedAt: new Date(),
+    activeOrganizationId: org,
+  });
   await db.insert(schema.pushDevice).values({
     id: newId("pushDevice"),
     sessionId,
@@ -90,15 +88,13 @@ before(async () => {
   ]);
   for (const u of [owner, agent, outsider]) {
     await db.insert(schema.user).values({ id: u, name: u, email: `${u}@push.test` });
-    await db
-      .insert(schema.member)
-      .values({
-        id: `m${u}`,
-        organizationId: org,
-        userId: u,
-        role: u === owner ? "owner" : "member",
-        createdAt: new Date(),
-      });
+    await db.insert(schema.member).values({
+      id: `m${u}`,
+      organizationId: org,
+      userId: u,
+      role: u === owner ? "owner" : "member",
+      createdAt: new Date(),
+    });
   }
   const roles = await ensureBuiltInRoles(db, org);
   const agentRole = roles.agent?.id ?? "";

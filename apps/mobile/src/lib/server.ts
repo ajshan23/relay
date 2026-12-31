@@ -8,3 +8,7 @@ export const SERVER_URL = (process.env.EXPO_PUBLIC_RELAY_URL || "https://app.rel
 );
 
 export const IS_LIVE = SERVER_URL === "https://app.relay.operium.pro";
+
+/** The public website, with the pages the stores ask every app to link to (repo relay-site). */
+export const SITE_URL = "https://relay.operium.pro";
+export const HELP_EMAIL = "support@teamrelay.in";

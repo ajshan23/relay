@@ -1,0 +1,11 @@
+{
+  "cli": { "appVersionSource": "remote" },
+  "build": {
+    "base": { "node": "22.23.3" },
+    "preview": { "extends": "base", "distribution": "internal" },
+    "production": { "extends": "base", "autoIncrement": true }
+  },
+  "submit": {
+    "production": { "android": { "track": "internal" } }
+  }
+}
