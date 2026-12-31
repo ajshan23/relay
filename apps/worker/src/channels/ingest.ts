@@ -90,6 +90,8 @@ export type IngestResult = {
   media: string[];
   /** What changed, for live updates in open inboxes. */
   changed: { organizationId: string; event: InboxEvent }[];
+  /** New customer messages, for the team's phones. Not automatic mail, nor reactions. */
+  received: { organizationId: string; conversationId: string; messageId: string }[];
   /** Call transcripts to fetch from the channel (WhatsApp keeps them 7 days). */
   transcripts: { callId: string; providerMediaId: string }[];
   /** Calls the AI agent should pick up (after delayMs). */
@@ -127,11 +129,14 @@ export function createIngest(db: Db, registry: ChannelRegistry, hooks: IngestHoo
   const shared: Shared = { saveReceipt: createReceiptWriter(db), inOrder: createInOrder() };
   return {
     /**
-     * Applies every event in one stored webhook. `changed` can be passed in to keep what was already
-     * saved when a later event fails.
+     * Applies every event in one stored webhook. `changed` and `received` can be passed in to keep what was
+     * already saved when a later event fails.
      */
-    ingest: (events: NormalizedEvent[], changed: IngestResult["changed"] = []) =>
-      createRun(db, registry, hooks, accounts, shared, changed).ingest(events),
+    ingest: (
+      events: NormalizedEvent[],
+      changed: IngestResult["changed"] = [],
+      received: IngestResult["received"] = [],
+    ) => createRun(db, registry, hooks, accounts, shared, changed, received).ingest(events),
   };
 }
 
@@ -149,6 +154,7 @@ function createRun(
   shared: Shared,
   /** What this webhook changed, for open inboxes. */
   changed: IngestResult["changed"],
+  arrived: IngestResult["received"],
 ) {
   /** Calls for the AI agent found in this webhook. */
   const voiceAnswers: IngestResult["voiceAnswers"] = [];
@@ -660,6 +666,12 @@ function createRun(
     // Already stored: a repeated webhook.
     if (!saved?.id) return waitingFiles(account.id, event.externalId);
     touched(conversation);
+    if (!isReaction)
+      arrived.push({
+        organizationId: account.organizationId,
+        conversationId: conversation.id,
+        messageId: id,
+      });
     if (saved.heard?.error)
       reportError(saved.heard.error, {
         area: "automations",
@@ -838,6 +850,12 @@ function createRun(
         });
       }
 
+      if (!isReaction && !automatic)
+        arrived.push({
+          organizationId: account.organizationId,
+          conversationId: conversation.id,
+          messageId: id,
+        });
       // Automations and agents don't answer group chats, so a message there is always the team's.
       if (event.conversation.kind === "group" && !isReaction)
         changed.push({
@@ -1900,6 +1918,7 @@ function createRun(
       unrouted: 0,
       media: [],
       changed,
+      received: arrived,
       transcripts: [],
       voiceAnswers,
     };

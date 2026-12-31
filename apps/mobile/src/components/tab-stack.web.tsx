@@ -1,5 +1,6 @@
-import { Stack } from "expo-router";
-import { View } from "react-native";
+import { router, Stack } from "expo-router";
+import { ChevronLeft } from "lucide-react-native";
+import { Pressable, View } from "react-native";
 import { useColors } from "@/lib/theme";
 import { Text } from "./text";
 
@@ -10,7 +11,7 @@ export function TabStack() {
     <Stack
       screenOptions={{
         contentStyle: { backgroundColor: colors.background },
-        header: ({ options }) => (
+        header: ({ options, back }) => (
           <View
             style={{
               flexDirection: "row",
@@ -21,7 +22,17 @@ export function TabStack() {
               backgroundColor: colors.background,
             }}
           >
-            <Text size="hero" weight="semibold" accessibilityRole="header" style={{ flex: 1 }}>
+            {back ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.back()}>
+                <ChevronLeft size={28} color={colors.foreground} style={{ marginLeft: -8, marginRight: 6 }} />
+              </Pressable>
+            ) : null}
+            <Text
+              size={back ? "title" : "hero"}
+              weight="semibold"
+              accessibilityRole="header"
+              style={{ flex: 1 }}
+            >
               {options.title}
             </Text>
             {options.headerRight?.({ canGoBack: false })}

@@ -11,7 +11,9 @@
     "ios": {
       "bundleIdentifier": "pro.operium.relay",
       "supportsTablet": false,
-      "config": { "usesNonExemptEncryption": false }
+      "config": {
+        "usesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "pro.operium.relay",
@@ -21,21 +23,37 @@
         "monochromeImage": "./assets/icon-android-mono.png"
       }
     },
-    "web": { "output": "single" },
+    "web": {
+      "output": "single"
+    },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       "expo-font",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification.png",
+          "color": "#6941c6",
+          "defaultChannel": "messages"
+        }
+      ],
       [
         "expo-splash-screen",
         {
           "image": "./assets/splash.png",
           "imageWidth": 120,
           "backgroundColor": "#ffffff",
-          "dark": { "backgroundColor": "#171717", "image": "./assets/splash.png" }
+          "dark": {
+            "backgroundColor": "#171717",
+            "image": "./assets/splash.png"
+          }
         }
       ]
     ],
-    "experiments": { "typedRoutes": true, "reactCompiler": true }
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
   }
 }

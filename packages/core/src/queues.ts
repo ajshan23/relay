@@ -24,6 +24,12 @@ export const queues = {
    * (job id typing_<conversation id>_<20 s slot>). Best effort: dropped rather than retried for long.
    */
   signals: "signals",
+  /**
+   * Notifications on phones: "tell" news about a chat to whoever should hear it (job id message_<message id>,
+   * needed_<message id> or handoff_<conversation>_<10 s slot>), "test" one phone, "receipts" to learn later
+   * which phones are gone.
+   */
+  push: "push",
   /** Housekeeping on a timer: "wake-snoozed" every minute. */
   maintenance: "maintenance",
   /** The broadcast engine's timers: "tick" every 10 s, "reconcile" every minute. */

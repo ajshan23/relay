@@ -1,6 +1,6 @@
 import Constants from "expo-constants";
-import { Stack } from "expo-router";
-import { Check } from "lucide-react-native";
+import { router, Stack } from "expo-router";
+import { Check, ChevronRight } from "lucide-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Platform, RefreshControl, ScrollView, View } from "react-native";
 import { Avatar } from "@/components/avatar";
@@ -10,6 +10,7 @@ import { Text } from "@/components/text";
 import { errorText } from "@/lib/api";
 import { signOut } from "@/lib/auth";
 import { useBranch, useMe } from "@/lib/me";
+import { usePush } from "@/lib/push";
 import { IS_LIVE, SERVER_URL } from "@/lib/server";
 import { useColors } from "@/lib/theme";
 
@@ -17,6 +18,7 @@ import { useColors } from "@/lib/theme";
 export default function You() {
   const colors = useColors();
   const me = useMe();
+  const push = usePush();
   const { branch, branches, choose } = useBranch();
   const [refreshing, setRefreshing] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -104,6 +106,27 @@ export default function You() {
             ))}
           </Rows>
         ) : null}
+
+        <Rows title="This phone">
+          <Row
+            title="Notifications"
+            onPress={() => router.push("/you/notifications")}
+            end={
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text size="small" color="mutedForeground">
+                  {push.settings === undefined
+                    ? ""
+                    : push.allowed !== "granted" || !push.settings || push.settings.when === "off"
+                      ? "Off"
+                      : push.settings.when === "all"
+                        ? "Every message"
+                        : "When needed"}
+                </Text>
+                <ChevronRight size={18} color={colors.mutedForeground} />
+              </View>
+            }
+          />
+        </Rows>
 
         <View style={{ gap: 14, marginTop: "auto" }}>
           <Button

@@ -85,6 +85,7 @@ import { type AgentRuntimeDeps, createAgentRuntime } from "../agent/runtime";
 import type { VoiceListener } from "../agent/voice";
 import type { InboundCall, InboundHook } from "../channels/ingest";
 import { channels } from "../channels/registry";
+import type { TellPhones } from "../push/news";
 import { type ApiCallDeps, runApiCall } from "./call-api";
 import { engineLog } from "./engine-log";
 import { nextTimeOfDay, readAnswer, readLocation, withinBusinessHours } from "./helpers";
@@ -155,6 +156,7 @@ export function createAutomations({
   listenUrl,
   signals,
   linkBase = "http://localhost:3200",
+  tellPhones,
   ai = { callModel: null, embed: null },
   apiCalls = null,
   canType = (type) => {
@@ -174,6 +176,8 @@ export function createAutomations({
   canType?: (channelType: string) => boolean;
   /** Where tracked links live: the web app's address (WEB_URL), which forwards /l/<code> to the API. */
   linkBase?: string;
+  /** Tells the team's phones when a chat is theirs to answer. */
+  tellPhones?: TellPhones;
   /** "Call an API" steps; null without CHANNEL_SECRET_KEY (they then take "Didn't work"). */
   apiCalls?: ApiCallDeps | null;
   /** The AI agent's model and embedder; null without an AI key (the agent then hands chats over). */
@@ -224,6 +228,7 @@ export function createAutomations({
     voiceReplies: ai.voiceReplies ?? null,
     ownTools: ai.ownTools ?? null,
     calendar: ai.calendar ?? null,
+    tellPhones,
   });
 
   /** Clears the chat's controller if it is still this run. */
@@ -259,13 +264,16 @@ export function createAutomations({
   const isForTeam = (o: Record<string, unknown>) =>
     (o.action === "none" && o.reason !== "opt_out") || o.action === "skipped" || o.action === "ai_drafting";
 
-  const tellTeam = (ev: InboundEventPayload) =>
-    publishInboxEvent(redis, ev.organizationId, {
+  const tellTeam = async (ev: InboundEventPayload) => {
+    const { organizationId, conversationId, branchId, messageId } = ev;
+    await publishInboxEvent(redis, organizationId, {
       type: "team.needed",
-      conversationId: ev.conversationId,
-      branchId: ev.branchId,
-      messageId: ev.messageId,
+      conversationId,
+      branchId,
+      messageId,
     });
+    await tellPhones?.({ organizationId, conversationId, messageId, why: "needed" });
+  };
 
   /** A team member tagged a contact: start each live automation on that tag, in the contact's chat on its number. */
   async function routeTag(t: Extract<RouterInput, { kind: "tag" }>) {

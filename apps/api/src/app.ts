@@ -29,6 +29,7 @@ import { groupRoutes } from "./modules/groups/routes";
 import { healthRoutes } from "./modules/health/routes";
 import { insightsRoutes } from "./modules/insights/routes";
 import { meRoutes } from "./modules/me/routes";
+import { pushRoutes } from "./modules/push/routes";
 import { quickReplyRoutes } from "./modules/quick-replies/routes";
 import { settingsRoutes } from "./modules/settings/routes";
 import { startRoutes } from "./modules/start/routes";
@@ -115,6 +116,7 @@ export function createApp(ctx: AppContext) {
   app.route("/api/groups", groupRoutes(ctx));
   app.route("/api/templates", templateRoutes(ctx));
   app.route("/api/quick-replies", quickReplyRoutes(ctx));
+  app.route("/api/push", pushRoutes(ctx));
   app.route("/api/broadcasts", broadcastRoutes(ctx));
   app.route("/api/automations", automationRoutes(ctx));
   app.route("/api/agents", agentRoutes(ctx));

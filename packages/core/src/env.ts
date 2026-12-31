@@ -24,6 +24,13 @@ const schema = z.object({
   // Must be on a domain verified in Resend. onboarding@resend.dev only delivers to the Resend account's own email.
   EMAIL_FROM: z.string().default("Relay <onboarding@resend.dev>"),
   EMAIL_REPLY_TO: z.string().optional(),
+  /**
+   * Notifications on the phone app go out through Expo's push service, which hands them to Apple and Google.
+   * The token is only needed once "enhanced security for push" is on in the Expo account. The address is for
+   * tests with a stand-in.
+   */
+  EXPO_ACCESS_TOKEN: z.string().optional(),
+  EXPO_PUSH_URL: z.string().url().default("https://exp.host/--/api/v2/push"),
   // Meta (WhatsApp, Instagram, Messenger). The app secret signs every webhook; the verify token is
   // the string entered in the Meta app's webhook settings.
   META_APP_ID: z.string().optional(),

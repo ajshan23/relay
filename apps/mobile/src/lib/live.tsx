@@ -60,6 +60,7 @@ export function LiveUpdates({ children }: { children: ReactNode }) {
           countsTimer = undefined;
           countsAt = Date.now();
           void qc.invalidateQueries({ queryKey: keys.counts(branchId) });
+          void qc.invalidateQueries({ queryKey: keys.badge() });
         },
         Math.max(0, countsAt + COUNTS_EVERY_MS - Date.now()),
       );

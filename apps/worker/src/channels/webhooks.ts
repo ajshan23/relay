@@ -2,6 +2,7 @@ import { type Publisher, publishInboxEvent } from "@relay/core";
 import { createBatcher } from "@relay/core/batch";
 import { type createDb, eq, inArray, schema, sql } from "@relay/db";
 import type { Job, Queue } from "bullmq";
+import type { TellPhones } from "../push/news";
 import { createIngest, type InboundCall, type InboundHook, type IngestResult } from "./ingest";
 import { channels } from "./registry";
 
@@ -21,6 +22,7 @@ export function createWebhookProcessor({
   onInbound,
   inboundCall,
   afterInbound,
+  tellPhones,
 }: {
   db: Db;
   mediaQueue: Queue<MediaJob>;
@@ -28,6 +30,7 @@ export function createWebhookProcessor({
   onInbound?: InboundHook;
   inboundCall?: InboundCall;
   afterInbound?: () => void;
+  tellPhones?: TellPhones;
 }) {
   const { ingest } = createIngest(db, channels(), { onInbound, inboundCall, afterInbound });
 
@@ -60,10 +63,25 @@ export function createWebhookProcessor({
     }
   }
 
+  /** Tells the team's phones about new customer messages, and which of them only the team will answer. */
+  async function notify(received: IngestResult["received"], changed: IngestResult["changed"]) {
+    if (!tellPhones) return;
+    for (const r of received) await tellPhones({ ...r, why: "message" });
+    for (const { organizationId, event } of changed)
+      if (event.type === "team.needed")
+        await tellPhones({
+          organizationId,
+          conversationId: event.conversationId,
+          messageId: event.messageId,
+          why: "needed",
+        });
+  }
+
   return async function processWebhook(job: Job<WebhookJob>) {
     const event = await load(job.data.eventId);
     if (!event) return;
     const changed: IngestResult["changed"] = [];
+    const received: IngestResult["received"] = [];
     try {
       // Some webhooks only point at their content (SES: the email in S3). Fetch it once and keep it on
       // the stored event, so a replay needs nothing from the provider.
@@ -76,7 +94,7 @@ export function createWebhookProcessor({
           .set({ payload: prepared as Record<string, unknown> })
           .where(eq(schema.webhookEvent.id, event.id));
       }
-      const result = await ingest(channels().parse(event.provider, payload), changed);
+      const result = await ingest(channels().parse(event.provider, payload), changed, received);
       // The AI agent picks up: now, or after the team's browsers rang a while.
       for (const v of result.voiceAnswers) {
         await mediaQueue.add(
@@ -119,9 +137,11 @@ export function createWebhookProcessor({
       }
       await markDone({ id: event.id, unrouted: result.unrouted > 0 });
       await announce(changed);
+      await notify(received, changed);
     } catch (err) {
       // What was saved before the failure is shown now: the retry finds it stored and says nothing.
       await announce(changed);
+      await notify(received, changed);
       await db
         .update(schema.webhookEvent)
         .set({

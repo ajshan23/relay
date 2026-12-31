@@ -30,6 +30,7 @@ import { ApiError, errorText } from "@/lib/api";
 import { useChat, useHandler, useMarkRead, useMessages, useRetry, useTakeOver } from "@/lib/inbox";
 import { useMe } from "@/lib/me";
 import { replyLock } from "@/lib/message-words";
+import { lookingAt } from "@/lib/phone-push";
 import { radius, useCanvas, useColors } from "@/lib/theme";
 import { type TimelineItem, timeline, type Visit } from "@/lib/timeline";
 
@@ -55,6 +56,10 @@ function Chat({ id }: { id: string }) {
   const [top, setTop] = useState(112);
   const [bottom, setBottom] = useState(90);
   const list = useRef<FlatList<TimelineItem>>(null);
+  useEffect(() => {
+    lookingAt(id);
+    return () => lookingAt(null);
+  }, [id]);
   const toEnd = () => list.current?.scrollToOffset({ offset: 0, animated: true });
 
   const all = useMemo(

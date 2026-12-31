@@ -5,6 +5,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { BranchMenu } from "@/components/branch-menu";
 import { ChatList } from "@/components/chat-list";
 import { OfflinePill } from "@/components/offline-pill";
+import { PushPrompt } from "@/components/push-prompt";
 import { Text } from "@/components/text";
 import { useCounts } from "@/lib/inbox";
 import { useBranch } from "@/lib/me";
@@ -56,6 +57,7 @@ export default function Chats() {
               ))}
             </ScrollView>
             <OfflinePill />
+            <PushPrompt />
           </View>
         }
       />

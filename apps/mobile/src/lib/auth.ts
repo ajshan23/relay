@@ -1,6 +1,7 @@
 import { expoClient } from "@better-auth/expo/client";
 import { emailOTPClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
+import { stopPhone } from "./phone-push";
 import { SERVER_URL } from "./server";
 import { storage } from "./storage";
 
@@ -34,4 +35,7 @@ export async function attempt(step: () => Promise<{ error: AuthError | null }>):
 }
 
 /** Signs this phone out. What's kept here goes first, so it works without a connection too. */
-export const signOut = () => attempt(() => authClient.signOut());
+export async function signOut() {
+  await stopPhone();
+  return attempt(() => authClient.signOut());
+}

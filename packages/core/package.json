@@ -13,6 +13,7 @@
     "./template-library": "./src/template-library.ts",
     "./chat-lessons": "./src/chat-lessons.ts",
     "./contacts": "./src/contacts.ts",
+    "./push": "./src/push.ts",
     "./quick-replies": "./src/quick-replies.ts",
     "./sheets": "./src/sheets.ts",
     "./broadcasts": "./src/broadcasts.ts",

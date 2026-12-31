@@ -1,4 +1,5 @@
 import { Stack } from "expo-router";
+import { PushPresses } from "@/components/push-presses";
 import { LiveUpdates } from "@/lib/live";
 import { BranchProvider } from "@/lib/me";
 import { useColors } from "@/lib/theme";
@@ -12,6 +13,7 @@ export default function AppLayout() {
   return (
     <BranchProvider>
       <LiveUpdates>
+        <PushPresses />
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
       </LiveUpdates>
     </BranchProvider>

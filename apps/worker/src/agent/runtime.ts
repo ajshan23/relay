@@ -117,6 +117,7 @@ import {
 import { reportError } from "@relay/errors";
 import { isKairosControl, type Kairos, type RunRow, type WorkflowContext } from "@relay/kairos";
 import type { Queue } from "bullmq";
+import type { TellPhones } from "../push/news";
 import type { PhotoReader } from "./photos";
 import { toVoiceNote } from "./speech";
 import type { VoiceListener } from "./voice";
@@ -172,6 +173,8 @@ export type AgentRuntimeDeps = {
   db: Db;
   kairos: Kairos;
   redis: Publisher;
+  /** The team's phones hear when the agent hands a chat over. */
+  tellPhones?: TellPhones;
   outbox: Pick<Queue, "add">;
   outboxJobOptions: Record<string, unknown>;
   /** "typing…" on the customer's last message (false when it can't be shown). */
@@ -2324,6 +2327,13 @@ export function createAgentRuntime(d: AgentRuntimeDeps) {
       conversationId: c.id,
       branchId: c.branchId,
       messageId: null,
+    });
+    await d.tellPhones?.({
+      organizationId: c.organizationId,
+      conversationId: c.id,
+      messageId: null,
+      why: "needed",
+      reason: o.reason,
     });
   }
 

@@ -29,6 +29,8 @@ export const keys = {
   counts: (branch: string) => ["inbox", "counts", branch] as const,
   chat: (id: string) => ["inbox", "chat", id] as const,
   messages: (id: string) => ["inbox", "messages", id] as const,
+  /** The number on the app's icon. */
+  badge: () => ["inbox", "badge"] as const,
   /** Who answers in the chat right now: the AI agent or an automation. */
   handler: (id: string) => ["inbox", "handler", id] as const,
 };

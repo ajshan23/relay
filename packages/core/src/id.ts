@@ -35,6 +35,7 @@ export const idPrefixes = {
   contactOptOut: "opt",
   mention: "men",
   quickReply: "qr",
+  pushDevice: "pdv",
   apiKey: "key",
   savedApiKey: "sak",
   webhookRequest: "whr",

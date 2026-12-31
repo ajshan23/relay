@@ -69,6 +69,9 @@ import { createChatStateCheck } from "./maintenance/chat-state";
 import { createRequeue, redisMemory } from "./maintenance/requeue";
 import { createSystemHealth } from "./maintenance/system-health";
 import { createWebhookCopySweep } from "./maintenance/webhook-copies";
+import { createExpoPush } from "./push/expo";
+import { createTellPhones, type PushJob } from "./push/news";
+import { createPushProcessor } from "./push/send";
 
 const config = env();
 /** A timer that couldn't be set up: whatever it does won't happen until the next start. */
@@ -96,6 +99,21 @@ const emails = new Worker<EmailJob>(
 watchJobs(emails, { area: "account emails", about: (d: EmailJob) => ({ ids: { emailId: d.logId } }) });
 emails.on("ready", () => console.log(`emails worker ready (provider: ${emailProvider.name})`));
 
+/* Notifications on the team's phones: who hears about a chat, and how (push/send.ts). */
+const pushQueue = new Queue<PushJob>(queues.push, { connection });
+const tellPhones = createTellPhones(pushQueue);
+const push = new Worker<PushJob>(
+  queues.push,
+  createPushProcessor({
+    db: background,
+    redis: connection,
+    expo: createExpoPush({ url: config.EXPO_PUSH_URL, accessToken: config.EXPO_ACCESS_TOKEN }),
+    queue: pushQueue,
+  }),
+  { connection, concurrency: 10 },
+);
+watchJobs(push, { area: "phone notifications" });
+
 /* Automations run on Kairos (Postgres only): durable steps, waits for replies, delays. */
 const automationOutbox = new Queue(queues.outbox, { connection });
 const automationSignals = new Queue(queues.signals, { connection });
@@ -113,6 +131,7 @@ const automations = createAutomations({
   listenUrl: config.KAIROS_LISTEN_URL,
   signals: automationSignals,
   linkBase: config.WEB_URL,
+  tellPhones,
   apiCalls: config.CHANNEL_SECRET_KEY
     ? {
         secretKey: config.CHANNEL_SECRET_KEY,
@@ -277,6 +296,7 @@ const webhooks = new Worker<WebhookJob>(
     onInbound: automations.onInbound,
     inboundCall: automations.inboundCall,
     afterInbound: automations.kairos.nudge,
+    tellPhones,
   }),
   {
     connection,
@@ -706,6 +726,8 @@ async function shutdown() {
     automationOutbox.close(),
     automationSignals.close(),
     emails.close(),
+    push.close(),
+    pushQueue.close(),
     webhooks.close(),
     outbox.close(),
     outboxBulk.close(),
