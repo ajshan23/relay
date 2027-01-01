@@ -342,19 +342,6 @@ export function useChangeChat(id: string) {
   });
 }
 
-export type QuickReply = { id: string; shortcut: string; title: string; body: string };
-
-/** Saved answers for this branch and the whole business. */
-export function useQuickReplies(branch: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ["quick-replies", branch],
-    queryFn: async () =>
-      (await api<{ quickReplies: QuickReply[] }>(`/quick-replies${query({ branch })}`)).quickReplies,
-    enabled: enabled && !!branch,
-    staleTime: 60_000,
-  });
-}
-
 /** Sends a failed message again. `confirm`: it may have arrived the first time, and they said yes anyway. */
 export function useRetry(id: string) {
   const qc = useQueryClient();

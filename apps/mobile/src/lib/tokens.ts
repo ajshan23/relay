@@ -2,7 +2,9 @@
 export type Token = { mark: "/" | "@"; query: string; start: number };
 
 export function tokenAt(text: string, mark: Token["mark"]): Token | null {
-  const m = text.match(mark === "/" ? /(^|\s)\/([\p{L}\p{N}_-]*)$/u : /(^|\s)@([\p{L}\p{N}_.-]*)$/u);
+  const m = text.match(
+    mark === "/" ? /(^|\s)\/([\p{L}\p{M}\p{N}_-]*)$/u : /(^|\s)@([\p{L}\p{M}\p{N}_.-]*)$/u,
+  );
   if (!m) return null;
   const query = m[2] ?? "";
   return { mark, query: query.toLowerCase(), start: text.length - query.length - 1 };

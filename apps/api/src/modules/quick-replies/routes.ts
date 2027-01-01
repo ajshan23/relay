@@ -29,7 +29,7 @@ const shortcut = z
       .string()
       .min(1, "Give it a shortcut")
       .max(30)
-      .regex(/^[\p{L}\p{N}_-]+$/u, "Shortcuts use letters, numbers, - and _ only (no spaces)"),
+      .regex(/^[\p{L}\p{M}\p{N}_-]+$/u, "Shortcuts use letters, numbers, - and _ only (no spaces)"),
   );
 const body = z.object({
   shortcut,

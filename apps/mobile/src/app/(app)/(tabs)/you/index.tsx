@@ -152,6 +152,11 @@ export default function You() {
             onPress={() => router.push("/starred")}
             end={<ChevronRight size={18} color={colors.mutedForeground} />}
           />
+          <Row
+            title="Quick replies"
+            onPress={() => router.push("/quick-replies")}
+            end={<ChevronRight size={18} color={colors.mutedForeground} />}
+          />
         </Rows>
 
         <Rows title="This phone">

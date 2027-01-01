@@ -29,18 +29,11 @@ import { errorText } from "@/lib/api";
 import { useCalls } from "@/lib/calls";
 import { draftOf, keepDraft } from "@/lib/drafts";
 import { NotAllowed, type Picked, pickDocument, pickPhotos, takePhoto, uploadFile } from "@/lib/files";
-import {
-  type Draft,
-  useAddNote,
-  useAssignees,
-  useDraft,
-  useQuickReplies,
-  useSend,
-  useTypingSignal,
-} from "@/lib/inbox";
+import { type Draft, useAddNote, useAssignees, useDraft, useSend, useTypingSignal } from "@/lib/inbox";
 import { useBranch, useMe } from "@/lib/me";
 import { canSendTemplate, quoteWords, replyLock } from "@/lib/message-words";
 import { type Later, usePlan } from "@/lib/planned";
+import { useQuickReplies } from "@/lib/quick-replies";
 import { fonts, radius, useColors } from "@/lib/theme";
 import { tokenAt, withMentions } from "@/lib/tokens";
 import { type Attached, AttachmentTray, useAttachments } from "./attachments";
@@ -148,6 +141,9 @@ export function Composer({
     !email &&
     d.conversation.kind === "direct" &&
     !!branches.find((b) => b.id === d.branch?.id)?.permissions.includes("catalogue.view");
+  const canManageQuick = !!branches
+    .find((b) => b.id === d.branch?.id)
+    ?.permissions.includes("quick_replies.manage");
   const canRecord = !email && can("audio") && !!caps?.media.audio.mimeTypes.includes("audio/ogg");
 
   const limit = caps?.maxTextLength ?? 4096;
@@ -537,25 +533,38 @@ export function Composer({
         onClose={() => setMenu("closed")}
       >
         {page === "quick" ? (
-          (quick.data ?? []).length ? (
-            quick.data?.map((q) => (
+          <>
+            {(quick.data ?? []).length ? (
+              quick.data?.map((q) => (
+                <Choice
+                  key={q.id}
+                  icon={MessageSquareText}
+                  title={q.title}
+                  detail={q.body}
+                  onPress={() => {
+                    setMenu("closed");
+                    const kept = text.trim() ? `${text.trimEnd()} ` : "";
+                    change(kept + fillQuickReply(q.body, values));
+                  }}
+                />
+              ))
+            ) : (
+              <Text color="mutedForeground" style={{ paddingHorizontal: 20, paddingVertical: 14 }}>
+                No quick replies yet.
+              </Text>
+            )}
+            {canManageQuick ? (
               <Choice
-                key={q.id}
-                icon={MessageSquareText}
-                title={q.title}
-                detail={q.body}
+                icon={Plus}
+                title="New quick reply"
                 onPress={() => {
                   setMenu("closed");
-                  const kept = text.trim() ? `${text.trimEnd()} ` : "";
-                  change(kept + fillQuickReply(q.body, values));
+                  // The sheet has to be gone before another screen comes up.
+                  setTimeout(() => router.push("/quick-reply"), Platform.OS === "ios" ? 450 : 50);
                 }}
               />
-            ))
-          ) : (
-            <Text color="mutedForeground" style={{ paddingHorizontal: 20, paddingVertical: 14 }}>
-              No quick replies yet. Your team makes them on the Relay website, in Settings.
-            </Text>
-          )
+            ) : null}
+          </>
         ) : (
           <>
             {can("image") ? (

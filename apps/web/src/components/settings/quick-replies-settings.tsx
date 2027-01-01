@@ -29,7 +29,7 @@ const schema = z.object({
     .trim()
     .min(1, "Give it a shortcut")
     .max(30, "Keep it under 30 characters")
-    .regex(/^\/?[\p{L}\p{N}_-]+$/u, "Letters, numbers, - and _ only, no spaces"),
+    .regex(/^\/?[\p{L}\p{M}\p{N}_-]+$/u, "Letters, numbers, - and _ only, no spaces"),
   title: z.string().trim().min(1, "Give it a title").max(80),
   body: z.string().trim().min(1, "Write the reply").max(4096),
   scope: z.enum(["business", "branch"]),
