@@ -37,15 +37,13 @@ async function person(name: string, organizationId: string, viewerRole?: string)
   const { user } = await auth.api.signUpEmail({ body: { email, password, name } });
   users.push(user.id);
   await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, user.id));
-  await db
-    .insert(schema.member)
-    .values({
-      id: newId("member"),
-      organizationId,
-      userId: user.id,
-      role: viewerRole ? "member" : "owner",
-      createdAt: new Date(),
-    });
+  await db.insert(schema.member).values({
+    id: newId("member"),
+    organizationId,
+    userId: user.id,
+    role: viewerRole ? "member" : "owner",
+    createdAt: new Date(),
+  });
   if (viewerRole)
     await db.insert(schema.memberGrant).values({
       id: newId("memberGrant"),
