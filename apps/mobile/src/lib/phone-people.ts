@@ -14,7 +14,18 @@ export type PhoneEntry = {
 };
 
 /** Somebody who can be added. */
-export type Person = { id: string; name: string | null; phone: string | null; email: string | null };
+export type Person = {
+  id: string;
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+  /** In Relay already, by one of their numbers or their email address. */
+  there: boolean;
+};
+
+/** The numbers and addresses of a branch's contacts. */
+export type Known = { phones: ReadonlySet<string>; emails: ReadonlySet<string> };
+const nobody: Known = { phones: new Set(), emails: new Set() };
 
 const withCode = (number: string) => /^[(\s]*(\+|00)/.test(number);
 const isMobile = (label?: string | null) => /mobile|cell|iphone|whats/i.test(label ?? "");
@@ -26,28 +37,32 @@ export const needsCountry = (entries: PhoneEntry[]) =>
 
 /**
  * The people who can be added, by name, and how many can't: nobody can be written to without a number or an
- * email address. The mobile number goes before others. Two entries with one number are one person.
+ * email address. The number Relay knows goes before others, then the mobile one. Two entries with one number
+ * are one person.
  */
-export function toPeople(entries: PhoneEntry[], country: string | null) {
+export function toPeople(entries: PhoneEntry[], country: string | null, known: Known = nobody) {
   const people: Person[] = [];
   const seen = new Set<string>();
   let without = 0;
   for (const e of entries) {
-    const phone =
-      [...e.phones]
-        .sort((a, b) => Number(isMobile(b.label)) - Number(isMobile(a.label)))
-        .map((p) => readPhone(p.number, country))
-        .find(Boolean) ?? null;
-    const email =
-      e.emails
-        .map((x) => x.trim().toLowerCase())
-        .filter(isEmail)
-        .at(0) ?? null;
+    const phones = [...e.phones]
+      .sort((a, b) => Number(isMobile(b.label)) - Number(isMobile(a.label)))
+      .map((p) => readPhone(p.number, country))
+      .filter((p): p is string => !!p);
+    const emails = e.emails.map((x) => x.trim().toLowerCase()).filter(isEmail);
+    const phone = phones.find((p) => known.phones.has(p)) ?? phones[0] ?? null;
+    const email = emails.find((x) => known.emails.has(x)) ?? emails[0] ?? null;
     const key = phone ?? email;
     if (!key) without++;
     else if (!seen.has(key)) {
       seen.add(key);
-      people.push({ id: e.id, name: e.name.replace(/\s+/g, " ").trim().slice(0, 120) || null, phone, email });
+      people.push({
+        id: e.id,
+        name: e.name.replace(/\s+/g, " ").trim().slice(0, 120) || null,
+        phone,
+        email,
+        there: (!!phone && known.phones.has(phone)) || (!!email && known.emails.has(email)),
+      });
     }
   }
   people.sort((a, b) =>
@@ -77,7 +92,7 @@ export function homeCountry(businessPhone: string | null, entries: PhoneEntry[],
  * The same list as a spreadsheet, for the import the website has too. Every value is marked as text: a
  * spreadsheet would read somebody saved as "March 3" as a date, and "=1+1" as a sum.
  */
-export function toSheet(people: Person[]): string {
+export function toSheet(people: Pick<Person, "name" | "phone" | "email">[]): string {
   const cell = (v: string | null) => {
     if (!v) return "";
     const text = `="${v.replace(/"/g, '""')}"`;

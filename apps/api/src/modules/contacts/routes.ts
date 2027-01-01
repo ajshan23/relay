@@ -7,7 +7,7 @@ import {
   fieldKey,
   optionColours,
 } from "@relay/core/contacts";
-import { and, asc, desc, eq, inArray, isNull, or, schema, sql } from "@relay/db";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, schema, sql } from "@relay/db";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../context";
@@ -39,6 +39,8 @@ const PAGE_SIZE_MAX = 100;
 const EXPORT_MAX = 50_000;
 /** Finished exports can be downloaded for a day. */
 const EXPORT_KEEP_S = 24 * 60 * 60;
+/** The newest this many are marked on a phone; an older one is still never added twice. */
+const KNOWN_MAX = 50_000;
 /** Totals are exact up to here; past it the table says "10,000+" instead of counting every row. */
 const COUNT_CAP = 10_000;
 /** Typed field indexes are only made for businesses with at least this many contacts... */
@@ -494,6 +496,33 @@ export function contactRoutes(ctx: AppContext) {
       canDelete: canIn(c2, "contacts.delete"),
       canImport: canIn(c2, "contacts.import"),
       canExport: canIn(c2, "contacts.export"),
+    });
+  });
+
+  // Who is here already, for the phone app to mark among the phone's own contacts. The phone gets our numbers
+  // and compares them itself, so the contacts somebody doesn't pick never come to us.
+  app.get("/known", async (c2) => {
+    if (!canIn(c2, "contacts.import")) return fail(c2, 403, "forbidden");
+    const access = c2.var.access;
+    const i = schema.contactIdentity;
+    const [people, channels] = await Promise.all([
+      ctx.db
+        .select({ phone: c.phone, email: c.email })
+        .from(c)
+        .where(and(eq(c.organizationId, access.orgId), eq(c.branchId, c2.var.branchId)))
+        .orderBy(desc(c.createdAt))
+        .limit(KNOWN_MAX),
+      ctx.db
+        .select({ phone: i.phone })
+        .from(i)
+        .where(and(eq(i.organizationId, access.orgId), eq(i.branchId, c2.var.branchId), isNotNull(i.phone)))
+        .orderBy(desc(i.createdAt))
+        .limit(KNOWN_MAX),
+    ]);
+    const some = (values: (string | null)[]) => [...new Set(values.filter((v): v is string => !!v))];
+    return c2.json({
+      phones: some([...people, ...channels].map((x) => x.phone)),
+      emails: some(people.map((x) => x.email)),
     });
   });
 

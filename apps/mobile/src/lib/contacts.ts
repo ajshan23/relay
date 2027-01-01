@@ -14,7 +14,7 @@ import { useState } from "react";
 import { api, Unreachable } from "./api";
 import { uploadSheet } from "./files";
 import { keys as inbox, query } from "./inbox";
-import { type Person, toSheet } from "./phone-people";
+import { type Known, type Person, toSheet } from "./phone-people";
 
 /*
  * A branch's contacts, as on the website (apps/web/src/components/contacts). They belong to one branch, so every
@@ -80,6 +80,7 @@ const keys = {
   list: (branch: string, q: string, tag: string | null) => ["contacts", branch, "list", q, tag] as const,
   meta: (branch: string) => ["contacts", branch, "meta"] as const,
   one: (branch: string, id: string) => ["contacts", branch, "one", id] as const,
+  known: (branch: string) => ["contacts", branch, "known"] as const,
 };
 
 /** What to call somebody: their name, the one they gave themselves, or how to reach them. */
@@ -215,6 +216,24 @@ export function useBusinessPhone(branch: string) {
 }
 
 /* ------------------------------------------------------------------------------------------ import */
+
+/**
+ * The numbers and addresses Relay has in this branch, to mark them among the phone's contacts. Null when it
+ * can't say: an answer too, or the screen would start over each time it's asked again.
+ */
+export function useKnown(branch: string) {
+  return useQuery({
+    queryKey: keys.known(branch),
+    queryFn: () =>
+      api<{ phones: string[]; emails: string[] }>(`/contacts/known${query({ branch })}`).then(
+        (r): Known => ({ phones: new Set(r.phones), emails: new Set(r.emails) }),
+        () => null,
+      ),
+    enabled: !!branch,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
 
 type Import = {
   id: string;

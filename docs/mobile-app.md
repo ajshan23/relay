@@ -85,7 +85,8 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   the customer's picture opens their page.
 - **Importing from the phone** (`import-contacts.tsx`, `lib/phone-contacts.ts`, `lib/phone-people.ts`) reads the phone's
   contacts on the phone and sends only who is picked, as a spreadsheet through the import the website has. That one
-  matches by number, so nobody is there twice. Numbers without a country code are read as the country of the branch's
+  matches by number, so nobody is there twice. Who is in Relay already is in a list of their own: the phone gets the
+  branch's numbers (`GET /api/contacts/known`) and compares them itself. Numbers without a country code are read as the country of the branch's
   own number, which can be changed. The app never writes to the phone's contacts, and doesn't keep them.
 - **Forwarding** (`app/(app)/forward.tsx`, `lib/forward.ts`) sends a message on to up to five chats. Its files aren't
   loaded to the phone: `POST /api/uploads/copy` makes them ready for the other chat, and checks that it takes them

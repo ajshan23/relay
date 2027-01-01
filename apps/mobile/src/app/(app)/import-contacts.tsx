@@ -12,21 +12,29 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Switch,
   View,
 } from "react-native";
 import { Avatar } from "@/components/avatar";
 import { Button } from "@/components/button";
+import { Chip } from "@/components/chip";
 import { ModalScreen } from "@/components/modal-screen";
 import { Row } from "@/components/rows";
 import { SearchBox } from "@/components/search-box";
 import { Sheet } from "@/components/sheet";
 import { Text } from "@/components/text";
 import { ApiError, errorText, Unreachable } from "@/lib/api";
-import { useBusinessPhone, useImportPeople } from "@/lib/contacts";
+import { useBusinessPhone, useImportPeople, useKnown } from "@/lib/contacts";
 import { useBranch } from "@/lib/me";
 import { askContacts, contactsAccess, readContacts, shareMoreContacts } from "@/lib/phone-contacts";
-import { countryName, flagOf, homeCountry, needsCountry, type Person, toPeople } from "@/lib/phone-people";
+import {
+  countryName,
+  flagOf,
+  homeCountry,
+  type Known,
+  needsCountry,
+  type Person,
+  toPeople,
+} from "@/lib/phone-people";
 import { useColors } from "@/lib/theme";
 
 const close = () => (router.canGoBack() ? router.back() : router.replace("/contacts"));
@@ -47,6 +55,8 @@ export default function ImportContacts() {
     gcTime: 0,
     staleTime: Number.POSITIVE_INFINITY,
   });
+  // When Relay can't say who is there, everybody is offered; it still adds nobody twice.
+  const known = useKnown(branch);
   const again = () => Promise.all([access.refetch(), ...(may ? [entries.refetch()] : [])]);
   // It can be allowed in the phone's settings while Relay waits in the background.
   // biome-ignore lint/correctness/useExhaustiveDependencies: asks whatever is current when it comes back
@@ -75,7 +85,7 @@ export default function ImportContacts() {
         )}
       </Message>
     );
-  if (!entries.data)
+  if (!entries.data || known.isPending)
     return (
       <ModalScreen title="Import from this phone" detail={place}>
         {entries.error || access.error ? (
@@ -93,6 +103,7 @@ export default function ImportContacts() {
       branch={branch}
       place={place}
       entries={entries.data}
+      known={known.data ?? undefined}
       onMore={
         access.data === "some" ? () => void shareMoreContacts().then(() => entries.refetch()) : undefined
       }
@@ -104,11 +115,13 @@ function Picker({
   branch,
   place,
   entries,
+  known,
   onMore,
 }: {
   branch: string;
   place?: string;
   entries: Awaited<ReturnType<typeof readContacts>>;
+  known: Known | undefined;
   /** The phone shared only some of its contacts: share others. */
   onMore?: () => void;
 }) {
@@ -120,27 +133,30 @@ function Picker({
   );
   const [chosen, setChosen] = useState<string | null>(null);
   const country = chosen ?? guess;
-  const { people, without } = useMemo(() => toPeople(entries, country), [entries, country]);
+  const { people, without } = useMemo(() => toPeople(entries, country, known), [entries, country, known]);
   const short = useMemo(() => needsCountry(entries), [entries]);
   const [typed, setTyped] = useState("");
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [rename, setRename] = useState(false);
+  /** Which list is on screen: who is new, or who is in Relay already. */
+  const [there, setThere] = useState(false);
   const [asking, setAsking] = useState(false);
   const { run, part } = useImportPeople(branch);
 
+  const both = people.some((p) => p.there);
+  const list = people.filter((p) => p.there === (both && there));
   const q = typed.trim().toLowerCase();
   const digits = q.replace(/\D/g, "");
   const shown = q
-    ? people.filter(
+    ? list.filter(
         (p) =>
           p.name?.toLowerCase().includes(q) ||
           p.email?.includes(q) ||
           (digits.length >= 3 && p.phone?.includes(digits)),
       )
-    : people;
+    : list;
   const all = shown.length > 0 && shown.every((p) => picked.has(p.id));
   // Another country can make a number unreadable, and its person go.
-  const going = people.filter((p) => picked.has(p.id));
+  const going = list.filter((p) => picked.has(p.id));
 
   const pick = (ids: string[], on: boolean) => {
     if (Platform.OS !== "web") void Haptics.selectionAsync();
@@ -167,9 +183,11 @@ function Picker({
         title={
           added
             ? many(added, "person added", "people added")
-            : r.status === "done"
-              ? "They were all there already"
-              : "Not everybody was added"
+            : r.updated
+              ? many(r.updated, "name changed", "names changed")
+              : r.status === "done"
+                ? "They were all there already"
+                : "Not everybody was added"
         }
         words={[
           r.skipped ? `${many(r.skipped, "was", "were")} in Relay already and stayed as they are.` : null,
@@ -187,6 +205,7 @@ function Picker({
           kind="plain"
           onPress={() => {
             setPicked(new Set());
+            setThere(false);
             run.reset();
           }}
         />
@@ -210,39 +229,42 @@ function Picker({
               {error}
             </Text>
           ) : null}
-          {going.length && !run.isPending ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <Text size="small" color="mutedForeground" style={{ flex: 1 }}>
-                Use the phone's names for people who are in Relay already
-              </Text>
-              <Switch
-                value={rename}
-                onValueChange={setRename}
-                accessibilityLabel="Use the phone's names for people who are in Relay already"
-                trackColor={{ true: colors.primary, false: colors.input }}
-                {...(Platform.OS === "ios" ? {} : { thumbColor: "#ffffff", activeThumbColor: "#ffffff" })}
-              />
-            </View>
-          ) : null}
           <Button
             label={
               run.isPending
                 ? part
-                  ? `Adding… ${Math.round(part * 100)}%`
-                  : "Adding…"
-                : going.length
-                  ? `Add ${many(going.length, "person", "people")}`
-                  : "Pick who to add"
+                  ? `Working… ${Math.round(part * 100)}%`
+                  : "Working…"
+                : there
+                  ? going.length
+                    ? `Use the phone's name for ${going.length.toLocaleString()}`
+                    : "Pick whose name to change"
+                  : going.length
+                    ? `Add ${many(going.length, "person", "people")}`
+                    : "Pick who to add"
             }
             disabled={!going.length}
             loading={run.isPending}
-            onPress={() => run.mutate({ people: going, rename })}
+            onPress={() => run.mutate({ people: going, rename: there })}
           />
         </View>
       }
     >
       <View pointerEvents={run.isPending ? "none" : "auto"} style={{ flex: 1 }}>
         <View style={{ gap: 10, paddingHorizontal: 18, paddingBottom: 4 }}>
+          {both ? (
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {[false, true].map((x) => (
+                <Chip
+                  key={String(x)}
+                  label={x ? "In Relay" : "New"}
+                  count={people.filter((p) => p.there === x).length}
+                  selected={x === there}
+                  onPress={() => setThere(x)}
+                />
+              ))}
+            </View>
+          ) : null}
           <SearchBox placeholder="Name or number" value={typed} onChangeText={setTyped} />
           <View
             style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}
@@ -280,6 +302,11 @@ function Picker({
               </Pressable>
             ) : null}
           </View>
+          {both && there ? (
+            <Text size="small" color="mutedForeground">
+              They stay as they are. Pick somebody only to use this phone's name for them in Relay.
+            </Text>
+          ) : null}
           {onMore ? (
             <Pressable accessibilityRole="button" hitSlop={6} onPress={onMore}>
               <Text size="small" color="mutedForeground">
@@ -307,11 +334,15 @@ function Picker({
           )}
           ListEmptyComponent={
             <Text align="center" color="mutedForeground" style={{ padding: 30 }}>
-              {q ? `Nobody found for “${typed.trim()}”.` : "There's nobody with a number or an email here."}
+              {q
+                ? `Nobody found for “${typed.trim()}”.`
+                : both
+                  ? "Nobody new: everyone on this phone is in Relay already."
+                  : "There's nobody with a number or an email here."}
             </Text>
           }
           ListFooterComponent={
-            !q && without && people.length ? (
+            !q && !there && without && list.length ? (
               <Text size="caption" align="center" color="mutedForeground" style={{ padding: 20 }}>
                 {many(without, "contact has", "contacts have")} no number Relay can use.
               </Text>

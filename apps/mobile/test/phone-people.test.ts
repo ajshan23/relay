@@ -68,6 +68,30 @@ describe("people from the phone", () => {
     assert.equal(homeCountry(null, [], "en"), null);
   });
 
+  it("are marked when Relay has them, by any of their numbers or their address", () => {
+    const known = { phones: new Set(["914842356789"]), emails: new Set(["binu@example.com"]) };
+    const { people } = toPeople(
+      [
+        entry("Dr Anil", [
+          ["mobile", "98460 11223"],
+          ["work", "0484 235 6789"],
+        ]),
+        entry("Binu", ["98460 11225"], ["old@example.com", "Binu@Example.com"]),
+        entry("Zara", ["98460 11224"]),
+      ],
+      "IN",
+      known,
+    );
+    assert.deepEqual(
+      people.map((p) => [p.name, p.there, p.phone, p.email]),
+      [
+        ["Binu", true, "919846011225", "binu@example.com"],
+        ["Dr Anil", true, "914842356789", null],
+        ["Zara", false, "919846011224", null],
+      ],
+    );
+  });
+
   it("only need a country when a number comes without one", () => {
     assert.equal(needsCountry([entry("A", ["+91 98460 11223"]), entry("B", [])]), false);
     assert.equal(needsCountry([entry("A", ["98460 11223"])]), true);
