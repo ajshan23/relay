@@ -92,7 +92,13 @@ export function Composer({
   const files = useAttachments(id);
   const [text, setText] = useState(() => draftOf(id));
   const [note, setNote] = useState(false);
-  const [menu, setMenu] = useState<"closed" | "open" | "quick">("closed");
+  const [menu, setMenu] = useState<"closed" | "add" | "quick">("closed");
+  /** What the sheet shows. It stays while the sheet slides away. */
+  const [page, setPage] = useState<"add" | "quick">("add");
+  const openMenu = (next: "add" | "quick") => {
+    setPage(next);
+    setMenu(next);
+  };
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -313,7 +319,7 @@ export function Composer({
           ) : (
             <>
               {note ? null : (
-                <RoundButton label="Add to your reply" icon={Plus} onPress={() => setMenu("open")} />
+                <RoundButton label="Add to your reply" icon={Plus} onPress={() => openMenu("add")} />
               )}
               <TextInput
                 ref={input}
@@ -359,11 +365,11 @@ export function Composer({
       </Glass>
 
       <Sheet
-        title={menu === "quick" ? "Quick replies" : "Add"}
+        title={page === "quick" ? "Quick replies" : "Add"}
         open={menu !== "closed"}
         onClose={() => setMenu("closed")}
       >
-        {menu === "quick" ? (
+        {page === "quick" ? (
           (quick.data ?? []).length ? (
             quick.data?.map((q) => (
               <Choice
@@ -400,7 +406,7 @@ export function Composer({
                 onPress={() => pick(() => pickDocument(caps?.media.document.mimeTypes ?? []))}
               />
             ) : null}
-            <Choice icon={MessageSquareText} title="Quick reply" onPress={() => setMenu("quick")} />
+            <Choice icon={MessageSquareText} title="Quick reply" onPress={() => openMenu("quick")} />
             {d.canNote ? (
               <Choice
                 icon={StickyNote}

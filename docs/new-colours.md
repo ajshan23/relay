@@ -32,9 +32,3 @@ To see them on the real screens (owner only): https://claude.ai/artifact/6ixnumy
   `brand-backdrop.tsx`, `legal-page.tsx`, `sections.tsx` and `pricing.tsx`
 
 Change everything on the same day.
-
-## Small things still to fix in the phone app
-
-- The chat list shows "Voice message: voice-note.ogg" after sending one; it should say "Voice message".
-- After choosing a quick reply, the + menu shows for a moment while the sheet closes.
-- The first chat opened shows white for about 0.3 seconds in the browser. Check on a real phone.

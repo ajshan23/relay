@@ -53,8 +53,11 @@ export function previewText(content: Record<string, unknown>): string | null {
       return str(content.body);
     case "call":
       return callLabel(content);
-    default:
-      return media ? (str(media.caption) ?? str(media.fileName)) : str(content.caption);
+    default: {
+      if (!media) return str(content.caption);
+      // A voice message's file name ("voice-note.ogg") is ours, not something a person wrote.
+      return str(media.caption) ?? (content.voice === true ? null : str(media.fileName));
+    }
   }
 }
 
