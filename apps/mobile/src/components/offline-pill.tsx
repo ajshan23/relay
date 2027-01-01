@@ -5,10 +5,14 @@ import { useOffline } from "@/lib/live";
 import { radius, useColors } from "@/lib/theme";
 import { Text } from "./text";
 
-/** Says so when what's on screen may be old. Nothing while connected. */
-export function OfflinePill() {
+/**
+ * Says so when what's on screen may be old. `behind`: there's a connection, but asking for what's new failed.
+ * Nothing while all is well.
+ */
+export function OfflinePill({ behind = false }: { behind?: boolean }) {
   const colors = useColors();
-  if (!useOffline()) return null;
+  const offline = useOffline();
+  if (!offline && !behind) return null;
   return (
     <Animated.View entering={FadeIn} exiting={FadeOut} style={{ alignItems: "center" }}>
       <View
@@ -25,7 +29,7 @@ export function OfflinePill() {
       >
         <CloudOff size={14} color={colors.warning} />
         <Text size="caption" weight="medium" color="warning">
-          No connection. Trying again…
+          {offline ? "No connection. Trying again…" : "Couldn't load what's new"}
         </Text>
       </View>
     </Animated.View>

@@ -129,6 +129,7 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   Today has. With Relay closed a message's notification carries how many wait in its branch and wakes the app for a moment
   (`lib/widget-task.ts`, loaded first in `index.ts`). The iPhone may skip some of these; opening Relay sets it right. The
   widget's function runs by itself, without this app's code: `test/widget.test.ts` packs and runs it the same way.
+  Android's half of `expo-widgets` is left out (`expo.autolinking` in `package.json`): it would ask for more permissions.
 - **Without a signal** (`lib/offline.ts`, `kept-chats.ts`, `kept.ts`) the lists, Today and the newest thirty chats are there, with
   the last fifty messages each. The newest fifteen are loaded without opening them. They're in one file, encrypted with a
   key in the phone's safe, not in any backup, and gone after signing out.

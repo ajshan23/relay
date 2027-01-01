@@ -74,7 +74,7 @@ export default function Today() {
             {greeting(user?.name, now.getHours())} ·{" "}
             {now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}
           </Text>
-          <OfflinePill />
+          <OfflinePill behind={today.isRefetchError} />
           <PushPrompt />
         </View>
 

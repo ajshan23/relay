@@ -40,3 +40,12 @@ export const toTranslate = (messages: Message[], to: string, tried: ReadonlySet<
     )
     .slice(-most)
     .map((m) => m.id);
+
+/** What was translated, but is missing in a chat again: an older answer that was still on its way replaced it. */
+export const lost = (messages: Message[], to: string, got: ReadonlyMap<string, Kept>): Record<string, Kept> =>
+  Object.fromEntries(
+    messages.flatMap((m) => {
+      const one = keptIn(m, to) ? undefined : got.get(`${to}:${m.id}`);
+      return one ? [[m.id, one]] : [];
+    }),
+  );

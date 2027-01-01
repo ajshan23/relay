@@ -7,7 +7,7 @@ import { ChatList } from "@/components/chat-list";
 import { Chip } from "@/components/chip";
 import { ListMenu } from "@/components/list-menu";
 import { OfflinePill } from "@/components/offline-pill";
-import { useCounts } from "@/lib/inbox";
+import { useChats, useCounts } from "@/lib/inbox";
 import { useBranch } from "@/lib/me";
 
 /** The website's views in the order a phone needs them, with what an empty one says. */
@@ -41,6 +41,8 @@ export default function Chats() {
     if (x !== undefined) row.current?.scrollTo({ x: Math.max(0, x - 18), animated: false });
   }, [asked, at]);
   const counts = useCounts(branch?.id ?? "");
+  // The same one the list below shows.
+  const list = useChats({ branch: branch?.id ?? "", view, q: "" });
   return (
     <>
       <Stack.Screen options={{ title: "Chats" }} />
@@ -94,7 +96,7 @@ export default function Chats() {
                 </View>
               ))}
             </ScrollView>
-            <OfflinePill />
+            <OfflinePill behind={list.isRefetchError} />
           </View>
         }
       />

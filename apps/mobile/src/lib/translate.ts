@@ -8,7 +8,7 @@ import { api, errorText } from "./api";
 import { type Chat, setTranslations } from "./chat-cache";
 import { keys } from "./inbox";
 import { storage, TRANSLATE_KEY } from "./storage";
-import { type Kept, keepChat, readChoice, toTranslate } from "./translate-rules";
+import { type Kept, keepChat, lost, readChoice, toTranslate } from "./translate-rules";
 
 /*
  * Reading a chat in another language. A chat that's being translated shows every customer's message in this person's
@@ -59,6 +59,7 @@ export function useTranslations(id: string, messages: Message[]) {
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   /** Asked for by itself already, so a failure isn't tried for ever. */
   const tried = useRef(new Set<string>());
+  const got = useRef(new Map<string, Kept>());
 
   const fetch = async (ids: string[]) => {
     setBusy((was) => new Set([...was, ...ids]));
@@ -67,12 +68,19 @@ export function useTranslations(id: string, messages: Message[]) {
         method: "POST",
         json: { messageIds: ids, to },
       });
+      for (const [x, one] of Object.entries(r.translations)) got.current.set(`${to}:${x}`, one);
       qc.setQueryData<Chat>(keys.messages(id), (c) => c && setTranslations(c, to, r.translations));
       return r.translations;
     } finally {
       setBusy((was) => new Set([...was].filter((x) => !ids.includes(x))));
     }
   };
+
+  useEffect(() => {
+    const back = lost(messages, to, got.current);
+    if (Object.keys(back).length)
+      qc.setQueryData<Chat>(keys.messages(id), (c) => c && setTranslations(c, to, back));
+  }, [qc, id, messages, to]);
 
   /** It went wrong once: not again and again with every message. Turning it off and on tries again. */
   const [stopped, setStopped] = useState(false);

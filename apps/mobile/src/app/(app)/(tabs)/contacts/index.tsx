@@ -38,7 +38,8 @@ export default function Contacts() {
 
   const rows = useMemo(() => {
     const seen = new Set<string>();
-    const all = (contacts.data?.pages ?? [])
+    // A right that was taken away: what was loaded before goes too.
+    const all = ((allowed && contacts.data?.pages) || [])
       .flatMap((p) => p.contacts)
       .filter((c) => !seen.has(c.id) && seen.add(c.id));
     let before = "";
@@ -49,7 +50,7 @@ export default function Contacts() {
       before = now;
       return { c, letter };
     });
-  }, [contacts.data]);
+  }, [contacts.data, allowed]);
   const open = useCallback(
     (contact: string) => router.push({ pathname: "/contact/[id]", params: { id: contact, branch: id } }),
     [id],

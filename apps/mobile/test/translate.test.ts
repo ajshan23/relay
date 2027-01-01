@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Message } from "@relay/core/inbox-types";
 import { languageOf } from "@relay/core/languages";
-import { keepChat, readChoice, toTranslate } from "../src/lib/translate-rules";
+import { keepChat, lost, readChoice, toTranslate } from "../src/lib/translate-rules";
 
 const m = (id: string, over: Partial<Message> = {}) =>
   ({
@@ -45,4 +45,16 @@ it("starts with the phone's language when it's one of ours", () => {
   assert.equal(languageOf("ml-IN"), "ml");
   assert.equal(languageOf("en-US"), "en");
   assert.equal(languageOf("sv-SE"), "en");
+});
+
+it("puts back what an older answer wiped out, and nothing else", () => {
+  const bare = (id: string, translations?: object) =>
+    ({ id, content: { translations } }) as unknown as Message;
+  const one = { text: "Hello", language: "ml" };
+  const got = new Map([
+    ["en:a", one],
+    ["en:b", one],
+    ["hi:c", one],
+  ]);
+  assert.deepEqual(lost([bare("a"), bare("b", { en: one }), bare("c"), bare("d")], "en", got), { a: one });
 });

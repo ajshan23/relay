@@ -58,9 +58,13 @@ export function useKeptInbox(qc: QueryClient, user: string | undefined): boolean
     for (const key of [["me"], ["inbox"]]) qc.setQueryDefaults(key, { gcTime: MEMORY_MS });
     void readKept().then((kept) => {
       if (!here) return;
-      // What came from Relay meanwhile is newer.
-      for (const e of usable(kept, user, Date.now()) ?? [])
-        if (qc.getQueryData(e.key) === undefined) qc.setQueryData(e.key, e.data, { updatedAt: e.at });
+      for (const e of usable(kept, user, Date.now()) ?? []) {
+        // What came from Relay meanwhile is newer.
+        if (qc.getQueryData(e.key) !== undefined) continue;
+        qc.setQueryData(e.key, e.data, { updatedAt: e.at });
+        // However short Relay was closed, it missed what happened: this is shown, and asked for again.
+        void qc.invalidateQueries({ queryKey: e.key, exact: true, refetchType: "none" });
+      }
       setReady(user);
       stop = keepUp(qc, user);
     });

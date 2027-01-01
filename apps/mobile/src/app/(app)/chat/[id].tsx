@@ -291,7 +291,7 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
             {d?.conversation.kind === "direct" && !finding ? (
               <HandlerBar id={id} branch={d.branch?.id ?? ""} />
             ) : null}
-            <OfflinePill />
+            <OfflinePill behind={messages.isRefetchError} />
           </View>
 
           <EdgeFade edge="bottom" size={bottom + 12} color={canvas[1]} />
