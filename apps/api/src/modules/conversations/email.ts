@@ -20,6 +20,8 @@ export const emailBody = z
     bcc: z.array(z.string().trim().max(254)).max(20).optional(),
     /** Files uploaded first through POST /api/uploads. */
     uploadIds: z.array(z.string()).max(10).optional(),
+    /** Sent on from another chat (marked for the team only). */
+    forwarded: z.boolean().optional(),
   })
   .refine((b) => (b.html && htmlToText(b.html)) || b.text?.trim() || b.uploadIds?.length, {
     message: "Write something or attach a file",

@@ -28,18 +28,19 @@ export function useForward() {
     const post = (path: string, json: object) =>
       api(`/conversations/${to.id}/${path}`, { method: "POST", json });
     const sendFile = (f: Upload, text?: string) =>
-      post("messages", { text, uploadId: f.id, voice: f.voice || undefined });
+      post("messages", { text, uploadId: f.id, voice: f.voice || undefined, forwarded: true });
     const [first, ...more] = files;
     if (to.channelType === "email")
       await post("emails", {
         // WhatsApp's marks for bold and the like mean nothing in an email.
         text: text && m.type !== "email" ? withoutMarks(text) : text,
         uploadIds: first ? files.map((f) => f.id) : undefined,
+        forwarded: true,
       });
     else if (first && m.type !== "email") await sendFile(first, text);
     else {
       // An email's words are too long for under a picture: they go first, and each file after them.
-      if (text) await post("messages", { text });
+      if (text) await post("messages", { text, forwarded: true });
       for (const f of first ? [first, ...more] : []) await sendFile(f);
     }
     void refreshNewest(qc, to.id);

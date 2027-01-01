@@ -1,33 +1,23 @@
-import { messagePreview, showUsername } from "@relay/core";
+import { messagePreview, publishInboxEvent, showUsername } from "@relay/core";
 import type { StarredMessage } from "@relay/core/inbox-types";
-import { and, desc, eq, inArray, schema, sql } from "@relay/db";
-import { Hono } from "hono";
+import { and, desc, eq, ne, schema, sql } from "@relay/db";
+import { type Context, Hono } from "hono";
 import type { AppContext } from "../../context";
 import { requireSession } from "../auth/session";
-import { type AccessEnv, fail, requireOrg } from "../branches/access";
+import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
 import { visibleTo } from "./access";
 
 /*
- * Starred messages: each person's own, to find something again. Only in chats they can see: when a chat is
- * taken away from them, its stars are out of sight too.
- *   GET    /api/stars?branch=&chat=&before=   newest star first, a page at a time
+ * Starred messages, to find something again. A star is the team's: whoever sees the chat sees it, and whoever
+ * may write notes there can set it or take it away.
+ *   GET    /api/stars?branch=&chat=&before=   newest message first, a page at a time
  *   PUT    /api/stars/:messageId
  *   DELETE /api/stars/:messageId
  */
 
 const PAGE = 50;
-const s = schema.messageStar;
 const m = schema.message;
 const c = schema.conversation;
-
-/** Which of these messages this person starred. */
-export async function starredAmong(ctx: AppContext, userId: string, messageIds: string[]) {
-  const rows = await ctx.db
-    .select({ id: s.messageId })
-    .from(s)
-    .where(and(eq(s.userId, userId), inArray(s.messageId, messageIds)));
-  return new Set(rows.map((r) => r.id));
-}
 
 export function starRoutes(ctx: AppContext) {
   const app = new Hono<AccessEnv>();
@@ -40,7 +30,6 @@ export function starRoutes(ctx: AppContext) {
     const rows = await ctx.db
       .select({
         id: m.id,
-        starredAt: s.createdAt,
         sentAt: m.sentAt,
         type: m.type,
         content: m.content,
@@ -60,8 +49,7 @@ export function starRoutes(ctx: AppContext) {
         phone: schema.contactIdentity.phone,
         username: schema.contactIdentity.username,
       })
-      .from(s)
-      .innerJoin(m, eq(m.id, s.messageId))
+      .from(m)
       .innerJoin(c, eq(c.id, m.conversationId))
       .innerJoin(schema.channelAccount, eq(schema.channelAccount.id, c.channelAccountId))
       .leftJoin(schema.channelGroup, eq(schema.channelGroup.id, c.groupId))
@@ -74,20 +62,19 @@ export function starRoutes(ctx: AppContext) {
       )
       .where(
         and(
-          eq(s.userId, access.userId),
+          eq(m.organizationId, access.orgId),
+          m.starred,
           visibleTo(access, ctx2.req.query("branch")),
           chat ? eq(c.id, chat) : undefined,
           before
-            ? sql`(${s.createdAt}, ${s.messageId}) < (select x.created_at, x.message_id from ${s} x
-                where x.user_id = ${access.userId} and x.message_id = ${before})`
+            ? sql`(${m.sentAt}, ${m.id}) < (select x.sent_at, x.id from ${m} x where x.id = ${before})`
             : undefined,
         ),
       )
-      .orderBy(desc(s.createdAt), desc(s.messageId))
+      .orderBy(desc(m.sentAt), desc(m.id))
       .limit(PAGE + 1);
     const stars: StarredMessage[] = rows.slice(0, PAGE).map((r) => ({
       id: r.id,
-      starredAt: r.starredAt.toISOString(),
       sentAt: r.sentAt.toISOString(),
       preview: messagePreview(
         r.type,
@@ -108,26 +95,30 @@ export function starRoutes(ctx: AppContext) {
     return ctx2.json({ stars, nextBefore: rows.length > PAGE ? (stars.at(-1)?.id ?? null) : null });
   });
 
-  app.put("/:messageId", async (ctx2) => {
+  const set = (starred: boolean) => async (ctx2: Context<AccessEnv, "/:messageId">) => {
     const access = ctx2.var.access;
-    const [message] = await ctx.db
-      .select({ id: m.id })
+    const messageId = ctx2.req.param("messageId");
+    const [chat] = await ctx.db
+      .select({ id: c.id, branchId: c.branchId, channelId: c.channelAccountId })
       .from(m)
       .innerJoin(c, eq(c.id, m.conversationId))
-      .where(and(eq(m.id, ctx2.req.param("messageId")), sql`${m.type} <> 'reaction'`, visibleTo(access)))
+      .where(and(eq(m.id, messageId), ne(m.type, "reaction"), visibleTo(access)))
       .limit(1);
-    if (!message) return fail(ctx2, 404, "not_found");
-    await ctx.db.insert(s).values({ userId: access.userId, messageId: message.id }).onConflictDoNothing();
-    return ctx2.json({ starred: true });
-  });
-
-  // Also for a message that's out of sight by now: it's their own star.
-  app.delete("/:messageId", async (ctx2) => {
-    await ctx.db
-      .delete(s)
-      .where(and(eq(s.userId, ctx2.var.access.userId), eq(s.messageId, ctx2.req.param("messageId"))));
-    return ctx2.json({ starred: false });
-  });
+    if (!chat) return fail(ctx2, 404, "not_found");
+    if (!can(access, "chats.notes", chat))
+      return fail(ctx2, 403, "forbidden", "You can read this conversation but not star its messages.");
+    await ctx.db.update(m).set({ starred }).where(eq(m.id, messageId));
+    // The others see it at once.
+    await publishInboxEvent(ctx.redis, access.orgId, {
+      type: "message.updated",
+      conversationId: chat.id,
+      branchId: chat.branchId,
+      messageId,
+    });
+    return ctx2.json({ starred });
+  };
+  app.put("/:messageId", set(true));
+  app.delete("/:messageId", set(false));
 
   return app;
 }

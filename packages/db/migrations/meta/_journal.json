@@ -411,8 +411,8 @@
     {
       "idx": 58,
       "version": "7",
-      "when": 1798790508862,
-      "tag": "0058_message_stars",
+      "when": 1798792493422,
+      "tag": "0058_star_and_forwarded",
       "breakpoints": true
     }
   ]

@@ -1,6 +1,15 @@
 import { clockTime, failureText, kindWord } from "@relay/core/inbox-format";
 import type { Message as Msg } from "@relay/core/inbox-types";
-import { Check, CheckCheck, CircleAlert, Clock, Megaphone, Sparkles, Star } from "lucide-react-native";
+import {
+  Check,
+  CheckCheck,
+  CircleAlert,
+  Clock,
+  Forward,
+  Megaphone,
+  Sparkles,
+  Star,
+} from "lucide-react-native";
 import { type ComponentRef, memo, type RefObject, useRef } from "react";
 import { Pressable, View } from "react-native";
 import { str } from "@/lib/message-words";
@@ -167,6 +176,24 @@ export function Bubble({
         }}
       >
         <Advert message={m} colors={look} />
+        {m.forwarded && !bare ? (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              paddingHorizontal: 14,
+              paddingTop: 8,
+              // Words bring their own room; a picture starts right here.
+              paddingBottom: m.type === "image" || m.type === "video" ? 7 : 0,
+            }}
+          >
+            <Forward size={12} color={look.quiet} />
+            <Text size="caption" style={{ color: look.quiet, fontStyle: "italic" }}>
+              Forwarded
+            </Text>
+          </View>
+        ) : null}
         <Quote message={m} colors={look} them={isGroup ? null : them} />
         <MessageBody message={m} colors={look} onOpen={onOpen} />
       </View>

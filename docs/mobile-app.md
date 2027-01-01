@@ -81,9 +81,10 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
 - **Forwarding** (`app/(app)/forward.tsx`, `lib/forward.ts`) sends a message on to up to five chats. Its files aren't
   loaded to the phone: `POST /api/uploads/copy` makes them ready for the other chat, and checks that it takes them
   before anything goes out. A chat past WhatsApp's 24 hours can't be picked. Notes never go on, and the server
-  refuses them too.
-- **Stars** (`app/(app)/starred.tsx`, `lib/stars.ts`) are each person's own: table `message_star`, `/api/stars`. The list
-  is in the You tab, and for one chat behind its name. Pressing one loads the chat back to it, as searching does. So in a chat, swiping back starts at the edge of the screen (`fullScreenGestureEnabled: false`).
+  refuses them too. `message.forwarded` marks them for the team, and what customers forwarded on WhatsApp.
+- **Stars** (`app/(app)/starred.tsx`, `lib/stars.ts`) are the whole team's: `message.starred`, set through `/api/stars` by
+  whoever may write notes in the chat, and teammates see it at once. The list is in the You tab, and for one chat behind
+  its name. Pressing one loads the chat back to it, as searching does. So in a chat, swiping back starts at the edge of the screen (`fullScreenGestureEnabled: false`).
   Who may do what follows the website: reactions and answers need an open reply window, and not on email.
 - **Templates** (`app/(app)/template/[id].tsx`, `lib/templates.ts`) show only what's approved for the chat's channel,
   drawn by the same component as in the chat. Writing and publishing them stays on the website.

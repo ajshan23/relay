@@ -633,11 +633,11 @@ function createRun(
     const [saved] = await db.execute<{ id: string | null; heard: { error?: string } | null }>(sql`
       with stored as (
         insert into message (id, organization_id, conversation_id, channel_account_id, direction, sender_type,
-          sender_identity_id, type, content, external_id, status, reply_to_message_id, sent_at)
+          sender_identity_id, type, content, external_id, status, reply_to_message_id, forwarded, sent_at)
         values (${id}, ${account.organizationId}, ${conversation.id}, ${account.id}, 'inbound', 'contact',
           ${known.identityId}, ${type}, ${JSON.stringify(content)}::jsonb, ${event.externalId}, 'received',
           (select r.id from message r where r.channel_account_id = ${account.id} and r.external_id = ${replyTo}::text),
-          ${at})
+          ${!isReaction && event.context.forwarded}, ${at})
         on conflict do nothing
         returning id
       ), person as (
@@ -743,6 +743,7 @@ function createRun(
           externalId: event.externalId,
           status: "received",
           replyToMessageId,
+          forwarded: !isReaction && event.context.forwarded,
           sentAt,
         })
         .onConflictDoNothing()

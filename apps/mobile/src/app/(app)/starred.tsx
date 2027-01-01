@@ -13,7 +13,7 @@ import { useMe } from "@/lib/me";
 import { useStar, useStars } from "@/lib/stars";
 import { radius, useColors } from "@/lib/theme";
 
-/** What this person starred, in one chat or in all of them. Pressing one goes to its place in the chat. */
+/** What the team starred, in one chat or in all this person can see. Pressing one goes to its place in the chat. */
 export default function Starred() {
   const { chat, title } = useLocalSearchParams<{ chat?: string; title?: string }>();
   const colors = useColors();
@@ -25,7 +25,7 @@ export default function Starred() {
       params: { id: m.chat.id, message: m.id, at: String(Date.now()) },
     });
   return (
-    <ModalScreen title="Starred messages" detail={chat ? title : "Only you see these"}>
+    <ModalScreen title="Starred messages" detail={chat ? title : "For your whole team"}>
       <FlatList
         data={rows}
         keyExtractor={(m) => m.id}
@@ -47,7 +47,7 @@ export default function Starred() {
             <View style={{ alignItems: "center", gap: 14, paddingHorizontal: 30, paddingTop: 60 }}>
               <Star size={34} color={colors.mutedForeground} />
               <Text align="center" color="mutedForeground">
-                Hold a message and press Star to find it here again.
+                Hold a message and press Star to find it here again. Your whole team sees it.
               </Text>
             </View>
           )

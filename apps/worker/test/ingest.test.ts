@@ -362,6 +362,20 @@ describe("customers we know", () => {
     assert.equal((await stored(`wamid.heart_${T}`))?.content.targetMessageId, ours);
   });
 
+  it("marks what they sent on from another chat, known customer or new", async () => {
+    const chat = await newChat();
+    const text = { type: "text", text: { body: "Look at this" } };
+    const context = { forwarded: true };
+    await run(await webhook(value(chat.phone, { id: `wamid.fwd_${T}`, ...text, context })));
+    await run(await webhook(value(chat.phone, { id: `wamid.own_${T}`, ...text })));
+    await run(
+      await webhook(value(`9715${T.replace(/\D/g, "0")}77`, { id: `wamid.fwdnew_${T}`, ...text, context })),
+    );
+    assert.equal((await stored(`wamid.fwd_${T}`))?.forwarded, true);
+    assert.equal((await stored(`wamid.own_${T}`))?.forwarded, false);
+    assert.equal((await stored(`wamid.fwdnew_${T}`))?.forwarded, true);
+  });
+
   it("still opts out on STOP and back in on START", async () => {
     const chat = await newChat();
     const optedOut = async () =>

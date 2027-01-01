@@ -33,8 +33,9 @@ const more = [
   ...["✨", "⭐", "💐", "🌹", "🎂", "☕"],
 ];
 
-/** Whether holding this message offers anything. */
-export const hasActions = (m: Message) => !m.pending && m.type !== "note" && m.type !== "call";
+/** Whether holding this message offers anything, to somebody who can react, reply or star here. */
+export const hasActions = (m: Message, able: boolean) =>
+  !m.pending && m.type !== "note" && m.type !== "call" && (able || canForward(m) || !!wordsOf(m));
 
 /** The sizes of WhatsApp's own on an iPhone with iOS 26, so it feels the same under the thumb. */
 const GAP = 7;
@@ -68,7 +69,8 @@ export function HeldMessage({
   onReact?: (m: Message, emoji: string) => void;
   onReply?: (m: Message) => void;
   onForward: (m: Message) => void;
-  onStar: (m: Message, starred: boolean) => void;
+  /** Given to those who may: a star is the whole team's. */
+  onStar?: (m: Message, starred: boolean) => void;
   /** Shows its file in the phone's own viewer, which saves and shares it. */
   onSave: (m: Message) => void;
   onClose: () => void;
@@ -97,9 +99,13 @@ export function HeldMessage({
           },
         ]
       : []),
-    m.starred
-      ? { icon: StarOff, label: "Unstar", run: () => onStar(m, false) }
-      : { icon: Star, label: "Star", run: () => onStar(m, true) },
+    ...(onStar
+      ? [
+          m.starred
+            ? { icon: StarOff, label: "Unstar", run: () => onStar(m, false) }
+            : { icon: Star, label: "Star", run: () => onStar(m, true) },
+        ]
+      : []),
     ...(filesIn(m).length && ["image", "video", "document"].includes(m.type)
       ? [{ icon: Download, label: "Save or share", run: () => onSave(m) }]
       : []),

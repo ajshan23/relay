@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigint,
+  boolean,
   check,
   index,
   integer,
@@ -246,6 +247,10 @@ export const message = pgTable(
     /** Provider errors, kept as received. */
     error: jsonb("error").$type<Record<string, unknown>>(),
     replyToMessageId: text("reply_to_message_id"),
+    /** Starred by the team, to find it again. The customer never knows. */
+    starred: boolean("starred").notNull().default(false),
+    /** Sent on from another chat: by us in Relay, or by the customer on WhatsApp. */
+    forwarded: boolean("forwarded").notNull().default(false),
     /** Sent by a broadcast (see broadcasts.ts). No foreign key: broadcasts.ts imports this file. */
     broadcastId: text("broadcast_id"),
     /** Sent by an automation (no foreign key, like broadcastId). */
@@ -271,6 +276,8 @@ export const message = pgTable(
       .where(sql`${t.automationStepKey} is not null`),
     // The worker's minute sweep for outgoing messages whose queue job went missing (Redis outage).
     index("message_queued_idx").on(t.createdAt).where(sql`${t.status} = 'queued'`),
+    // The list of starred messages, newest first.
+    index("message_starred_idx").on(t.organizationId, t.sentAt).where(sql`${t.starred}`),
     // Search inside a conversation: message text and media captions.
     index("message_text_trgm").using(
       "gin",
@@ -412,24 +419,6 @@ export const messageReceipt = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("message_receipt_uidx").on(t.messageId, t.contactIdentityId)],
-);
-
-/** Messages a person starred to find again. Everybody has their own; the customer never knows. */
-export const messageStar = pgTable(
-  "message_star",
-  {
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    messageId: text("message_id")
-      .notNull()
-      .references(() => message.id, { onDelete: "cascade" }),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
-  },
-  (t) => [
-    uniqueIndex("message_star_uidx").on(t.userId, t.messageId),
-    index("message_star_message_idx").on(t.messageId),
-  ],
 );
 
 /** When each teammate last looked at a conversation. Unread counts are per person. */

@@ -4,11 +4,11 @@ import { api } from "./api";
 import { type Chat, setStar } from "./chat-cache";
 import { keys, query } from "./inbox";
 
-/** Starred messages: this person's own, to find something again. Teammates and customers don't see them. */
+/** Starred messages, to find something again. A star is the whole team's; customers never see it. */
 
 const starKeys = ["stars"] as const;
 
-/** In one chat, or in every chat they can see. */
+/** In one chat, or in every chat this person can see. Asked again each time: a teammate may have starred one. */
 export function useStars(chat?: string) {
   return useInfiniteQuery({
     queryKey: [...starKeys, chat ?? "all"],
@@ -18,6 +18,7 @@ export function useStars(chat?: string) {
       ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextBefore,
+    staleTime: 0,
   });
 }
 

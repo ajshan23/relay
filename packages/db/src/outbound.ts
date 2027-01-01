@@ -26,6 +26,8 @@ export type OutboundInput = {
   attachmentId?: string | null;
   /** Several uploaded files (an email's attachments). */
   attachmentIds?: string[];
+  /** Sent on from another chat. */
+  forwarded?: boolean;
   automationId?: string | null;
   automationStepKey?: string | null;
   id: string;
@@ -51,6 +53,7 @@ export async function insertOutboundMessage(db: Db, input: OutboundInput) {
         content: input.content,
         status: "queued",
         replyToMessageId: input.replyToMessageId ?? null,
+        forwarded: input.forwarded ?? false,
         automationId: input.automationId ?? null,
         automationStepKey: input.automationStepKey ?? null,
         sentAt: now,

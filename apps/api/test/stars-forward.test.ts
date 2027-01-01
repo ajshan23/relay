@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 
 /*
- * Starring a message and sending one on, on the local drill database: stars are each person's own and only in
- * chats they can see; a file goes on to another chat without being uploaded again, and a note never does.
+ * Starring a message and sending one on, on the local drill database: stars are the team's, in the chats each of
+ * them can see; a file goes on to another chat without being uploaded again, and a note never does.
  */
 const DRILL = "postgres://relay:relay@localhost:5544/relay_drill";
 process.env.DATABASE_URL = process.env.ACCESS_TEST_DATABASE_URL ?? DRILL;
@@ -31,7 +31,7 @@ const cookies: Record<string, string> = {};
 const chats: Record<string, string> = {};
 const said: Record<string, string> = {};
 
-async function person(name: string, organizationId: string) {
+async function person(name: string, organizationId: string, viewerRole?: string) {
   const email = `${name}.${T}@stars.test`;
   const password = "Stars-test-1234";
   const { user } = await auth.api.signUpEmail({ body: { email, password, name } });
@@ -39,7 +39,24 @@ async function person(name: string, organizationId: string) {
   await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, user.id));
   await db
     .insert(schema.member)
-    .values({ id: newId("member"), organizationId, userId: user.id, role: "owner", createdAt: new Date() });
+    .values({
+      id: newId("member"),
+      organizationId,
+      userId: user.id,
+      role: viewerRole ? "member" : "owner",
+      createdAt: new Date(),
+    });
+  if (viewerRole)
+    await db.insert(schema.memberGrant).values({
+      id: newId("memberGrant"),
+      organizationId,
+      userId: user.id,
+      roleId: viewerRole,
+      allBranches: true,
+      branchIds: [],
+      allNumbers: true,
+      numberIds: [],
+    });
   const res = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true });
   const cookie = res.headers
     .getSetCookie()
@@ -113,6 +130,7 @@ before(async () => {
   await person("asha", org);
   await person("ben", org);
   await person("stranger", elsewhere);
+  await person("viewer", org, (await ensureBuiltInRoles(db, org)).viewer.id);
   const from = await chat("Priya", "whatsapp");
   await chat("Sam", "whatsapp");
   await chat("Mail", "email");
@@ -170,18 +188,16 @@ const starred = async (who: string, query = "") =>
   (await call(who, "GET", `/stars${query}`)).body.stars.map((s: Any) => s.id);
 
 describe("stars", () => {
-  it("are each person's own", async () => {
-    assert.equal((await call("asha", "PUT", `/stars/${said.text}`)).status, 200);
-    // Twice is once.
-    assert.equal((await call("asha", "PUT", `/stars/${said.text}`)).status, 200);
-    assert.deepEqual(await starred("asha"), [said.text]);
-    assert.deepEqual(await starred("ben"), []);
-    const seen = async (who: string) =>
-      (await call(who, "GET", `/conversations/${chats.Priya}/messages`)).body.messages.find(
-        (x: Any) => x.id === said.text,
-      ).starred;
-    assert.equal(await seen("asha"), true);
+  const seen = async (who: string) =>
+    (await call(who, "GET", `/conversations/${chats.Priya}/messages`)).body.messages.find(
+      (x: Any) => x.id === said.text,
+    ).starred;
+
+  it("are the whole team's", async () => {
     assert.equal(await seen("ben"), false);
+    assert.equal((await call("asha", "PUT", `/stars/${said.text}`)).status, 200);
+    assert.equal(await seen("ben"), true);
+    assert.deepEqual(await starred("ben"), [said.text]);
   });
 
   it("say what was starred, and in which chat", async () => {
@@ -203,13 +219,21 @@ describe("stars", () => {
     assert.deepEqual(await starred("asha", `?chat=${chats.Priya}`), [said.photo, said.text]);
   });
 
-  it("can be taken back", async () => {
-    await call("asha", "DELETE", `/stars/${said.photo}`);
+  it("can be taken back by a teammate", async () => {
+    await call("ben", "DELETE", `/stars/${said.photo}`);
+    assert.deepEqual(await starred("asha"), [said.text]);
+  });
+
+  it("are seen but not changed by somebody who can only read", async () => {
+    assert.deepEqual(await starred("viewer"), [said.text]);
+    assert.equal((await call("viewer", "PUT", `/stars/${said.photo}`)).status, 403);
+    assert.equal((await call("viewer", "DELETE", `/stars/${said.text}`)).status, 403);
     assert.deepEqual(await starred("asha"), [said.text]);
   });
 
   it("aren't for strangers", async () => {
     assert.equal((await call("stranger", "PUT", `/stars/${said.text}`)).status, 404);
+    assert.equal((await call("stranger", "DELETE", `/stars/${said.text}`)).status, 404);
     assert.deepEqual(await starred("stranger", `?chat=${chats.Priya}`), []);
   });
 });
@@ -232,8 +256,15 @@ describe("sending a file on", () => {
     const sent = await call("asha", "POST", `/conversations/${chats.Sam}/messages`, {
       uploadId: body.upload.id,
       text: "My x-ray",
+      forwarded: true,
     });
     assert.equal(sent.status, 201);
+    await call("asha", "POST", `/conversations/${chats.Sam}/messages`, { text: "An ordinary one" });
+    const { messages } = (await call("asha", "GET", `/conversations/${chats.Sam}/messages`)).body;
+    assert.deepEqual(
+      messages.map((x: Any) => x.forwarded),
+      [true, false],
+    );
   });
 
   it("keeps a voice message a voice message", async () => {

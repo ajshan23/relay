@@ -112,11 +112,15 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
   // An email answers the whole thread; and a number WhatsApp doesn't react on gets no smileys.
   const canReply = canRetry && d.channel.type !== "email";
   const canReact = canReply && !!d.capabilities?.reactions;
-  const hold = useCallback((message: Msg, frame: Frame) => {
-    if (!hasActions(message)) return;
-    Keyboard.dismiss();
-    setHeld({ message, frame });
-  }, []);
+  const canStar = !!d?.canNote;
+  const hold = useCallback(
+    (message: Msg, frame: Frame) => {
+      if (!hasActions(message, canReply || canReact || canStar)) return;
+      Keyboard.dismiss();
+      setHeld({ message, frame });
+    },
+    [canReply, canReact, canStar],
+  );
   const sendAgain = useCallback(
     (m: Msg, confirm = false) =>
       retry.mutate(
@@ -335,11 +339,14 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
           }
           onReply={canReply ? setAnswering : undefined}
           onForward={(m) => router.push({ pathname: "/forward", params: { chat: id, message: m.id } })}
-          onStar={(m, starred) =>
-            star.mutate(
-              { messageId: m.id, starred },
-              { onError: (err) => Alert.alert("That didn't work", errorText(err)) },
-            )
+          onStar={
+            canStar
+              ? (m, starred) =>
+                  star.mutate(
+                    { messageId: m.id, starred },
+                    { onError: (err) => Alert.alert("That didn't work", errorText(err)) },
+                  )
+              : undefined
           }
           onSave={saveFile}
           onClose={() => setHeld(null)}
