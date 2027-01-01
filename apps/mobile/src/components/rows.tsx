@@ -4,10 +4,19 @@ import { radius, useColors } from "@/lib/theme";
 import { Text } from "./text";
 
 /** A titled box of rows, one under another with a line between. */
-export function Rows({ title, children }: { title: string; children: ReactNode }) {
+export function Rows({
+  title,
+  inset = false,
+  children,
+}: {
+  title: string;
+  /** Keeps its own distance from the edge, on a screen whose other parts go all the way. */
+  inset?: boolean;
+  children: ReactNode;
+}) {
   const colors = useColors();
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: 8, paddingHorizontal: inset ? 18 : 0 }}>
       <Text
         size="caption"
         weight="medium"

@@ -1,13 +1,12 @@
 import type { InboxView } from "@relay/core/inbox-types";
-import { router, Stack } from "expo-router";
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import { SquarePen } from "lucide-react-native";
-import { useState } from "react";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { ChatList } from "@/components/chat-list";
 import { Chip } from "@/components/chip";
 import { ListMenu } from "@/components/list-menu";
 import { OfflinePill } from "@/components/offline-pill";
-import { PushPrompt } from "@/components/push-prompt";
 import { useCounts } from "@/lib/inbox";
 import { useBranch } from "@/lib/me";
 
@@ -30,6 +29,17 @@ const views: { view: InboxView; label: string; empty: string }[] = [
 export default function Chats() {
   const { branch } = useBranch();
   const [view, setView] = useState<InboxView>("open");
+  const row = useRef<ComponentRef<typeof ScrollView>>(null);
+  const places = useRef<Partial<Record<InboxView, number>>>({});
+  // Today can ask for one of the views. `at` makes the same one twice two requests.
+  const { view: asked, at } = useLocalSearchParams<{ view?: InboxView; at?: string }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per request
+  useEffect(() => {
+    if (!views.some((v) => v.view === asked)) return;
+    setView(asked as InboxView);
+    const x = places.current[asked as InboxView];
+    if (x !== undefined) row.current?.scrollTo({ x: Math.max(0, x - 18), animated: false });
+  }, [asked, at]);
   const counts = useCounts(branch?.id ?? "");
   return (
     <>
@@ -57,22 +67,33 @@ export default function Chats() {
         header={
           <View style={{ gap: 10, paddingBottom: 8 }}>
             <ScrollView
+              ref={row}
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ gap: 8, paddingHorizontal: 18, paddingTop: 6 }}
             >
               {views.map((v) => (
-                <Chip
+                <View
                   key={v.view}
-                  label={v.label}
-                  count={v.view === "closed" ? 0 : (counts.data?.[v.view] ?? 0)}
-                  selected={v.view === view}
-                  onPress={() => setView(v.view)}
-                />
+                  onLayout={(e) => {
+                    const { x } = e.nativeEvent.layout;
+                    const first = places.current[v.view] === undefined;
+                    places.current[v.view] = x;
+                    // Asked for before the row was there.
+                    if (first && v.view === asked)
+                      row.current?.scrollTo({ x: Math.max(0, x - 18), animated: false });
+                  }}
+                >
+                  <Chip
+                    label={v.label}
+                    count={v.view === "closed" ? 0 : (counts.data?.[v.view] ?? 0)}
+                    selected={v.view === view}
+                    onPress={() => setView(v.view)}
+                  />
+                </View>
               ))}
             </ScrollView>
             <OfflinePill />
-            <PushPrompt />
           </View>
         }
       />

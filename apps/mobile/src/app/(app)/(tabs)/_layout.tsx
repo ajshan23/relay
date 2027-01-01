@@ -19,7 +19,11 @@ export default function TabsLayout() {
       rippleColor={colors.accent}
       disableTransparentOnScrollEdge
     >
-      <NativeTabs.Trigger name="(chats)">
+      <NativeTabs.Trigger name="(today)">
+        <NativeTabs.Trigger.Label>Today</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf={{ default: "sun.max", selected: "sun.max.fill" }} md="wb_sunny" />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="chats">
         <NativeTabs.Trigger.Label>Chats</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
           sf={{ default: "bubble.left.and.bubble.right", selected: "bubble.left.and.bubble.right.fill" }}

@@ -17,7 +17,7 @@ import { canForward, quoteWords } from "@/lib/message-words";
 import { radius, useColors } from "@/lib/theme";
 import { useSettled } from "@/lib/use-settled";
 
-const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
+const back = () => (router.canGoBack() ? router.back() : router.replace("/chats"));
 
 /** Sends a message on to other chats: pick up to five, and see for each that it went. */
 export default function ForwardMessage() {

@@ -31,6 +31,7 @@
     "./learn": "./src/learn.ts",
     "./net": "./src/net.ts",
     "./permissions": "./src/permissions.ts",
+    "./numbers": "./src/numbers.ts",
     "./phone": "./src/phone.ts",
     "./plans": "./src/plans.ts",
     "./system-health": "./src/system-health.ts",

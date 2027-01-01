@@ -61,6 +61,7 @@ export function LiveUpdates({ children }: { children: ReactNode }) {
           countsAt = Date.now();
           void qc.invalidateQueries({ queryKey: keys.counts(branchId) });
           void qc.invalidateQueries({ queryKey: keys.badge() });
+          void qc.invalidateQueries({ queryKey: keys.today(branchId) });
         },
         Math.max(0, countsAt + COUNTS_EVERY_MS - Date.now()),
       );

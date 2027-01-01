@@ -41,7 +41,7 @@ import { radius, useCanvas, useColors } from "@/lib/theme";
 import { type TimelineItem, timeline, type Visit } from "@/lib/timeline";
 import { stopVoice } from "@/lib/voice-player";
 
-const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
+const back = () => (router.canGoBack() ? router.back() : router.replace("/chats"));
 
 export default function ChatScreen() {
   // `message`: one to go to, from the starred ones. `at` makes the same one twice two requests.

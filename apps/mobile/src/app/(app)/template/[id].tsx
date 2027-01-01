@@ -25,7 +25,7 @@ import {
 } from "@/lib/templates";
 import { radius, useCanvas, useColors } from "@/lib/theme";
 
-const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
+const back = () => (router.canGoBack() ? router.back() : router.replace("/chats"));
 
 /** Sends one of the channel's approved messages to a chat: choose it, fill in its details, see it, send it. */
 export default function SendTemplate() {

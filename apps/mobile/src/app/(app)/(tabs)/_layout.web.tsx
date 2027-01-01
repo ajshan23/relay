@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { Tabs } from "expo-router/js-tabs";
-import { CircleUser, Contact, type LucideIcon, MessagesSquare, Search } from "lucide-react-native";
+import { CircleUser, Contact, type LucideIcon, MessagesSquare, Search, Sun } from "lucide-react-native";
 import { Pressable, View } from "react-native";
 import { Glass } from "@/components/glass";
 import { Text } from "@/components/text";
@@ -9,7 +9,8 @@ import { useBranch } from "@/lib/me";
 import { fade, radius, useColors } from "@/lib/theme";
 
 const icons: Record<string, LucideIcon> = {
-  "(chats)": MessagesSquare,
+  "(today)": Sun,
+  chats: MessagesSquare,
   contacts: Contact,
   you: CircleUser,
   search: Search,
@@ -34,12 +35,12 @@ export default function PreviewTabs() {
               accessibilityRole="tab"
               accessibilityLabel={label}
               accessibilityState={{ selected: on }}
-              onPress={() => router.navigate(name === "(chats)" ? "/" : (`/${name}` as "/you"))}
+              onPress={() => router.navigate(name === "(today)" ? "/" : (`/${name}` as "/you"))}
               style={{
                 alignItems: "center",
                 justifyContent: "center",
                 gap: 2,
-                width: name === "search" ? 60 : 84,
+                width: name === "search" ? 60 : 68,
                 height: name === "search" ? 60 : 52,
                 borderRadius: radius.full,
                 backgroundColor: on && name !== "search" ? fade(colors.foreground, 0.07) : "transparent",
@@ -51,12 +52,12 @@ export default function PreviewTabs() {
                   {label}
                 </Text>
               )}
-              {name === "(chats)" && unread ? (
+              {name === "chats" && unread ? (
                 <View
                   style={{
                     position: "absolute",
                     top: 1,
-                    right: 20,
+                    right: 12,
                     minWidth: 18,
                     height: 18,
                     paddingHorizontal: 5,
@@ -86,14 +87,20 @@ export default function PreviewTabs() {
             }}
           >
             <Glass radius={radius.full} style={{ flexDirection: "row", padding: 4 }}>
-              {[button("(chats)", "Chats"), button("contacts", "Contacts"), button("you", "You")]}
+              {[
+                button("(today)", "Today"),
+                button("chats", "Chats"),
+                button("contacts", "Contacts"),
+                button("you", "You"),
+              ]}
             </Glass>
             <Glass radius={radius.full}>{button("search", "Search")}</Glass>
           </View>
         );
       }}
     >
-      <Tabs.Screen name="(chats)" />
+      <Tabs.Screen name="(today)" />
+      <Tabs.Screen name="chats" />
       <Tabs.Screen name="contacts" />
       <Tabs.Screen name="you" />
       <Tabs.Screen name="search" />

@@ -15,12 +15,13 @@ people who already have a Relay account; signing up, billing and settings stay o
 | 6 | Better chats: answer one message, reactions, templates, new chats, drafts by the AI agent, snooze, search | Done |
 | 7 | Forwarding, starred messages | Done |
 | 8 | Contacts: list, customer page, tags, notes, adding, importing from the phone | Done |
-| 9 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
+| 9 | Today, the first screen: who waits, the AI agent, bookings of the day, broadcasts, looking back | Done |
+| 10 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
 
 Everything was tried in a browser (`pnpm preview`) against a real server. Not yet on a real phone: the glass, the
 keyboard, the camera, the microphone, the phone's own contacts and real notifications.
 
-Next, in this order; the server has all of it already, as the website uses it: Today and bookings; controls
+Next, in this order; the server has all of it already, as the website uses it: bookings (adding, moving, cancelling); controls
 for Mira and sending catalogue items; broadcasts, automations and reports. Not built anywhere yet: a rating after a
 chat, sending a message later, payment links, scanning a business card, blocking a customer, a Face ID lock. Voice
 calls work on the website; on a phone they need native code that Expo Go doesn't have.
@@ -80,6 +81,9 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   the reactions on a piece of glass over it, and reply, copy and save on another under it. A tall message keeps its
   size and the menu lies over it. Everything grows and shrinks; nothing fades, because of the glass.
 - **Pulling a message** (`components/swipe-row.tsx`) to the right answers it.
+- **Today** (`app/(app)/(tabs)/(today)`, `lib/today.ts`) is the first tab and the app's "/"; the chats are at "/chats".
+  It's the website's: `/api/today` and `/api/today/digest`. It refreshes with the live updates and once a minute, as
+  waiting times grow. The words for numbers and times are shared: `@relay/core/numbers`.
 - **Contacts** (`app/(app)/(tabs)/contacts`, `contact/[id].tsx`, `edit-contact.tsx`, `lib/contacts.ts`) are the
   website's: one branch's people with their tags, the business's own fields and notes, through `/api/contacts`. In a chat
   the customer's picture opens their page.

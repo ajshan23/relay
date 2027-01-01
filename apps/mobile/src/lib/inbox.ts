@@ -31,6 +31,8 @@ export const keys = {
   lists: () => ["inbox", "list"] as const,
   list: (f: ListFilter) => ["inbox", "list", f] as const,
   counts: (branch: string) => ["inbox", "counts", branch] as const,
+  /** The first screen: who waits, who Mira answers, what is done. */
+  today: (branch: string) => ["inbox", "today", branch] as const,
   chat: (id: string) => ["inbox", "chat", id] as const,
   messages: (id: string) => ["inbox", "messages", id] as const,
   /** The number on the app's icon. */
