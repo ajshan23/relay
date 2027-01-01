@@ -414,6 +414,24 @@ export const messageReceipt = pgTable(
   (t) => [uniqueIndex("message_receipt_uidx").on(t.messageId, t.contactIdentityId)],
 );
 
+/** Messages a person starred to find again. Everybody has their own; the customer never knows. */
+export const messageStar = pgTable(
+  "message_star",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => message.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("message_star_uidx").on(t.userId, t.messageId),
+    index("message_star_message_idx").on(t.messageId),
+  ],
+);
+
 /** When each teammate last looked at a conversation. Unread counts are per person. */
 export const conversationRead = pgTable(
   "conversation_read",

@@ -10,7 +10,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
 import { useEffect, useMemo, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { ApiError } from "@/lib/api";
 import { authClient, useSession } from "@/lib/auth";
 import { forgetDrafts } from "@/lib/drafts";
@@ -38,6 +38,8 @@ const queryClient = new QueryClient({
 function useKeptSession() {
   const [kept, setKept] = useState<boolean | null>(null);
   useEffect(() => {
+    // A browser (pnpm preview) keeps it out of our sight, so there only Relay knows.
+    if (Platform.OS === "web") return;
     authClient
       .getCookie()
       .then((cookie) => setKept(!!cookie))

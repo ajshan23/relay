@@ -1,6 +1,7 @@
 import { callLabel, messagePreview } from "@relay/core/inbox";
 import { kindWord } from "@relay/core/inbox-format";
 import type { ConversationDetail, Message } from "@relay/core/inbox-types";
+import { plainWords } from "./formatted-text";
 
 /** Words for messages that aren't plain text. The same wording as the web's inbox/message-bubble.tsx. */
 
@@ -117,4 +118,35 @@ export const canSendTemplate = (d: ConversationDetail) =>
 
 /** What a message says in one line, for where it's quoted. */
 export const quoteWords = (m: Message) =>
-  messagePreview(m.type, m.content, m.direction).text ?? kindWord(m.type);
+  plainWords(messagePreview(m.type, m.content, m.direction).text ?? kindWord(m.type));
+
+/** The words of a message, to copy or to send on; null when there are none. */
+export const wordsOf = (m: Message): string | null =>
+  str(m.content.text) ??
+  str(m.content.body) ??
+  str(m.content.caption) ??
+  str((m.content.media as { caption?: unknown } | undefined)?.caption);
+
+const FILE_TYPES = ["image", "video", "audio", "document", "sticker"];
+
+/** The files somebody sees with it: one on WhatsApp, any number on an email (not the pictures inside its text). */
+const filesOf = (m: Message) =>
+  FILE_TYPES.includes(m.type)
+    ? m.attachments.slice(0, 1)
+    : m.type === "email"
+      ? m.attachments.filter((a) => a.fileName)
+      : [];
+
+/** The same, as far as they're here. */
+export const filesIn = (m: Message) => filesOf(m).filter((a) => a.status === "stored");
+
+/**
+ * Whether it can be sent on to another chat, all of it: with a file that isn't here it would arrive without,
+ * and nobody would know. A note is the team's own, so it never can.
+ */
+export const canForward = (m: Message) =>
+  !m.pending &&
+  m.type !== "note" &&
+  m.type !== "call" &&
+  (FILE_TYPES.includes(m.type) ? filesIn(m).length > 0 : !!wordsOf(m) || filesIn(m).length > 0) &&
+  filesIn(m).length === filesOf(m).length;

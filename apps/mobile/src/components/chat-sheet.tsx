@@ -1,5 +1,6 @@
 import type { ConversationDetail } from "@relay/core/inbox-types";
 import * as Haptics from "expo-haptics";
+import { router } from "expo-router";
 import {
   Archive,
   ArchiveRestore,
@@ -9,6 +10,7 @@ import {
   Clock,
   Phone,
   Search,
+  Star,
   UserRound,
   UserRoundX,
 } from "lucide-react-native";
@@ -198,6 +200,18 @@ export function ChatSheet({
         onPress={() => {
           onClose();
           onFind();
+        }}
+      />
+      <Choice
+        icon={Star}
+        title="Starred messages"
+        onPress={() => {
+          onClose();
+          // The sheet has to be gone before another screen comes up.
+          setTimeout(
+            () => router.push({ pathname: "/starred", params: { chat: id, title: d.conversation.title } }),
+            Platform.OS === "ios" ? 450 : 50,
+          );
         }}
       />
 

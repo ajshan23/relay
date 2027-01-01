@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
+import type { ChannelCapabilities } from "@relay/channels";
 import { fileStorage, newId } from "@relay/core";
 import { and, eq, playableKey, schema, sql, storeFile } from "@relay/db";
 import { Hono } from "hono";
 import sharp from "sharp";
+import { z } from "zod";
 import { channels } from "../../channels";
 import type { AppContext } from "../../context";
 import { enqueue } from "../../lib/enqueue";
 import { requireSession } from "../auth/session";
 import { type AccessEnv, fail, requireOrg } from "../branches/access";
+import { parseBody } from "../branches/routes";
 import { canWork, findConversation } from "../conversations/access";
 import { FfmpegMissing, playsAnywhere, toPlayable, toVoiceNote } from "./voice";
 
@@ -15,6 +18,7 @@ import { FfmpegMissing, playsAnywhere, toPlayable, toVoiceNote } from "./voice";
  * Files in conversations.
  *   POST /api/uploads              a teammate's file, checked against the conversation's channel limits,
  *                                  then sent with POST /api/conversations/:id/messages { uploadId }
+ *   POST /api/uploads/copy         { messageId, conversationId, attachmentId? }: a message's file, to send on
  *   GET  /api/attachments/:id      any stored file the caller may see (customer media and uploads)
  *                                  ?preview=1 the small preview, ?play=1 a recording as any phone plays it,
  *                                  ?link=1 only where to get it: { url }, or null for "right here"
@@ -36,6 +40,22 @@ const extensions: Record<string, string> = {
 };
 
 const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024) || 1} MB`;
+
+const UNSUPPORTED =
+  "This channel can't send that kind of file. Images must be JPG or PNG; documents PDF, Word, Excel, PowerPoint or text.";
+
+/** What a file goes out as on a channel, or undefined when it can't. An empty document list means any file. */
+const kindOn = (caps: ChannelCapabilities, mimeType: string) =>
+  (["image", "video", "audio", "document"] as const).find((k) =>
+    caps.media[k].mimeTypes.includes(mimeType),
+  ) ?? (caps.media.document.mimeTypes.length === 0 ? "document" : undefined);
+
+const copyBody = z.object({
+  messageId: z.string().min(1),
+  conversationId: z.string().min(1),
+  /** Which of its files, for an email with several; otherwise the only one it has. */
+  attachmentId: z.string().min(1).optional(),
+});
 
 export function fileRoutes(ctx: AppContext) {
   const storage = fileStorage();
@@ -135,17 +155,8 @@ export function fileRoutes(ctx: AppContext) {
     const mimeType = (file.type || "application/octet-stream").split(";")[0]?.trim() ?? "";
     // Stickers are only sent as stickers on purpose, never because a .webp was attached.
     // An empty document list means any file (email).
-    const kind =
-      (["image", "video", "audio", "document"] as const).find((k) =>
-        caps.media[k].mimeTypes.includes(mimeType),
-      ) ?? (caps.media.document.mimeTypes.length === 0 ? "document" : undefined);
-    if (!kind)
-      return fail(
-        c,
-        415,
-        "unsupported_file",
-        "This channel can't send that kind of file. Images must be JPG or PNG; documents PDF, Word, Excel, PowerPoint or text.",
-      );
+    const kind = kindOn(caps, mimeType);
+    if (!kind) return fail(c, 415, "unsupported_file", UNSUPPORTED);
     if (file.size === 0) return fail(c, 422, "empty_file", "The file is empty.");
     // Photos may be over the channel's limit before shrinking, up to 25 MB; nothing else may.
     const limit = caps.media[kind].maxBytes;
@@ -222,6 +233,92 @@ export function fileRoutes(ctx: AppContext) {
           url: `/api/attachments/${row.id}`,
           /** The stored file: an automation step keeps this and sends it each time it runs. */
           fileId: row.fileId,
+        },
+      },
+      201,
+    );
+  });
+
+  // Forwarding: the file of a message you can see, ready to send in another chat you can write in. The bytes
+  // stay where they are; what comes back is like an upload.
+  app.post("/uploads/copy", async (c) => {
+    const access = c.var.access;
+    const parsed = await parseBody(c, copyBody);
+    if ("error" in parsed) return parsed.error;
+    const [message] = await ctx.db
+      .select()
+      .from(schema.message)
+      .where(
+        and(eq(schema.message.id, parsed.data.messageId), eq(schema.message.organizationId, access.orgId)),
+      )
+      .limit(1);
+    // A note is the team's own: it never goes to a customer.
+    if (!message || message.type === "note" || !(await findConversation(ctx, access, message.conversationId)))
+      return fail(c, 404, "not_found");
+    const to = await findConversation(ctx, access, parsed.data.conversationId);
+    if (!to) return fail(c, 404, "not_found");
+    if (!(await canWork(ctx, access, to))) return fail(c, 403, "forbidden", "You can't write in that chat.");
+    const [file] = await ctx.db
+      .select()
+      .from(schema.attachment)
+      .where(
+        and(
+          eq(schema.attachment.messageId, message.id),
+          eq(schema.attachment.status, "stored"),
+          parsed.data.attachmentId ? eq(schema.attachment.id, parsed.data.attachmentId) : undefined,
+        ),
+      )
+      .limit(1);
+    if (!file?.storageKey || !file.mimeType)
+      return fail(c, 409, "not_ready", "The file of this message isn't here, so it can't be sent on.");
+    const [account] = await ctx.db
+      .select({ type: schema.channelAccount.type })
+      .from(schema.channelAccount)
+      .where(eq(schema.channelAccount.id, to.channelAccountId))
+      .limit(1);
+    const caps = account ? channels().get(account.type)?.capabilities : null;
+    if (!caps) return fail(c, 409, "unsupported_channel", "Files can't be sent on this channel yet.");
+    const mimeType = file.mimeType.split(";")[0]?.trim() ?? "";
+    const sticker = file.kind === "sticker" && caps.media.sticker.mimeTypes.includes(mimeType);
+    const kind = sticker ? "sticker" : kindOn(caps, mimeType);
+    if (!kind) return fail(c, 415, "unsupported_file", UNSUPPORTED);
+    if ((file.sizeBytes ?? 0) > caps.media[kind].maxBytes)
+      return fail(
+        c,
+        413,
+        "file_too_large",
+        `This file is too large for that channel: up to ${mb(caps.media[kind].maxBytes)}.`,
+      );
+    const [row] = await ctx.db
+      .insert(schema.attachment)
+      .values({
+        id: newId("attachment"),
+        organizationId: access.orgId,
+        uploadedByUserId: access.userId,
+        kind,
+        mimeType: file.mimeType,
+        fileName: file.fileName,
+        sizeBytes: file.sizeBytes,
+        sha256: file.sha256,
+        fileId: file.fileId,
+        storageKey: file.storageKey,
+        status: "stored",
+      })
+      .returning();
+    if (!row) return fail(c, 500, "internal_error");
+    const content = message.content as { voice?: boolean; transcriptSeconds?: number };
+    return c.json(
+      {
+        upload: {
+          id: row.id,
+          kind: row.kind,
+          mimeType: row.mimeType,
+          fileName: row.fileName ?? `${kind}.${extensions[mimeType] ?? "bin"}`,
+          sizeBytes: row.sizeBytes,
+          url: `/api/attachments/${row.id}`,
+          ...(kind === "audio" && content.voice !== false
+            ? { voice: true, seconds: content.transcriptSeconds ?? null }
+            : {}),
         },
       },
       201,

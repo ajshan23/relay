@@ -55,3 +55,12 @@ export function formatText(text: string): TextPiece[] {
   if (last < text.length) out.push(...withLinks(text.slice(last)));
   return out;
 }
+
+/** The words without WhatsApp's marks: "our new clinic", not "our *new clinic*". */
+export const withoutMarks = (text: string) =>
+  formatText(text)
+    .map((p) => p.text)
+    .join("");
+
+/** The same on one line. */
+export const plainWords = (text: string) => withoutMarks(text).replace(/\s+/g, " ");

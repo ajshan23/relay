@@ -77,7 +77,13 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
 - **Holding a message** (`components/held-message.tsx`) works like WhatsApp on iOS 26: the message stays in its place,
   the reactions on a piece of glass over it, and reply, copy and save on another under it. A tall message keeps its
   size and the menu lies over it. Everything grows and shrinks; nothing fades, because of the glass.
-- **Pulling a message** (`components/swipe-row.tsx`) to the right answers it. So in a chat, swiping back starts at the edge of the screen (`fullScreenGestureEnabled: false`).
+- **Pulling a message** (`components/swipe-row.tsx`) to the right answers it.
+- **Forwarding** (`app/(app)/forward.tsx`, `lib/forward.ts`) sends a message on to up to five chats. Its files aren't
+  loaded to the phone: `POST /api/uploads/copy` makes them ready for the other chat, and checks that it takes them
+  before anything goes out. A chat past WhatsApp's 24 hours can't be picked. Notes never go on, and the server
+  refuses them too.
+- **Stars** (`app/(app)/starred.tsx`, `lib/stars.ts`) are each person's own: table `message_star`, `/api/stars`. The list
+  is in the You tab, and for one chat behind its name. Pressing one loads the chat back to it, as searching does. So in a chat, swiping back starts at the edge of the screen (`fullScreenGestureEnabled: false`).
   Who may do what follows the website: reactions and answers need an open reply window, and not on email.
 - **Templates** (`app/(app)/template/[id].tsx`, `lib/templates.ts`) show only what's approved for the chat's channel,
   drawn by the same component as in the chat. Writing and publishing them stays on the website.

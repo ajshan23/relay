@@ -182,6 +182,8 @@ export type Message = {
   reactions: { emoji: string; by: string | null; mine?: boolean }[];
   replyTo: (Preview & { id: string }) | null;
   receipts: { delivered: number; read: number } | null;
+  /** You starred it. */
+  starred?: boolean;
   /** Set on messages shown before the server confirmed them. */
   pending?: boolean;
 };
@@ -241,4 +243,14 @@ export type ChannelMeta = {
   registration?: { status?: string; error?: string };
   coexistence?: { windowEndsAt?: string; contacts?: CoexistenceSync; history?: CoexistenceSync };
   fake?: boolean;
+};
+
+/** A starred message in the list of them, with the chat it's in. */
+export type StarredMessage = {
+  id: string;
+  starredAt: string;
+  sentAt: string;
+  /** What it says, and whose it is, as in the chat list. */
+  preview: Preview;
+  chat: { id: string; title: string; kind: "direct" | "group"; channelType: string };
 };

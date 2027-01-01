@@ -1,7 +1,7 @@
 import type { Message } from "@relay/core/inbox-types";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { Copy, Download, type LucideIcon, Plus, Reply } from "lucide-react-native";
+import { Copy, Download, Forward, type LucideIcon, Plus, Reply, Star, StarOff } from "lucide-react-native";
 import { type ReactNode, useEffect, useState } from "react";
 import { BackHandler, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import Animated, {
@@ -14,7 +14,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
-import { str } from "@/lib/message-words";
+import { canForward, filesIn, wordsOf } from "@/lib/message-words";
 import { useColors, useIsDark } from "@/lib/theme";
 import { Glass } from "./glass";
 import { Text } from "./text";
@@ -33,23 +33,8 @@ const more = [
   ...["✨", "⭐", "💐", "🌹", "🎂", "☕"],
 ];
 
-/** The words somebody would want to copy; null when there are none. */
-const wordsOf = (m: Message) =>
-  str(m.content.text) ??
-  str(m.content.body) ??
-  str(m.content.caption) ??
-  str((m.content.media as { caption?: unknown } | undefined)?.caption);
-
-/** A photo, video or document that's here to be saved. */
-const hasFile = (m: Message) =>
-  ["image", "video", "document"].includes(m.type) && m.attachments[0]?.status === "stored";
-
 /** Whether holding this message offers anything. */
-export const hasActions = (m: Message, can: { react: boolean; reply: boolean }) =>
-  !m.pending &&
-  m.type !== "note" &&
-  m.type !== "call" &&
-  (can.react || can.reply || !!wordsOf(m) || hasFile(m));
+export const hasActions = (m: Message) => !m.pending && m.type !== "note" && m.type !== "call";
 
 /** The sizes of WhatsApp's own on an iPhone with iOS 26, so it feels the same under the thumb. */
 const GAP = 7;
@@ -71,6 +56,8 @@ export function HeldMessage({
   frame,
   onReact,
   onReply,
+  onForward,
+  onStar,
   onSave,
   onClose,
   children,
@@ -80,6 +67,8 @@ export function HeldMessage({
   /** Given while the channel takes reactions on it. */
   onReact?: (m: Message, emoji: string) => void;
   onReply?: (m: Message) => void;
+  onForward: (m: Message) => void;
+  onStar: (m: Message, starred: boolean) => void;
   /** Shows its file in the phone's own viewer, which saves and shares it. */
   onSave: (m: Message) => void;
   onClose: () => void;
@@ -98,6 +87,7 @@ export function HeldMessage({
 
   const rows: { icon: LucideIcon; label: string; run: () => void }[] = [
     ...(onReply ? [{ icon: Reply, label: "Reply", run: () => onReply(m) }] : []),
+    ...(canForward(m) ? [{ icon: Forward, label: "Forward", run: () => onForward(m) }] : []),
     ...(words
       ? [
           {
@@ -107,7 +97,12 @@ export function HeldMessage({
           },
         ]
       : []),
-    ...(hasFile(m) ? [{ icon: Download, label: "Save or share", run: () => onSave(m) }] : []),
+    m.starred
+      ? { icon: StarOff, label: "Unstar", run: () => onStar(m, false) }
+      : { icon: Star, label: "Star", run: () => onStar(m, true) },
+    ...(filesIn(m).length && ["image", "video", "document"].includes(m.type)
+      ? [{ icon: Download, label: "Save or share", run: () => onSave(m) }]
+      : []),
   ];
   const first = mine && !quick.includes(mine) ? [mine, ...quick.slice(0, 5)] : quick;
   const react = (e: string) => choose(() => onReact?.(m, e === mine ? "" : e));

@@ -3,7 +3,7 @@ import type { ConversationRow } from "@relay/core/inbox-types";
 import { CircleCheck, Sparkles } from "lucide-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
-import { formatText } from "@/lib/formatted-text";
+import { plainWords } from "@/lib/formatted-text";
 import { radius, useColors } from "@/lib/theme";
 import { Avatar } from "./avatar";
 import { Tag } from "./tag";
@@ -30,11 +30,7 @@ export const ChatRow = memo(function ChatRow({
   const colors = useColors();
   const unread = row.unreadCount > 0;
   const time = listTime(row.activityAt);
-  // Without WhatsApp's marks: "our new clinic", not "our *new clinic*".
-  const preview = formatText(previewLine(row.preview, row.kind, me?.name))
-    .map((p) => p.text)
-    .join("")
-    .replace(/\s+/g, " ");
+  const preview = plainWords(previewLine(row.preview, row.kind, me?.name));
   const state = row.status === "open" && !row.snoozedUntil ? row.aiState : null;
   const about = [
     state === "done" ? "Handled" : null,

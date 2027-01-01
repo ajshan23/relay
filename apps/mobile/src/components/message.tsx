@@ -1,6 +1,6 @@
 import { clockTime, failureText, kindWord } from "@relay/core/inbox-format";
 import type { Message as Msg } from "@relay/core/inbox-types";
-import { Check, CheckCheck, CircleAlert, Clock, Megaphone, Sparkles } from "lucide-react-native";
+import { Check, CheckCheck, CircleAlert, Clock, Megaphone, Sparkles, Star } from "lucide-react-native";
 import { type ComponentRef, memo, type RefObject, useRef } from "react";
 import { Pressable, View } from "react-native";
 import { str } from "@/lib/message-words";
@@ -128,7 +128,7 @@ function Said(props: SaidProps) {
       </View>
       {m.status === "failed" ? (
         <Failure message={m} onRetry={onRetry} />
-      ) : last ? (
+      ) : last || m.starred ? (
         <Meta message={m} onHold={hold} />
       ) : null}
     </View>
@@ -250,9 +250,13 @@ function Meta({ message: m, onHold }: { message: Msg; onHold?: () => void }) {
   return (
     <View
       accessible
-      accessibilityLabel={[clockTime(m.sentAt), words?.toLowerCase()].filter(Boolean).join(", ")}
+      accessibilityLabel={[clockTime(m.sentAt), words?.toLowerCase(), m.starred ? "starred" : null]
+        .filter(Boolean)
+        .join(", ")}
       // Holding and pulling a message are for fingers; a screen reader offers the same from here.
-      accessibilityActions={onHold ? [{ name: "options", label: "React, reply or copy" }] : undefined}
+      accessibilityActions={
+        onHold ? [{ name: "options", label: "React, reply, forward and more" }] : undefined
+      }
       onAccessibilityAction={() => onHold?.()}
       style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4, paddingHorizontal: 12 }}
     >
@@ -261,6 +265,7 @@ function Meta({ message: m, onHold }: { message: Msg; onHold?: () => void }) {
           .filter(Boolean)
           .join(" · ")}
       </Text>
+      {m.starred ? <Star size={11} color={colors.mutedForeground} fill={colors.mutedForeground} /> : null}
       {Icon ? (
         <Icon size={13} color={seen ? colors.primary : colors.mutedForeground} strokeWidth={2.4} />
       ) : null}

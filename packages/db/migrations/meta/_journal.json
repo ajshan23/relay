@@ -407,6 +407,13 @@
       "when": 1798726981990,
       "tag": "0057_phones",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798790508862,
+      "tag": "0058_message_stars",
+      "breakpoints": true
     }
   ]
 }

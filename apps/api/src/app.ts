@@ -22,6 +22,7 @@ import { contactImportRoutes } from "./modules/contacts/imports";
 import { contactListRoutes } from "./modules/contacts/lists";
 import { contactFieldRoutes, contactRoutes, contactViewRoutes, tagRoutes } from "./modules/contacts/routes";
 import { conversationRoutes } from "./modules/conversations/routes";
+import { starRoutes } from "./modules/conversations/stars";
 import { developerGraphRoutes } from "./modules/developers/graph";
 import { developerKeyRoutes } from "./modules/developers/keys";
 import { fileRoutes } from "./modules/files/routes";
@@ -111,6 +112,7 @@ export function createApp(ctx: AppContext) {
   app.route("/api/team", teamRoutes(ctx));
   app.route("/api/roles", roleRoutes(ctx));
   app.route("/api/conversations", conversationRoutes(ctx));
+  app.route("/api/stars", starRoutes(ctx));
   app.route("/api/channels", channelRoutes(ctx));
   app.route("/api/calls", callRoutes(ctx));
   app.route("/api/groups", groupRoutes(ctx));

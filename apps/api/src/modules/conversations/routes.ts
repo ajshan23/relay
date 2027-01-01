@@ -45,6 +45,7 @@ import {
 import { draftReply } from "./draft";
 import { composeEmail, emailBody } from "./email";
 import { startBody, startConversation } from "./start";
+import { starredAmong } from "./stars";
 import { chatState } from "./state";
 
 export { reachableBranches } from "./access";
@@ -896,7 +897,7 @@ export function conversationRoutes(ctx: AppContext) {
     const ids = page.map((m) => m.id);
     const externalIds = page.map((m) => m.externalId).filter((x): x is string => !!x);
 
-    const [files, reactions, quoted, receipts] = ids.length
+    const [files, reactions, quoted, receipts, stars] = ids.length
       ? await Promise.all([
           ctx.db
             .select({
@@ -971,8 +972,9 @@ export function conversationRoutes(ctx: AppContext) {
                 .where(inArray(schema.messageReceipt.messageId, ids))
                 .groupBy(schema.messageReceipt.messageId)
             : Promise.resolve([]),
+          starredAmong(ctx, c.var.access.userId, ids),
         ])
-      : [[], [], [], []];
+      : [[], [], [], [], new Set<string>()];
 
     const byExternal = new Map(page.filter((m) => m.externalId).map((m) => [m.externalId, m.id]));
     // One reaction per person per message; the business (everyone on the team) counts as one, as on WhatsApp.
@@ -1031,6 +1033,8 @@ export function conversationRoutes(ctx: AppContext) {
           return q ? { id: q.id, ...messagePreview(q.type, q.content, q.direction) } : null;
         })(),
         receipts: receipts.find((r) => r.messageId === m.id) ?? null,
+        /** By the person asking; everybody has their own. */
+        starred: stars.has(m.id),
       })),
       nextBefore: rows.length > HISTORY_PAGE ? (page[0]?.id ?? null) : null,
     });

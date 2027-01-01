@@ -90,27 +90,24 @@ export function settleStandIn(chat: Chat, standInId: string, realId: string | nu
   };
 }
 
-/** Our reaction on a message: another one in its place, or none with "". */
-export function setReaction(chat: Chat, messageId: string, emoji: string): Chat {
+/** One message as it is now, everything else left as it was. */
+function changeMessage(chat: Chat, messageId: string, change: (m: Message) => Message): Chat {
   return {
     ...chat,
     pages: chat.pages.map((p) =>
       p.messages.some((m) => m.id === messageId)
-        ? {
-            ...p,
-            messages: p.messages.map((m) =>
-              m.id === messageId
-                ? {
-                    ...m,
-                    reactions: [
-                      ...m.reactions.filter((r) => !r.mine),
-                      ...(emoji ? [{ emoji, by: null, mine: true }] : []),
-                    ],
-                  }
-                : m,
-            ),
-          }
+        ? { ...p, messages: p.messages.map((m) => (m.id === messageId ? change(m) : m)) }
         : p,
     ),
   };
 }
+
+/** Our reaction on a message: another one in its place, or none with "". */
+export const setReaction = (chat: Chat, messageId: string, emoji: string) =>
+  changeMessage(chat, messageId, (m) => ({
+    ...m,
+    reactions: [...m.reactions.filter((r) => !r.mine), ...(emoji ? [{ emoji, by: null, mine: true }] : [])],
+  }));
+
+export const setStar = (chat: Chat, messageId: string, starred: boolean) =>
+  changeMessage(chat, messageId, (m) => ({ ...m, starred }));

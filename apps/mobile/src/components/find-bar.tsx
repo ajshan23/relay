@@ -1,4 +1,3 @@
-import type { Message } from "@relay/core/inbox-types";
 import { ChevronDown, ChevronUp, type LucideIcon, X } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
@@ -10,21 +9,16 @@ import { useSettled } from "@/lib/use-settled";
 import { Glass } from "./glass";
 import { Text } from "./text";
 
-/** How many pages back a match is fetched from before its words are shown here instead. */
-const MAX_PAGES = 20;
-
 /** Looks for words in the whole chat, in place of its header. Up goes to older ones, down to newer. */
 export function FindBar({
   chatId,
-  messages,
-  loadOlder,
+  reach,
   onFound,
   onClose,
 }: {
   chatId: string;
-  messages: Message[];
-  /** Loads a page further back; false when there is none. */
-  loadOlder: () => Promise<boolean>;
+  /** Loads the chat back to a message; false when it's too far back to show. */
+  reach: (id: string) => Promise<boolean>;
   /** The message to show, or null. */
   onFound: (id: string | null) => void;
   onClose: () => void;
@@ -39,8 +33,8 @@ export function FindBar({
   const [far, setFar] = useState<Match | null>(null);
   const [looking, setLooking] = useState(false);
   const current = matches[Math.min(index, matches.length - 1)];
-  const now = useRef({ messages, loadOlder, onFound });
-  now.current = { messages, loadOlder, onFound };
+  const now = useRef({ reach, onFound });
+  now.current = { reach, onFound };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: other words start at the newest match
   useEffect(() => setIndex(0), [q]);
@@ -53,18 +47,13 @@ export function FindBar({
       return;
     }
     let here = true;
-    const shown = () => now.current.messages.some((m) => m.id === current.id);
     const go = async () => {
       setLooking(true);
-      for (let page = 0; here && !shown() && page < MAX_PAGES; page++) {
-        if (!(await now.current.loadOlder())) break;
-        // The page has to be on screen before looking again.
-        await new Promise((r) => setTimeout(r, 30));
-      }
+      const there = await now.current.reach(current.id);
       if (!here) return;
       setLooking(false);
-      now.current.onFound(shown() ? current.id : null);
-      if (!shown()) setFar(current);
+      now.current.onFound(there ? current.id : null);
+      if (!there) setFar(current);
     };
     void go().catch(() => here && setLooking(false));
     return () => {

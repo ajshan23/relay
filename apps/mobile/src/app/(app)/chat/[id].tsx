@@ -36,6 +36,7 @@ import { useMe } from "@/lib/me";
 import { replyLock } from "@/lib/message-words";
 import { lookingAt } from "@/lib/phone-push";
 import { whenLabel } from "@/lib/snooze";
+import { useStar } from "@/lib/stars";
 import { radius, useCanvas, useColors } from "@/lib/theme";
 import { type TimelineItem, timeline, type Visit } from "@/lib/timeline";
 import { stopVoice } from "@/lib/voice-player";
@@ -43,13 +44,14 @@ import { stopVoice } from "@/lib/voice-player";
 const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
 
 export default function ChatScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  // `message`: one to go to, from the starred ones. `at` makes the same one twice two requests.
+  const { id, message, at } = useLocalSearchParams<{ id: string; message?: string; at?: string }>();
   // Another chat is another screen: nothing of the one before stays.
-  return <Chat key={id} id={id} />;
+  return <Chat key={id} id={id} goTo={message} goAt={at} />;
 }
 
 /** The chat fills the whole screen; everything else floats over it. */
-function Chat({ id }: { id: string }) {
+function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) {
   const colors = useColors();
   const canvas = useCanvas();
   const me = useMe().data?.user;
@@ -84,20 +86,37 @@ function Chat({ id }: { id: string }) {
   const visit = useReading(id, all.findLast((m) => m.direction === "inbound")?.id);
   const items = useMemo(() => timeline(all, visit), [all, visit]);
 
+  const reach = useReach(all, messages);
+  const ready = !!messages.data && !!d;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per request, as soon as the chat is there
+  useEffect(() => {
+    if (!goTo || !ready) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let here = true;
+    void reach(goTo).then((there) => {
+      if (!here) return;
+      if (!there) return Alert.alert("Too far back", "This message is too far back to show it here.");
+      setFound(goTo);
+      timer = setTimeout(() => setFound(null), 2600);
+    });
+    return () => {
+      here = false;
+      clearTimeout(timer);
+    };
+  }, [goTo, goAt, ready]);
+
   const retry = useRetry(id);
   const react = useReact(id);
+  const star = useStar(id);
   const canRetry = !!d && !replyLock(d);
   // An email answers the whole thread; and a number WhatsApp doesn't react on gets no smileys.
   const canReply = canRetry && d.channel.type !== "email";
   const canReact = canReply && !!d.capabilities?.reactions;
-  const hold = useCallback(
-    (message: Msg, frame: Frame) => {
-      if (!hasActions(message, { react: canReact, reply: canReply })) return;
-      Keyboard.dismiss();
-      setHeld({ message, frame });
-    },
-    [canReact, canReply],
-  );
+  const hold = useCallback((message: Msg, frame: Frame) => {
+    if (!hasActions(message)) return;
+    Keyboard.dismiss();
+    setHeld({ message, frame });
+  }, []);
   const sendAgain = useCallback(
     (m: Msg, confirm = false) =>
       retry.mutate(
@@ -242,12 +261,7 @@ function Chat({ id }: { id: string }) {
             {finding ? (
               <FindBar
                 chatId={id}
-                messages={all}
-                loadOlder={async () => {
-                  if (!messages.hasNextPage) return false;
-                  const r = await messages.fetchNextPage();
-                  return !r.isError;
-                }}
+                reach={reach}
                 onFound={setFound}
                 onClose={() => {
                   setFinding(false);
@@ -320,6 +334,13 @@ function Chat({ id }: { id: string }) {
               : undefined
           }
           onReply={canReply ? setAnswering : undefined}
+          onForward={(m) => router.push({ pathname: "/forward", params: { chat: id, message: m.id } })}
+          onStar={(m, starred) =>
+            star.mutate(
+              { messageId: m.id, starred },
+              { onError: (err) => Alert.alert("That didn't work", errorText(err)) },
+            )
+          }
           onSave={saveFile}
           onClose={() => setHeld(null)}
         >
@@ -335,6 +356,25 @@ function Chat({ id }: { id: string }) {
       ) : null}
     </View>
   );
+}
+
+/** How far back a message is looked for: pages of 50. */
+const MAX_PAGES = 20;
+
+/** Loads a chat back until a message is in it. False when it's gone, or too far back. */
+function useReach(all: Msg[], messages: ReturnType<typeof useMessages>) {
+  const now = useRef({ all, messages });
+  now.current = { all, messages };
+  return useCallback(async (messageId: string) => {
+    const there = () => now.current.all.some((m) => m.id === messageId);
+    for (let page = 0; !there() && page < MAX_PAGES; page++) {
+      if (!now.current.messages.hasNextPage) return false;
+      if ((await now.current.messages.fetchNextPage()).isError) return false;
+      // The page has to be on screen before looking again.
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    return there();
+  }, []);
 }
 
 /** The phone's own viewer shows the file, and can save and share it. */
