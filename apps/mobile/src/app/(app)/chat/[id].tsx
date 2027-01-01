@@ -10,6 +10,7 @@ import {
   Alert,
   AppState,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -23,12 +24,13 @@ import { Composer } from "@/components/composer";
 import { EdgeFade } from "@/components/fade";
 import { FindBar } from "@/components/find-bar";
 import { Glass } from "@/components/glass";
+import { type Frame, HeldMessage, hasActions } from "@/components/held-message";
 import { MediaViewer, type Shown } from "@/components/media-viewer";
-import { Message } from "@/components/message";
-import { hasActions, MessageActions } from "@/components/message-actions";
+import { Bubble, Message } from "@/components/message";
 import { OfflinePill } from "@/components/offline-pill";
 import { Text } from "@/components/text";
 import { ApiError, errorText } from "@/lib/api";
+import { openFile } from "@/lib/files";
 import { useChat, useHandler, useMarkRead, useMessages, useReact, useRetry, useTakeOver } from "@/lib/inbox";
 import { useMe } from "@/lib/me";
 import { replyLock } from "@/lib/message-words";
@@ -58,7 +60,7 @@ function Chat({ id }: { id: string }) {
   const [away, setAway] = useState(false);
   const [about, setAbout] = useState(false);
   /** The message being held, and the one being answered. */
-  const [held, setHeld] = useState<Msg | null>(null);
+  const [held, setHeld] = useState<{ message: Msg; frame: Frame } | null>(null);
   const [answering, setAnswering] = useState<Msg | null>(null);
   const [finding, setFinding] = useState(false);
   const [found, setFound] = useState<string | null>(null);
@@ -89,7 +91,11 @@ function Chat({ id }: { id: string }) {
   const canReply = canRetry && d.channel.type !== "email";
   const canReact = canReply && !!d.capabilities?.reactions;
   const hold = useCallback(
-    (m: Msg) => hasActions(m, { react: canReact, reply: canReply }) && setHeld(m),
+    (message: Msg, frame: Frame) => {
+      if (!hasActions(message, { react: canReact, reply: canReply })) return;
+      Keyboard.dismiss();
+      setHeld({ message, frame });
+    },
     [canReact, canReply],
   );
   const sendAgain = useCallback(
@@ -114,6 +120,9 @@ function Chat({ id }: { id: string }) {
     [retry.mutate],
   );
 
+  // Drawn again on top while it's held, with the corners it has in its place.
+  const lifted = items.find((i) => i.kind === "message" && i.message.id === held?.message.id);
+
   // The search found one: bring it to the middle of the screen.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new message doesn't pull the screen back to it
   useEffect(() => {
@@ -132,183 +141,209 @@ function Chat({ id }: { id: string }) {
   const gone = broken instanceof ApiError && broken.status === 404;
 
   return (
-    // "padding" on both kinds of phone: it only fills what the keyboard still covers.
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: canvas[1] }}>
-      <LinearGradient colors={canvas} style={{ position: "absolute", inset: 0 }} />
-      <View style={{ flex: 1 }}>
-        {broken ? (
-          <View style={{ flex: 1, justifyContent: "center", gap: 18, padding: 36 }}>
-            <Text align="center" color="mutedForeground">
-              {gone
-                ? "This chat isn't here any more, or it's in a branch you can't reach."
-                : errorText(broken)}
-            </Text>
-            <Button
-              label={gone ? "Back to chats" : "Try again"}
-              kind="outline"
-              onPress={() => (gone ? back() : void Promise.all([chat.refetch(), messages.refetch()]))}
-            />
-          </View>
-        ) : messages.isPending || !d ? (
-          <ActivityIndicator color={colors.mutedForeground} style={{ flex: 1 }} />
-        ) : (
-          <FlatList
-            ref={list}
-            inverted
-            data={items}
-            keyExtractor={(item) => item.key}
-            renderItem={({ item }) =>
-              item.kind === "message" ? (
-                <Message
-                  message={item.message}
-                  first={item.first}
-                  last={item.last}
-                  isGroup={d.conversation.kind === "group"}
-                  myId={me?.id}
-                  them={d.conversation.title}
-                  onOpen={setShown}
-                  onRetry={canRetry ? sendAgain : undefined}
-                  onHold={item.message.pending ? undefined : hold}
-                  onReply={canReply && !item.message.pending ? setAnswering : undefined}
-                  found={item.message.id === found}
-                />
-              ) : item.kind === "day" ? (
-                <Text
-                  size="caption"
-                  weight="medium"
-                  color="mutedForeground"
-                  align="center"
-                  style={{ marginTop: 20, marginBottom: 2 }}
-                >
-                  {item.label}
-                </Text>
-              ) : (
-                <UnreadLine count={item.count} />
-              )
-            }
-            // Upside down: the list's top is the bottom of the screen.
-            contentContainerStyle={{ paddingHorizontal: 12, paddingTop: bottom + 4, paddingBottom: top }}
-            contentInsetAdjustmentBehavior="never"
-            automaticallyAdjustsScrollIndicatorInsets={false}
-            scrollIndicatorInsets={{ top: bottom, bottom: top }}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="interactive"
-            // Reading further back: a new message doesn't move what's on screen.
-            maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
-            scrollEventThrottle={64}
-            onScroll={(e) => setAway(e.nativeEvent.contentOffset.y > 400)}
-            // Far away rows aren't drawn yet: go near it first, then to it.
-            onScrollToIndexFailed={({ index, averageItemLength }) => {
-              list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
-              setTimeout(
-                () => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true }),
-                150,
-              );
-            }}
-            onEndReachedThreshold={0.8}
-            onEndReached={() => {
-              if (messages.hasNextPage && !messages.isFetchingNextPage) void messages.fetchNextPage();
-            }}
-            ListEmptyComponent={
-              <Text align="center" color="mutedForeground" style={{ padding: 30 }}>
-                No messages yet.
+    <View style={{ flex: 1, backgroundColor: canvas[1] }}>
+      {/* "padding" on both kinds of phone: it only fills what the keyboard still covers. */}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <LinearGradient colors={canvas} style={{ position: "absolute", inset: 0 }} />
+        <View style={{ flex: 1 }}>
+          {broken ? (
+            <View style={{ flex: 1, justifyContent: "center", gap: 18, padding: 36 }}>
+              <Text align="center" color="mutedForeground">
+                {gone
+                  ? "This chat isn't here any more, or it's in a branch you can't reach."
+                  : errorText(broken)}
               </Text>
-            }
-            ListFooterComponent={
-              messages.isFetchingNextPage ? (
-                <ActivityIndicator color={colors.mutedForeground} style={{ padding: 16 }} />
-              ) : undefined
-            }
-          />
-        )}
-
-        <EdgeFade edge="top" size={top + 16} color={canvas[0]} />
-        <View
-          pointerEvents="box-none"
-          onLayout={(e) => setTop(e.nativeEvent.layout.height)}
-          style={{ position: "absolute", top: 0, left: 0, right: 0, gap: 8, paddingBottom: 6 }}
-        >
-          {finding ? (
-            <FindBar
-              chatId={id}
-              messages={all}
-              loadOlder={async () => {
-                if (!messages.hasNextPage) return false;
-                const r = await messages.fetchNextPage();
-                return !r.isError;
-              }}
-              onFound={setFound}
-              onClose={() => {
-                setFinding(false);
-                setFound(null);
-              }}
-            />
+              <Button
+                label={gone ? "Back to chats" : "Try again"}
+                kind="outline"
+                onPress={() => (gone ? back() : void Promise.all([chat.refetch(), messages.refetch()]))}
+              />
+            </View>
+          ) : messages.isPending || !d ? (
+            <ActivityIndicator color={colors.mutedForeground} style={{ flex: 1 }} />
           ) : (
-            <Header detail={d} onPress={() => setAbout(true)} />
-          )}
-          {d?.conversation.kind === "direct" && !finding ? (
-            <HandlerBar id={id} branch={d.branch?.id ?? ""} />
-          ) : null}
-          <OfflinePill />
-        </View>
-
-        <EdgeFade edge="bottom" size={bottom + 12} color={canvas[1]} />
-        <View
-          pointerEvents="box-none"
-          onLayout={(e) => setBottom(e.nativeEvent.layout.height)}
-          style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
-        >
-          {d && !broken && !finding ? (
-            <Composer
-              detail={d}
-              myName={me?.name ?? ""}
-              onSent={toEnd}
-              answering={answering}
-              onAnswering={setAnswering}
-            />
-          ) : null}
-        </View>
-
-        {away ? (
-          <View style={{ position: "absolute", right: 14, bottom: bottom + 8 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Go to the newest message"
-              onPress={toEnd}
-            >
-              <Glass radius={22} interactive style={{ width: 44, height: 44, ...middle }}>
-                <ArrowDown size={20} color={colors.foreground} />
-              </Glass>
-            </Pressable>
-          </View>
-        ) : null}
-      </View>
-      {d ? (
-        <ChatSheet
-          detail={d}
-          open={about}
-          onClose={() => setAbout(false)}
-          onPutAway={back}
-          onFind={() => setFinding(true)}
-        />
-      ) : null}
-      <MessageActions
-        message={held}
-        onReact={
-          canReact
-            ? (m, emoji) =>
-                react.mutate(
-                  { messageId: m.id, emoji },
-                  { onError: (err) => Alert.alert("No reaction sent", errorText(err)) },
+            <FlatList
+              ref={list}
+              inverted
+              data={items}
+              keyExtractor={(item) => item.key}
+              renderItem={({ item }) =>
+                item.kind === "message" ? (
+                  <Message
+                    message={item.message}
+                    first={item.first}
+                    last={item.last}
+                    isGroup={d.conversation.kind === "group"}
+                    myId={me?.id}
+                    them={d.conversation.title}
+                    onOpen={setShown}
+                    onRetry={canRetry ? sendAgain : undefined}
+                    onHold={item.message.pending ? undefined : hold}
+                    onReply={canReply && !item.message.pending ? setAnswering : undefined}
+                    found={item.message.id === found}
+                    held={item.message.id === held?.message.id}
+                  />
+                ) : item.kind === "day" ? (
+                  <Text
+                    size="caption"
+                    weight="medium"
+                    color="mutedForeground"
+                    align="center"
+                    style={{ marginTop: 20, marginBottom: 2 }}
+                  >
+                    {item.label}
+                  </Text>
+                ) : (
+                  <UnreadLine count={item.count} />
                 )
-            : undefined
-        }
-        onReply={canReply ? setAnswering : undefined}
-        onClose={() => setHeld(null)}
-      />
-      <MediaViewer shown={shown} onClose={() => setShown(null)} />
-    </KeyboardAvoidingView>
+              }
+              // Upside down: the list's top is the bottom of the screen.
+              contentContainerStyle={{ paddingHorizontal: 12, paddingTop: bottom + 4, paddingBottom: top }}
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustsScrollIndicatorInsets={false}
+              scrollIndicatorInsets={{ top: bottom, bottom: top }}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              // Reading further back: a new message doesn't move what's on screen.
+              maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
+              scrollEventThrottle={64}
+              onScroll={(e) => setAway(e.nativeEvent.contentOffset.y > 400)}
+              // Far away rows aren't drawn yet: go near it first, then to it.
+              onScrollToIndexFailed={({ index, averageItemLength }) => {
+                list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+                setTimeout(
+                  () => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true }),
+                  150,
+                );
+              }}
+              onEndReachedThreshold={0.8}
+              onEndReached={() => {
+                if (messages.hasNextPage && !messages.isFetchingNextPage) void messages.fetchNextPage();
+              }}
+              ListEmptyComponent={
+                <Text align="center" color="mutedForeground" style={{ padding: 30 }}>
+                  No messages yet.
+                </Text>
+              }
+              ListFooterComponent={
+                messages.isFetchingNextPage ? (
+                  <ActivityIndicator color={colors.mutedForeground} style={{ padding: 16 }} />
+                ) : undefined
+              }
+            />
+          )}
+
+          <EdgeFade edge="top" size={top + 16} color={canvas[0]} />
+          <View
+            pointerEvents="box-none"
+            onLayout={(e) => setTop(e.nativeEvent.layout.height)}
+            style={{ position: "absolute", top: 0, left: 0, right: 0, gap: 8, paddingBottom: 6 }}
+          >
+            {finding ? (
+              <FindBar
+                chatId={id}
+                messages={all}
+                loadOlder={async () => {
+                  if (!messages.hasNextPage) return false;
+                  const r = await messages.fetchNextPage();
+                  return !r.isError;
+                }}
+                onFound={setFound}
+                onClose={() => {
+                  setFinding(false);
+                  setFound(null);
+                }}
+              />
+            ) : (
+              <Header detail={d} onPress={() => setAbout(true)} />
+            )}
+            {d?.conversation.kind === "direct" && !finding ? (
+              <HandlerBar id={id} branch={d.branch?.id ?? ""} />
+            ) : null}
+            <OfflinePill />
+          </View>
+
+          <EdgeFade edge="bottom" size={bottom + 12} color={canvas[1]} />
+          <View
+            pointerEvents="box-none"
+            onLayout={(e) => setBottom(e.nativeEvent.layout.height)}
+            style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
+          >
+            {d && !broken && !finding ? (
+              <Composer
+                detail={d}
+                myName={me?.name ?? ""}
+                onSent={toEnd}
+                answering={answering}
+                onAnswering={setAnswering}
+              />
+            ) : null}
+          </View>
+
+          {away ? (
+            <View style={{ position: "absolute", right: 14, bottom: bottom + 8 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Go to the newest message"
+                onPress={toEnd}
+              >
+                <Glass radius={22} interactive style={{ width: 44, height: 44, ...middle }}>
+                  <ArrowDown size={20} color={colors.foreground} />
+                </Glass>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+        {d ? (
+          <ChatSheet
+            detail={d}
+            open={about}
+            onClose={() => setAbout(false)}
+            onPutAway={back}
+            onFind={() => setFinding(true)}
+          />
+        ) : null}
+        <MediaViewer shown={shown} onClose={() => setShown(null)} />
+      </KeyboardAvoidingView>
+      {held && d ? (
+        <HeldMessage
+          key={held.message.id}
+          message={held.message}
+          frame={held.frame}
+          onReact={
+            canReact
+              ? (m, emoji) =>
+                  react.mutate(
+                    { messageId: m.id, emoji },
+                    { onError: (err) => Alert.alert("No reaction sent", errorText(err)) },
+                  )
+              : undefined
+          }
+          onReply={canReply ? setAnswering : undefined}
+          onSave={saveFile}
+          onClose={() => setHeld(null)}
+        >
+          <Bubble
+            message={held.message}
+            first={lifted?.kind === "message" ? lifted.first : true}
+            last={lifted?.kind === "message" ? lifted.last : true}
+            isGroup={d.conversation.kind === "group"}
+            them={d.conversation.title}
+            onOpen={setShown}
+          />
+        </HeldMessage>
+      ) : null}
+    </View>
   );
+}
+
+/** The phone's own viewer shows the file, and can save and share it. */
+function saveFile(m: Msg) {
+  const file = m.attachments[0];
+  if (!file?.url) return;
+  const ending = file.mimeType?.split("/")[1]?.split(";")[0]?.replace("jpeg", "jpg");
+  const name = file.fileName ?? `${m.type === "image" ? "photo" : m.type}${ending ? `.${ending}` : ""}`;
+  openFile(file.url, name, file.mimeType).catch((err) => Alert.alert("It can't be opened", errorText(err)));
 }
 
 const middle = { alignItems: "center", justifyContent: "center" } as const;

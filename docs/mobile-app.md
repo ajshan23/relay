@@ -74,8 +74,10 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   or when the phone changes network. Without it, the inbox is refreshed every 30 seconds.
 - **A reply either goes out now or comes back.** Without a signal the app says so and gives the words back; it
   never keeps a message to send later.
-- **Holding and pulling a message** (`components/swipe-row.tsx`): hold it to react, answer or copy; pull it to the
-  right to answer. So in a chat, swiping back starts at the edge of the screen (`fullScreenGestureEnabled: false`).
+- **Holding a message** (`components/held-message.tsx`) works like WhatsApp on iOS 26: the message stays in its place,
+  the reactions on a piece of glass over it, and reply, copy and save on another under it. A tall message keeps its
+  size and the menu lies over it. Everything grows and shrinks; nothing fades, because of the glass.
+- **Pulling a message** (`components/swipe-row.tsx`) to the right answers it. So in a chat, swiping back starts at the edge of the screen (`fullScreenGestureEnabled: false`).
   Who may do what follows the website: reactions and answers need an open reply window, and not on email.
 - **Templates** (`app/(app)/template/[id].tsx`, `lib/templates.ts`) show only what's approved for the chat's channel,
   drawn by the same component as in the chat. Writing and publishing them stays on the website.
