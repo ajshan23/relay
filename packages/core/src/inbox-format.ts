@@ -114,3 +114,14 @@ export function failureText(m: Message) {
 export const kindWord = (type: string) => kindWords[type] ?? "Message";
 
 export const members = (n: number) => `${n} ${n === 1 ? "member" : "members"}`;
+
+/** The words of a message that can be read in another language: written, under a picture, or said in a recording. */
+export function translatableText(type: string, c: Record<string, unknown>): string | null {
+  if (type === "note" || type === "call" || type === "reaction" || c.deleted === true) return null;
+  const media = c.media as { caption?: unknown } | undefined;
+  const text = [c.text, c.body, c.caption, media?.caption, c.transcript].find(
+    (x): x is string => typeof x === "string" && /\p{L}/u.test(x),
+  );
+  // A very long email isn't a chat message any more.
+  return text && text.length <= 4_000 ? text : null;
+}

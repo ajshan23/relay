@@ -1,7 +1,17 @@
 import type { Message } from "@relay/core/inbox-types";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { Copy, Download, Forward, type LucideIcon, Plus, Reply, Star, StarOff } from "lucide-react-native";
+import {
+  Copy,
+  Download,
+  Forward,
+  Languages,
+  type LucideIcon,
+  Plus,
+  Reply,
+  Star,
+  StarOff,
+} from "lucide-react-native";
 import { type ReactNode, useEffect, useState } from "react";
 import { BackHandler, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import Animated, {
@@ -59,6 +69,7 @@ export function HeldMessage({
   onReply,
   onForward,
   onStar,
+  onTranslate,
   onSave,
   onClose,
   children,
@@ -71,6 +82,8 @@ export function HeldMessage({
   onForward: (m: Message) => void;
   /** Given to those who may: a star is the whole team's. */
   onStar?: (m: Message, starred: boolean) => void;
+  /** Shows it in this person's language, or hides that again. */
+  onTranslate?: { shown: boolean; run: () => void };
   /** Shows its file in the phone's own viewer, which saves and shares it. */
   onSave: (m: Message) => void;
   onClose: () => void;
@@ -96,6 +109,15 @@ export function HeldMessage({
             icon: Copy,
             label: "Copy",
             run: () => void Clipboard.setStringAsync(words).catch(() => undefined),
+          },
+        ]
+      : []),
+    ...(onTranslate
+      ? [
+          {
+            icon: Languages,
+            label: onTranslate.shown ? "Hide translation" : "Translate",
+            run: onTranslate.run,
           },
         ]
       : []),

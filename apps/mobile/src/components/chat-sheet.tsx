@@ -1,4 +1,5 @@
 import type { ConversationDetail } from "@relay/core/inbox-types";
+import { languages } from "@relay/core/languages";
 import { showPhone } from "@relay/core/phone";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
@@ -10,6 +11,7 @@ import {
   Check,
   Clock,
   Contact,
+  Languages,
   Phone,
   PhoneCall,
   Search,
@@ -25,6 +27,7 @@ import { useAssignees, useChangeChat } from "@/lib/inbox";
 import { useMe } from "@/lib/me";
 import { snoozeChoices, snoozeDays, snoozeTimes, whenLabel } from "@/lib/snooze";
 import { useColors } from "@/lib/theme";
+import { nameOf, useTranslating } from "@/lib/translate";
 import { Avatar } from "./avatar";
 import { Chip } from "./chip";
 import { Choice } from "./choice";
@@ -55,12 +58,13 @@ export function ChatSheet({
   const me = useMe().data?.user;
   const id = d.conversation.id;
   const change = useChangeChat(id);
+  const translating = useTranslating(id);
   const team = useAssignees(id, open && !!d.canAssign);
   const phone = d.contact?.identities.find((i) => i.phone)?.phone ?? null;
   const closed = d.conversation.status === "closed";
   const mine = !!me && d.assignee?.id === me.id;
   const snoozed = d.conversation.snoozedUntil;
-  const [page, setPage] = useState<"about" | "snooze" | "time">("about");
+  const [page, setPage] = useState<"about" | "snooze" | "time" | "translate">("about");
   const [day, setDay] = useState(0);
   const days = useMemo(() => (open ? snoozeDays() : []), [open]);
   useEffect(() => {
@@ -81,6 +85,44 @@ export function ChatSheet({
     });
   const give = (userId: string | null) => apply({ assignedUserId: userId }, onClose);
   const tick = <Check size={20} color={colors.primary} strokeWidth={2.5} />;
+
+  if (page === "translate")
+    return (
+      <Sheet open={open} onClose={onClose} title="Translate this chat">
+        <Text size="small" color="mutedForeground" style={{ paddingHorizontal: 20, paddingBottom: 6 }}>
+          You see their messages in your language too, and your replies go out in theirs after you check them.
+          Uses 1 AI credit a day for this chat.
+        </Text>
+        {translating.on ? (
+          <Row
+            title="Don't translate it"
+            onPress={() => {
+              translating.set(null);
+              onClose();
+            }}
+          />
+        ) : null}
+        {/* The one in use, or the phone's own, comes first. */}
+        {[...languages]
+          .sort((a, b) => Number(b.code === translating.to) - Number(a.code === translating.to))
+          .map((l) => {
+            const chosen = translating.on && l.code === translating.to;
+            return (
+              <Row
+                key={l.code}
+                title={l.own}
+                detail={l.own === l.name ? null : l.name}
+                selected={chosen}
+                end={chosen ? tick : null}
+                onPress={() => {
+                  translating.set(l.code);
+                  onClose();
+                }}
+              />
+            );
+          })}
+      </Sheet>
+    );
 
   if (page !== "about")
     return (
@@ -226,6 +268,16 @@ export function ChatSheet({
             setDay(0);
             setPage("snooze");
           }}
+        />
+      ) : null}
+      {d.canWork ? (
+        <Choice
+          icon={Languages}
+          title="Translate this chat"
+          detail={
+            translating.on ? `Into ${nameOf(translating.to)}` : "Read them in your language, answer in theirs"
+          }
+          onPress={() => setPage("translate")}
         />
       ) : null}
       <Choice

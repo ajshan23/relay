@@ -109,5 +109,23 @@ export const setReaction = (chat: Chat, messageId: string, emoji: string) =>
     reactions: [...m.reactions.filter((r) => !r.mine), ...(emoji ? [{ emoji, by: null, mine: true }] : [])],
   }));
 
+/** Translations that came in, kept with their messages as the server keeps them. */
+export const setTranslations = (
+  chat: Chat,
+  to: string,
+  all: Record<string, { text: string | null; language: string }>,
+) =>
+  Object.entries(all).reduce(
+    (c, [id, one]) =>
+      changeMessage(c, id, (m) => ({
+        ...m,
+        content: {
+          ...m.content,
+          translations: { ...(m.content.translations as object | undefined), [to]: one },
+        },
+      })),
+    chat,
+  );
+
 export const setStar = (chat: Chat, messageId: string, starred: boolean) =>
   changeMessage(chat, messageId, (m) => ({ ...m, starred }));

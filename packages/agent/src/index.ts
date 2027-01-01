@@ -15,5 +15,6 @@ export * from "./prompt";
 export * from "./provider";
 export * from "./tasks";
 export * from "./tools";
+export * from "./translate";
 export * from "./types";
 export * from "./voice";

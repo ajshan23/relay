@@ -10,3 +10,6 @@ export const storage = {
 
 /** The lock on this phone: after how many seconds away, or nothing. Goes when somebody signs out. */
 export const LOCK_KEY = "relay.lock";
+
+/** Which chats are translated on this phone, and into what. */
+export const TRANSLATE_KEY = "relay.translate";

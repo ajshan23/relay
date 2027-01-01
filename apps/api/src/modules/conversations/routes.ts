@@ -47,6 +47,7 @@ import { registerPlannedRoutes } from "./planned";
 import { composeReply, sendBody } from "./reply";
 import { startBody, startConversation } from "./start";
 import { chatState } from "./state";
+import { registerTranslateRoutes } from "./translate";
 
 export { reachableBranches } from "./access";
 
@@ -1042,6 +1043,7 @@ export function conversationRoutes(ctx: AppContext) {
   });
 
   registerPlannedRoutes(app, ctx, announce);
+  registerTranslateRoutes(app, ctx);
 
   // Reply with text or a file uploaded first through POST /api/uploads. Sent by the worker.
   app.post("/:id/messages", async (c) => {

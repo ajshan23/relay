@@ -41,6 +41,7 @@ import { whenLabel } from "@/lib/snooze";
 import { useStar } from "@/lib/stars";
 import { radius, useCanvas, useColors } from "@/lib/theme";
 import { type TimelineItem, timeline, type Visit } from "@/lib/timeline";
+import { useTranslating, useTranslations } from "@/lib/translate";
 import { stopVoice } from "@/lib/voice-player";
 
 const back = () => (router.canGoBack() ? router.back() : router.replace("/chats"));
@@ -85,6 +86,7 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
     () => [...(messages.data?.pages ?? [])].reverse().flatMap((p) => p.messages),
     [messages.data],
   );
+  const translations = useTranslations(id, all);
   const visit = useReading(id, all.findLast((m) => m.direction === "inbound")?.id);
   const items = useMemo(() => timeline(all, visit), [all, visit]);
 
@@ -214,6 +216,8 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
                     onReply={canReply && !item.message.pending ? setAnswering : undefined}
                     found={item.message.id === found}
                     held={item.message.id === held?.message.id}
+                    readIn={translations.readIn(item.message)}
+                    translating={translations.isBusy(item.message)}
                   />
                 ) : item.kind === "day" ? (
                   <Text
@@ -359,6 +363,14 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
                   )
               : undefined
           }
+          onTranslate={
+            d.canWork && translations.canTranslate(held.message)
+              ? {
+                  shown: translations.isShown(held.message),
+                  run: () => translations.toggle(held.message),
+                }
+              : undefined
+          }
           onSave={saveFile}
           onClose={() => setHeld(null)}
         >
@@ -369,6 +381,8 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
             isGroup={d.conversation.kind === "group"}
             them={d.conversation.title}
             onOpen={setShown}
+            readIn={translations.readIn(held.message)}
+            translating={translations.isBusy(held.message)}
           />
         </HeldMessage>
       ) : null}
@@ -445,11 +459,13 @@ function Header({
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const translating = useTranslating(d?.conversation.id ?? "").on;
   const about = d
     ? [
         d.visitor?.online ? "On your website now" : d.visitor?.online === false ? "Left your website" : null,
         d.group ? members(d.group.participantCount) : null,
         d.conversation.status === "closed" ? "Closed" : null,
+        translating ? "Translated" : null,
         d.conversation.snoozedUntil ? `Snoozed until ${whenLabel(d.conversation.snoozedUntil)}` : null,
         d.channel.name,
         d.assignee?.name,

@@ -32,6 +32,7 @@
     "./net": "./src/net.ts",
     "./permissions": "./src/permissions.ts",
     "./numbers": "./src/numbers.ts",
+    "./languages": "./src/languages.ts",
     "./phone": "./src/phone.ts",
     "./places": "./src/places.ts",
     "./plans": "./src/plans.ts",

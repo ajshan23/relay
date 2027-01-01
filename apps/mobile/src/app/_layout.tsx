@@ -16,6 +16,7 @@ import { authClient, useSession } from "@/lib/auth";
 import { forgetDrafts } from "@/lib/drafts";
 import { forgetFiles } from "@/lib/files";
 import { useColors, useIsDark } from "@/lib/theme";
+import { forgetTranslating } from "@/lib/translate";
 import { stopVoice } from "@/lib/voice-player";
 
 void SplashScreen.preventAutoHideAsync();
@@ -95,11 +96,12 @@ export default function RootLayout() {
   }, [colors.background]);
 
   // Nothing of one person's is left for the next one who signs in on this phone.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the person changes
   useEffect(
     () => () => {
       queryClient.clear();
       forgetDrafts();
+      // Only after somebody: at the start there was nobody yet, and their choice is still wanted.
+      if (userId) forgetTranslating();
       forgetFiles();
       stopVoice();
       void Image.clearMemoryCache();

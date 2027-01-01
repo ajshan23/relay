@@ -6,6 +6,7 @@ import {
   CircleAlert,
   Clock,
   Forward,
+  Languages,
   Megaphone,
   Sparkles,
   Star,
@@ -16,13 +17,17 @@ import { str } from "@/lib/message-words";
 import {
   type BubbleColors,
   fade,
+  fonts,
   radius,
   useBubbles,
   useCanvas,
   useColors,
   usePersonColors,
 } from "@/lib/theme";
+import { nameOf } from "@/lib/translate";
+import { keptIn } from "@/lib/translate-rules";
 import { Avatar } from "./avatar";
+import { FormattedText } from "./formatted-text";
 import type { Frame } from "./held-message";
 import type { Shown } from "./media-viewer";
 import { buttonsOf, MessageBody, standsAlone } from "./message-body";
@@ -57,6 +62,10 @@ type Props = {
   onReply?: (m: Msg) => void;
   /** The one the search went to. */
   found?: boolean;
+  /** Show it in this language as well, under its own words. */
+  readIn?: string;
+  /** That language is on its way. */
+  translating?: boolean;
 };
 
 export const Message = memo(function Message(props: Props) {
@@ -152,7 +161,9 @@ export function Bubble({
   isGroup,
   them,
   onOpen,
-}: Pick<Props, "message" | "first" | "last" | "isGroup" | "them" | "onOpen">) {
+  readIn,
+  translating = false,
+}: Pick<Props, "message" | "first" | "last" | "isGroup" | "them" | "onOpen" | "readIn" | "translating">) {
   const bubbles = useBubbles();
   const canvas = useCanvas();
   const out = m.direction === "outbound";
@@ -196,6 +207,7 @@ export function Bubble({
         ) : null}
         <Quote message={m} colors={look} them={isGroup ? null : them} />
         <MessageBody message={m} colors={look} onOpen={onOpen} />
+        {readIn ? <Translation message={m} to={readIn} busy={translating} colors={look} /> : null}
       </View>
       {buttons.map((b, i) => (
         <View
@@ -236,6 +248,48 @@ export function Bubble({
         </View>
       ) : null}
     </>
+  );
+}
+
+/** The same words in another language, under a line. */
+function Translation({
+  message: m,
+  to,
+  busy,
+  colors,
+}: {
+  message: Msg;
+  to: string;
+  busy: boolean;
+  colors: BubbleColors;
+}) {
+  const kept = keptIn(m, to);
+  if (!kept?.text && !busy) return null;
+  return (
+    <View
+      style={{
+        gap: 2,
+        marginHorizontal: 14,
+        paddingTop: 7,
+        paddingBottom: 10,
+        borderTopWidth: 1,
+        borderTopColor: "rgba(127, 127, 127, 0.28)",
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+        <Languages size={12} color={colors.quiet} />
+        <Text size="tiny" weight="medium" style={{ color: colors.quiet }}>
+          {kept?.text ? nameOf(to) : "Translating…"}
+        </Text>
+      </View>
+      {kept?.text ? (
+        <FormattedText
+          text={kept.text}
+          linkColor={colors.link}
+          style={{ fontFamily: fonts.regular, fontSize: 16, lineHeight: 22, color: colors.text }}
+        />
+      ) : null}
+    </View>
   );
 }
 

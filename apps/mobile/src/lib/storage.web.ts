@@ -7,3 +7,6 @@ export const storage = {
 };
 
 export const LOCK_KEY = "relay.lock";
+
+/** Which chats are translated on this phone, and into what. */
+export const TRANSLATE_KEY = "relay.translate";

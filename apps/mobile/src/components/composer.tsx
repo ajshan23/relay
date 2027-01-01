@@ -9,6 +9,7 @@ import {
   Clock,
   FileText,
   Images,
+  Languages,
   LayoutTemplate,
   Lock,
   type LucideIcon,
@@ -37,6 +38,7 @@ import { type Later, usePlan } from "@/lib/planned";
 import { useQuickReplies } from "@/lib/quick-replies";
 import { fonts, radius, useColors } from "@/lib/theme";
 import { tokenAt, withMentions } from "@/lib/tokens";
+import { type TranslatedReply, useTranslateReply, useTranslating } from "@/lib/translate";
 import { type Attached, AttachmentTray, useAttachments } from "./attachments";
 import { Choice } from "./choice";
 import { Glass } from "./glass";
@@ -106,6 +108,12 @@ export function Composer({
 
   const send = useSend(id, { email, myName });
   const plan = usePlan(id, { email });
+  const translating = useTranslating(id);
+  const translate = useTranslateReply(id);
+  /** The box holds the reply in their language: from which words, and "as it is" when those should go out. */
+  const [translated, setTranslated] = useState<(TranslatedReply & { before: string }) | "as it is" | null>(
+    null,
+  );
   const addNote = useAddNote(id);
   const typing = useTypingSignal(id);
   const files = useAttachments(id);
@@ -152,9 +160,14 @@ export function Composer({
   const uploading = files.items.some((x) => !x.upload);
   const ready = !over && !uploading && (!!text.trim() || (!note && files.items.length > 0));
 
+  /** Their language comes first; what the AI agent drafted is in it already. */
+  const needsTranslating =
+    translating.on && !note && !drafted && !translated && !!text.trim() && /\p{L}/u.test(text);
+
   function change(value: string) {
     setText(value);
     setError(null);
+    if (!value.trim()) setTranslated(null);
     if (note) return;
     keepDraft(id, value);
     if (d.conversation.kind === "direct" && !email) typing(value);
@@ -198,6 +211,29 @@ export function Composer({
     setText(on ? "" : draftOf(id));
     mentioned.current.clear();
     setTimeout(() => input.current?.focus(), 50);
+  }
+
+  /** Puts the reply in the customer's language into the box. Nothing goes out before somebody saw it. */
+  function translateIt(then: () => void) {
+    const before = text;
+    setError(null);
+    translate.mutate(before.trim(), {
+      onSuccess: (r) => {
+        // They went on writing: that's for the next press.
+        if (typed.current !== before) return;
+        if (r.text === null) {
+          setTranslated("as it is");
+          return then();
+        }
+        setText(r.text);
+        keepDraft(id, r.text);
+        setTranslated({ ...r, before });
+      },
+      onError: (err) => {
+        setError(`Not translated. ${errorText(err)} Press again to send it as it is.`);
+        setTranslated("as it is");
+      },
+    });
   }
 
   function buzz() {
@@ -427,6 +463,24 @@ export function Composer({
                 }}
               />
             ) : null}
+            {translated && translated !== "as it is" ? (
+              <Strip
+                ai
+                icon={Languages}
+                title={
+                  translated.sameNumbers
+                    ? `In ${translated.language}. Check it before you send it.`
+                    : "A number changed. Check prices and times first."
+                }
+                detail={`You wrote: ${translated.before.trim()}`}
+                end="Back to your own words"
+                onEnd={() => {
+                  setText(translated.before);
+                  keepDraft(id, translated.before);
+                  setTranslated("as it is");
+                }}
+              />
+            ) : null}
             {later ? (
               <Strip
                 icon={Clock}
@@ -494,12 +548,27 @@ export function Composer({
               {text.trim() || files.items.length ? (
                 <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)}>
                   <RoundButton
-                    label={note ? "Save the note" : later ? "Choose when it goes" : "Send"}
-                    icon={later ? Clock : ArrowUp}
+                    label={
+                      note
+                        ? "Save the note"
+                        : needsTranslating
+                          ? "Translate"
+                          : later
+                            ? "Choose when it goes"
+                            : "Send"
+                    }
+                    icon={needsTranslating ? Languages : later ? Clock : ArrowUp}
+                    busy={translate.isPending}
                     main
                     disabled={!ready}
-                    onPress={() => (later ? sendLater() : void submit())}
-                    onHold={note ? undefined : sendLater}
+                    onPress={() => {
+                      const go = later ? sendLater : () => void submit();
+                      if (needsTranslating) translateIt(go);
+                      else go();
+                    }}
+                    onHold={
+                      note ? undefined : () => (needsTranslating ? translateIt(sendLater) : sendLater())
+                    }
                   />
                 </Animated.View>
               ) : note ? null : (
@@ -678,7 +747,7 @@ function Strip({
   title,
   detail,
   ai = false,
-  icon: Icon = Reply,
+  icon,
   end,
   onEnd,
 }: {
@@ -691,6 +760,7 @@ function Strip({
   onEnd: () => void;
 }) {
   const colors = useColors();
+  const Icon = icon ?? (ai ? Sparkles : Reply);
   return (
     <View
       style={{
@@ -707,11 +777,7 @@ function Strip({
         backgroundColor: ai ? colors.ai : colors.accent,
       }}
     >
-      {ai ? (
-        <Sparkles size={16} color={colors.aiForeground} />
-      ) : (
-        <Icon size={16} color={colors.accentForeground} />
-      )}
+      <Icon size={16} color={ai ? colors.aiForeground : colors.accentForeground} />
       <View style={{ flex: 1 }}>
         <Text size="caption" weight="semibold" color={ai ? "aiForeground" : "accentForeground"}>
           {title}
