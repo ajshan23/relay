@@ -253,3 +253,107 @@ describe("Phones that are gone", () => {
     assert.equal(await left(), 0);
   });
 });
+
+describe("a customer calls", () => {
+  const callId = id("call");
+  const call = (over: Partial<typeof schema.call.$inferInsert> = {}) =>
+    db
+      .insert(schema.call)
+      .values({
+        id: callId,
+        organizationId: org,
+        branchId: branch,
+        channelAccountId: id("ch"),
+        conversationId: assigned,
+        externalId: callId,
+        direction: "inbound",
+        status: "ringing",
+        ringingAt: new Date(),
+        ...over,
+      })
+      .onConflictDoUpdate({
+        target: schema.call.id,
+        set: { status: "ringing", answeredByUserId: null, answeredByAgentId: null, ...over },
+      });
+  const ring = () => tell({ conversationId: assigned, messageId: null, why: "call", callId });
+  const look = () => {
+    const job = queued.findLast((q) => q.name === "call");
+    queued = [];
+    sent = [];
+    return run({ name: "call", data: job?.data } as never);
+  };
+
+  it("rings for everyone who may answer, whoever has the chat, and not for the others", async () => {
+    await call();
+    await phone(owner, { when: "needed" });
+    await phone(agent);
+    await phone(outsider);
+    await ring();
+    assert.deepEqual(told(), [token(agent), token(owner)].sort());
+    const [m] = sent;
+    assert.match(m?.title ?? "", /^Fatima is calling$/);
+    assert.deepEqual([m?.sound, m?.channelId, m?.ttl], ["ring.wav", "calls", 45]);
+    assert.equal(m?.data.callId, callId);
+  });
+
+  it("is silent in quiet hours, and doesn't ring where notifications are off", async () => {
+    await call();
+    await phone(owner, { quiet: { from: 0, to: 1439 }, timezone: "UTC" });
+    await phone(agent, { when: "off" });
+    await ring();
+    // The last minute of a day isn't in those quiet hours.
+    if (new Date().getUTCHours() * 60 + new Date().getUTCMinutes() < 1439)
+      assert.deepEqual(
+        sent.map((m) => [m.to, m.sound, m.channelId]),
+        [[token(owner), null, "quiet"]],
+      );
+  });
+
+  it("says afterwards who answered, but not to them, and never twice", async () => {
+    await call();
+    await phone(owner);
+    await phone(agent);
+    await ring();
+    await look();
+    assert.deepEqual([sent.length, queued.length], [0, 1], "it still rings: look again later");
+    await call({ status: "active", answeredByUserId: agent });
+    await look();
+    assert.deepEqual(
+      sent.map((m) => [m.to, m.body, m.sound, m.collapseId]),
+      [[token(owner), `${agent} answered this call`, null, callId]],
+    );
+    assert.ok(!queued.some((q) => q.name === "call"));
+  });
+
+  it("says when it was missed, and doesn't ring for one that's over", async () => {
+    await call();
+    await phone(owner);
+    await ring();
+    await call({ status: "missed" });
+    await look();
+    assert.equal(sent[0]?.body, "Missed voice call");
+    sent = [];
+    await ring();
+    assert.deepEqual(sent, []);
+  });
+
+  it("doesn't ring when the AI agent always picks up", async () => {
+    await call();
+    await phone(owner);
+    const agentId = id("agt");
+    await db.insert(schema.aiAgent).values({
+      id: agentId,
+      organizationId: org,
+      branchId: branch,
+      name: "Mira",
+      status: "live",
+      answerCalls: "always",
+      handoff: {} as never,
+    });
+    await ring();
+    await db.delete(schema.aiAgent).where(eq(schema.aiAgent.id, agentId));
+    assert.deepEqual(sent, []);
+    await ring();
+    assert.equal(sent.length, 1);
+  });
+});

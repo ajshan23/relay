@@ -29,8 +29,8 @@ it("asks for what it uses, says why, and for nothing else", () => {
   );
   for (const [k, v] of Object.entries(plist))
     if (k.endsWith("UsageDescription")) assert.match(String(v), /^Relay needs/);
-  // Apple refuses apps that say they play in the background and don't.
-  assert.equal(plist.UIBackgroundModes, undefined);
+  // A call goes on when the phone is locked. Apple refuses apps that say more than they do.
+  assert.deepEqual(plist.UIBackgroundModes, ["audio"]);
 
   const asked = (android.manifest.manifest["uses-permission"] as { $: Record<string, string> }[]).map(
     (p) => p.$,

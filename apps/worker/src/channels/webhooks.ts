@@ -75,6 +75,14 @@ export function createWebhookProcessor({
           messageId: event.messageId,
           why: "needed",
         });
+      else if (event.type === "call.updated" && event.direction === "inbound" && event.status === "ringing")
+        await tellPhones({
+          organizationId,
+          conversationId: event.conversationId,
+          messageId: null,
+          why: "call",
+          callId: event.callId,
+        });
   }
 
   return async function processWebhook(job: Job<WebhookJob>) {

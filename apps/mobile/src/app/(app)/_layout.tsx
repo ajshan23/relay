@@ -1,4 +1,5 @@
 import { Stack } from "expo-router";
+import { CallsLayer } from "@/components/calls-layer";
 import { PushPresses } from "@/components/push-presses";
 import { LiveUpdates } from "@/lib/live";
 import { LockProvider } from "@/lib/lock";
@@ -28,6 +29,7 @@ export default function AppLayout() {
             <Stack.Screen name="forward" options={{ presentation: "modal" }} />
             <Stack.Screen name="starred" options={{ presentation: "modal" }} />
           </Stack>
+          <CallsLayer />
         </LiveUpdates>
       </BranchProvider>
     </LockProvider>

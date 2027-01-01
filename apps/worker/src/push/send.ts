@@ -6,7 +6,7 @@ import { and, countUnreadChats, type createDb, eq, inArray, loadAccessFor, schem
 import { reportError } from "@relay/errors";
 import type { Job, Queue } from "bullmq";
 import type { ExpoPush, PushMessage } from "./expo";
-import type { PushJob, PushReceiptsJob, PushTestJob } from "./news";
+import type { PushCallJob, PushJob, PushReceiptsJob, PushTestJob } from "./news";
 
 /*
  * Notifications on the team's phones. Who hears about a chat is decided here, when it's sent: people who can
@@ -22,6 +22,11 @@ const TTL_S = 12 * 3600;
 /** Browsers repeat "viewing" every 20 s (apps/api events/routes.ts). */
 const WATCHING_MS = 30_000;
 const RECEIPTS_AFTER_MS = 15 * 60_000;
+/** While a call rings on phones it's looked at this often, and no longer than it can ring. */
+const CALL_LOOK_MS = 2_500;
+const CALL_LOOKS = 32;
+/** A phone that hears about a call later than this can't answer it any more. */
+const CALL_TTL_S = 45;
 
 export function createPushProcessor({
   db,
@@ -154,7 +159,138 @@ export function createPushProcessor({
       await db.delete(schema.pushDevice).where(inArray(schema.pushDevice.id, [...new Set(deviceIds)]));
   }
 
+  /** A customer calls: every phone whose owner may answer rings, unless the AI agent always picks up. */
+  async function ring(news: PushNews & { callId: string }) {
+    const call = await callOf(news.callId);
+    const chat = await chatOf(news);
+    if (!chat || call?.status !== "ringing") return;
+    const a = schema.aiAgent;
+    const [agent] = await db
+      .select({ id: a.id })
+      .from(a)
+      .where(
+        and(
+          eq(a.organizationId, news.organizationId),
+          eq(a.branchId, call.branchId),
+          eq(a.status, "live"),
+          eq(a.answerCalls, "always"),
+        ),
+      )
+      .limit(1);
+    if (agent) return;
+    const to: { device: Device; message: PushMessage }[] = [];
+    for (const [userId, devices] of await phonesOf(news.organizationId)) {
+      const ways = devices.flatMap((device) => {
+        const way = howToTell(device.settings, news, chat.branchId, now());
+        return way ? [{ device, way }] : [];
+      });
+      if (!ways.length) continue;
+      const access = await loadAccessFor(db, news.organizationId, userId);
+      const place = { branchId: chat.branchId, channelId: chat.channelId };
+      if (!access || !canSeeChat(access, chat) || !can(access, "chats.reply", place)) continue;
+      for (const { device, way } of ways)
+        to.push({
+          device,
+          message: {
+            ...callMessage(device, chat, news.callId),
+            title: `${titleOf(chat)} is calling`,
+            body: "WhatsApp voice call. Open Relay to answer.",
+            data: { conversationId: chat.id, messageId: null, callId: news.callId, ringing: "1" },
+            sound: way === "silent" ? null : "ring.wav",
+            badge: await badge(access, device),
+            channelId: way === "silent" ? "quiet" : "calls",
+            interruptionLevel: way === "silent" ? "passive" : "active",
+            priority: way === "silent" ? "normal" : "high",
+            ttl: CALL_TTL_S,
+          },
+        });
+    }
+    await deliver(to);
+    if (to.length) await lookLater({ callId: news.callId, deviceIds: to.map((t) => t.device.id), looks: 0 });
+  }
+
+  const lookLater = (job: PushCallJob) =>
+    queue.add("call", job, {
+      delay: CALL_LOOK_MS,
+      attempts: 3,
+      backoff: { type: "fixed", delay: 1_000 },
+      removeOnComplete: true,
+      removeOnFail: { age: 24 * 3600 },
+    });
+
+  async function callOf(id: string) {
+    const c = schema.call;
+    const [row] = await db
+      .select({
+        organizationId: c.organizationId,
+        conversationId: c.conversationId,
+        branchId: c.branchId,
+        status: c.status,
+        by: c.answeredByUserId,
+        byName: schema.user.name,
+        byAgent: c.answeredByAgentId,
+      })
+      .from(c)
+      .leftJoin(schema.user, eq(schema.user.id, c.answeredByUserId))
+      .where(eq(c.id, id))
+      .limit(1);
+    return row ?? null;
+  }
+
+  const callMessage = (device: Device, chat: { id: string }, callId: string) => ({
+    to: device.token,
+    threadId: chat.id,
+    collapseId: callId,
+    tag: callId,
+  });
+
+  /** It stopped ringing: what the phones say about it now takes the place of "is calling". */
+  async function afterRinging({ callId, deviceIds, looks }: PushCallJob) {
+    const call = await callOf(callId);
+    if (!call) return;
+    if (call.status === "ringing" && looks < CALL_LOOKS)
+      return lookLater({ callId, deviceIds, looks: looks + 1 });
+    const chat = await chatOf({ ...call, messageId: null, why: "call" });
+    const devices = await db.select().from(schema.pushDevice).where(inArray(schema.pushDevice.id, deviceIds));
+    if (!chat) return;
+    const taken = call.byName ?? (call.byAgent ? (chat.agentName ?? "Your AI agent") : null);
+    const body = taken
+      ? `${taken} answered this call`
+      : call.status === "rejected"
+        ? "Voice call declined"
+        : "Missed voice call";
+    const to: { device: Device; message: PushMessage }[] = [];
+    for (const device of devices) {
+      // Whoever answered has it on screen.
+      if (call.by === device.userId) continue;
+      const access = await loadAccessFor(db, call.organizationId, device.userId);
+      if (!access) continue;
+      to.push({
+        device,
+        message: {
+          ...callMessage(device, chat, callId),
+          title: titleOf(chat),
+          body,
+          data: { conversationId: chat.id, messageId: null, callId },
+          sound: null,
+          badge: await badge(access, device),
+          channelId: "quiet",
+          interruptionLevel: "passive",
+          priority: "high",
+          ttl: TTL_S,
+        },
+      });
+    }
+    await deliver(to);
+  }
+
+  const titleOf = (chat: NonNullable<Awaited<ReturnType<typeof chatOf>>>) =>
+    chat.kind === "group"
+      ? (chat.groupSubject ?? "Group chat")
+      : (chat.contactName ?? chat.profileName ?? chat.phone ?? showUsername(chat.username) ?? "A customer");
+
   async function tell(news: PushNews) {
+    if (news.why === "call") return news.callId ? ring({ ...news, callId: news.callId }) : undefined;
     const chat = await chatOf(news);
     if (!chat) return;
     const people = await phonesOf(news.organizationId);
@@ -164,10 +300,7 @@ export function createPushProcessor({
       watching(chat.id),
     ]);
     if (news.messageId && !message) return;
-    const title =
-      chat.kind === "group"
-        ? (chat.groupSubject ?? "Group chat")
-        : (chat.contactName ?? chat.profileName ?? chat.phone ?? showUsername(chat.username) ?? "A customer");
+    const title = titleOf(chat);
     const canAnswerHere =
       chat.channelType !== "email" && !!chat.windowExpiresAt && chat.windowExpiresAt > now();
 
@@ -277,6 +410,7 @@ export function createPushProcessor({
   return async function processPush(job: Pick<Job<PushJob>, "name" | "data">) {
     if (job.name === "tell") return tell(job.data as PushNews);
     if (job.name === "test") return test(job.data as PushTestJob);
+    if (job.name === "call") return afterRinging(job.data as PushCallJob);
     if (job.name === "receipts") return receipts(job.data as PushReceiptsJob);
   };
 }

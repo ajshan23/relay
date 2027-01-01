@@ -12,5 +12,6 @@ export class PushUnavailable extends Error {}
 export const phoneAddress = async () => "ExponentPushToken[preview-in-a-browser]";
 export const onPressed = (_listener: (pressed: Pressed) => void) => () => undefined;
 export const lookingAt = (_chatId: string | null) => undefined;
+export const forgetCall = (_callId: string) => undefined;
 export const setBadge = (_unread: number) => undefined;
 export const stopPhone = async () => undefined;

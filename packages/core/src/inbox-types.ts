@@ -89,7 +89,15 @@ export type ConversationDetail = {
     /** When you last looked before now. */
     myLastReadAt: string | null;
   };
-  channel: { id: string; type: string; name: string; phone: string | null; status: string };
+  channel: {
+    id: string;
+    type: string;
+    name: string;
+    phone: string | null;
+    status: string;
+    /** Voice calls are on for this number, and this is a chat with one person. */
+    calling?: boolean;
+  };
   capabilities: {
     replyWindowHours: number | null;
     maxTextLength: number;

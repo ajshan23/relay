@@ -1,7 +1,7 @@
 import { Pause, Play } from "lucide-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Alert, Pressable, View } from "react-native";
-import { errorText } from "@/lib/api";
+import { ApiError, errorText } from "@/lib/api";
 import { minutes } from "@/lib/message-words";
 import type { BubbleColors } from "@/lib/theme";
 import { nextVoiceRate, seekVoice, toggleVoice, useVoice, voiceRate } from "@/lib/voice-player";
@@ -34,7 +34,12 @@ export function VoiceMessage({
         accessibilityLabel={`${playing?.state === "playing" ? "Pause" : "Play"}: ${label}`}
         hitSlop={6}
         onPress={() =>
-          void toggleVoice(id, path).catch((err) => Alert.alert("It can't be played", errorText(err)))
+          void toggleVoice(id, path).catch((err) =>
+            Alert.alert(
+              "It can't be played",
+              err instanceof Error && !(err instanceof ApiError) ? err.message : errorText(err),
+            ),
+          )
         }
         style={({ pressed }) => ({
           width: 42,

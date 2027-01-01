@@ -16,15 +16,21 @@ people who already have a Relay account; signing up, billing and settings stay o
 | 7 | Forwarding, starred messages | Done |
 | 8 | Contacts: list, customer page, tags, notes, adding, importing from the phone | Done |
 | 9 | Today, the first screen: who waits, the AI agent, bookings of the day, broadcasts, looking back | Done |
-| 10 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
+| 10 | The AI agent: on or off, what she couldn't answer, teaching her | Done |
+| 11 | Sending products from the catalogue | Done |
+| 12 | A lock with Face ID, a fingerprint or the phone's code | Done |
+| 13 | Sending a message later | Done |
+| 14 | WhatsApp voice calls: answering and calling | Done; only in the finished app, not in Expo Go |
+| 15 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
 
 Everything was tried in a browser (`pnpm preview`) against a real server. Not yet on a real phone: the glass, the
-keyboard, the camera, the microphone, the phone's own contacts and real notifications.
+keyboard, the camera, the microphone, the phone's own contacts, Face ID, real notifications, and the sound of a call
+(earpiece, speaker, headphones, with the phone locked).
 
-Next, in this order; the server has all of it already, as the website uses it: bookings (adding, moving, cancelling); controls
-for Mira and sending catalogue items; broadcasts, automations and reports. Not built anywhere yet: a rating after a
-chat, sending a message later, payment links, scanning a business card, blocking a customer, a Face ID lock. Voice
-calls work on the website; on a phone they need native code that Expo Go doesn't have.
+Next; the server has all of it already, as the website uses it: bookings (adding, moving, cancelling); broadcasts,
+automations and reports. Not built anywhere yet: a rating after a chat, payment links, scanning a business card,
+blocking a customer. The website doesn't show messages planned on a phone yet. Calls on the iPhone's own call screen,
+also with the phone locked, need a VoIP key from Apple (see "Voice calls").
 
 ## Try it on your phone
 
@@ -75,8 +81,28 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
 - **Live updates** (`src/lib/live-connection.ts`): one stream from `/api/events` while the app is on screen. It
   closes in the background and goes on from the last event when the app comes back, when the signal returns
   or when the phone changes network. Without it, the inbox is refreshed every 30 seconds.
-- **A reply either goes out now or comes back.** Without a signal the app says so and gives the words back; it
-  never keeps a message to send later.
+- **A reply either goes out now or comes back.** Without a signal the app says so and gives the words back; the phone
+  never keeps a message to send by itself.
+- **Sending later** (`components/later-sheet.tsx`, `planned-bar.tsx`, `lib/planned.ts`): hold Send, or "Send later" in the
+  add menu. The server keeps it (`planned_message`, `/api/conversations/:id/planned`) and the worker sends it
+  (`apps/worker/src/planned`), so the phone may be off. It has its own table because rows in `message` are read by the AI
+  agent as said, counted as sent and sent after two minutes. Only times before WhatsApp's 24 hours end are offered; a
+  template or an email can go at any time. Checked again when it's time: what can't go stays in the chat, says why, and
+  its writer's phone hears about it.
+- **Voice calls** (`lib/call-machine.ts`, `line.ts`, `calls.ts`, `components/calls-layer.tsx`) use the website's `/api/calls`.
+  The sound goes straight between the phone and WhatsApp (`react-native-webrtc`); `react-native-incall-manager` does the
+  earpiece, the speaker and the screen at the ear. Both are native code, loaded only for a call, so in Expo Go the
+  rest works and the call button says what's missing. While Relay is open it rings by itself. Closed, a notification
+  rings for up to half a minute (`assets/ring.wav`, push job "call") on the phones of everyone who may answer, and then
+  says who did or that it was missed. Not built: the iPhone's own call screen (CallKit), which needs a VoIP key from Apple.
+  On an iPhone a call goes on with the phone locked (`UIBackgroundModes: audio`); on Android keep Relay on screen.
+- **The lock** (`lib/lock.tsx`, `lock-rules.ts`, `device-lock.ts`) is one phone's own choice, off by default. It covers
+  everything, also in the phone's list of open apps. It keeps the screen, not the data: the session is in the phone's
+  secure storage either way. A call can be answered without unlocking, as on WhatsApp; Relay itself stays locked.
+- **The AI agent** (`app/(app)/agent`, `teach.tsx`, `lib/agent.ts`): turning her on and off, and answering what she
+  couldn't. How she's set up stays on the website.
+- **Products** (`app/(app)/send-items/[id].tsx`, `lib/catalog.ts`): one goes as a card with its photo, several as a row of
+  cards. Several need file storage that gives links (S3, as on the live server).
 - **Holding a message** (`components/held-message.tsx`) works like WhatsApp on iOS 26: the message stays in its place,
   the reactions on a piece of glass over it, and reply, copy and save on another under it. A tall message keeps its
   size and the menu lies over it. Everything grows and shrinks; nothing fades, because of the glass.

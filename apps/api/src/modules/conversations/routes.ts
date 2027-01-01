@@ -391,6 +391,8 @@ export function conversationRoutes(ctx: AppContext) {
         name: account.displayName,
         phone: account.displayPhone,
         status: account.status,
+        calling:
+          account.type === "whatsapp" && conversation.kind === "direct" && account.settings.calling === true,
       },
       capabilities: caps && {
         replyWindowHours:

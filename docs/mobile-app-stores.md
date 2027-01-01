@@ -49,6 +49,11 @@ Gives a link to install the app straight on phones (each iPhone has to be regist
 - [ ] reply from the notification
 - [ ] send a photo from the library and from the camera, and a PDF
 - [ ] record a voice message; it shows as a voice message in WhatsApp
+- [ ] a customer calls the business number: with Relay open, closed, and the phone locked; answer, talk both ways,
+      speaker, headphones, mute, lock the phone during the call, hang up
+- [ ] call a customer from a chat who allowed it
+- [ ] turn on the lock in the You tab, leave Relay and come back
+- [ ] plan a message for a few minutes later and close Relay
 - [ ] play a customer's voice message with the phone on silent; play a video; open a PDF
 - [ ] the keyboard never covers the reply box; the glass looks right in light and dark
 - [ ] switch to flight mode and back
@@ -83,7 +88,8 @@ For a next version, raise `version` in `app.json`; build numbers go up by themse
 > Relay brings your business's WhatsApp and email chats into one inbox your whole team shares.
 >
 > • See every customer chat, and who is handling it
-> • Reply with text, photos, files and voice messages
+> • Reply with text, photos, files and voice messages, now or at the time you choose
+> • Answer WhatsApp voice calls and call customers who allowed it
 > • Get a notification for every message, or only when your team is needed
 > • Take over from Mira, the AI agent, whenever you want to
 > • Give a chat to a teammate, leave a note only your team sees, and close it when it's done
@@ -109,6 +115,11 @@ chats and a teammate with a **password** (a code by email won't reach them), and
 > sign-up and sells nothing. Sign in with the account below. Open a chat to reply, record a voice message (microphone)
 > or send a photo (camera, photos). In Contacts, press + and "Import from this phone" to add customers from the
 > phone's contacts (contacts). Notifications are optional.
+> Background audio is only used to keep a voice call going when the phone is locked: customers call the business on
+> WhatsApp, and a team member answers in Relay (press the phone button in a chat to call). Face ID is an optional lock
+> in the You tab; the app only learns yes or no from the phone.
+
+If Apple asks to see a call: a short video of one, filmed on a real phone, is the quickest answer.
 
 **Account deletion.** Apple asks it in the app when an app can create accounts. This one can't, but You > Delete your
 account explains how anyway.

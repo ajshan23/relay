@@ -1,5 +1,6 @@
 import { type AudioPlayer, createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { useSyncExternalStore } from "react";
+import { onCall } from "./calls";
 import { localFile } from "./files";
 
 /*
@@ -48,6 +49,7 @@ function thePlayer(): AudioPlayer {
 
 /** Plays a message, or pauses and goes on when it's the one that plays. */
 export async function toggleVoice(id: string, path: string): Promise<void> {
+  if (onCall()) throw new Error("You're on a call. Listen to it afterwards.");
   const p = thePlayer();
   if (now?.id === id && now.state !== "loading") {
     if (now.state === "playing") p.pause();

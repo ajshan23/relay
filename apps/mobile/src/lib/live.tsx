@@ -1,6 +1,7 @@
 import type { MessageStatus } from "@relay/core/inbox-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { callNews } from "./calls";
 import { applyTick, keys, refreshNewest } from "./inbox";
 import { connectLive, type LiveState } from "./live-connection";
 import { useBranch } from "./me";
@@ -99,6 +100,7 @@ export function LiveUpdates({ children }: { children: ReactNode }) {
       onState: setState,
       onMissed: () => void qc.invalidateQueries({ queryKey: keys.all }),
       onEvent: (type, data) => {
+        if (type === "call.updated") return callNews(data);
         if (type !== "conversation.updated" && type !== "message.updated" && type !== "conversation.read")
           return;
         try {

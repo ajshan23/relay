@@ -1,6 +1,7 @@
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
+import { hasLine } from "./line";
 
 /*
  * The phone's side of notifications: permission, this phone's address, sounds and buttons, and what was pressed.
@@ -18,7 +19,9 @@ let chatOnScreen: string | null = null;
 // While Relay is open: a banner, except for the chat that's on screen already.
 Notifications.setNotificationHandler({
   handleNotification: async ({ request }) => {
-    const here = !!chatOnScreen && request.content.data?.conversationId === chatOnScreen;
+    const data = request.content.data;
+    // A call rings on Relay's own screen while it's open (calls-layer.tsx).
+    const here = (!!chatOnScreen && data?.conversationId === chatOnScreen) || (!!data?.ringing && hasLine());
     return { shouldShowBanner: !here, shouldShowList: !here, shouldPlaySound: !here, shouldSetBadge: true };
   },
 });
@@ -38,12 +41,18 @@ export async function askPermission(): Promise<Permission> {
   return permission();
 }
 
-/** Android's two channels (with a sound, and for quiet hours), and the Reply button on both kinds of phone. */
+/** Android's channels (messages, calls that ring, and for quiet hours), and the Reply button on both kinds of phone. */
 export async function prepare() {
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("messages", {
       name: "Messages",
       importance: Notifications.AndroidImportance.HIGH,
+    });
+    await Notifications.setNotificationChannelAsync("calls", {
+      name: "Voice calls",
+      importance: Notifications.AndroidImportance.MAX,
+      sound: "ring.wav",
+      vibrationPattern: [0, 700, 1800, 700, 1800, 700],
     });
     await Notifications.setNotificationChannelAsync("quiet", {
       name: "Quiet hours",
@@ -94,17 +103,22 @@ export function onPressed(listener: (pressed: Pressed) => void): () => void {
 /** The chat on screen: its notifications go away, and new ones for it don't show. */
 export function lookingAt(chatId: string | null) {
   chatOnScreen = chatId;
-  if (!chatId) return;
+  if (chatId) takeAway("conversationId", chatId);
+}
+
+/** Answered on this phone: "is calling" goes away. */
+export const forgetCall = (callId: string) => takeAway("callId", callId);
+
+const takeAway = (key: "conversationId" | "callId", value: string) =>
   void Notifications.getPresentedNotificationsAsync()
     .then((all) =>
       Promise.all(
         all
-          .filter((n) => n.request.content.data?.conversationId === chatId)
+          .filter((n) => n.request.content.data?.[key] === value)
           .map((n) => Notifications.dismissNotificationAsync(n.request.identifier)),
       ),
     )
     .catch(() => undefined);
-}
 
 export const setBadge = (unread: number) =>
   void Notifications.setBadgeCountAsync(unread).catch(() => undefined);

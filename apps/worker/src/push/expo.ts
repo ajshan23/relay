@@ -9,15 +9,16 @@ export type PushMessage = {
   title: string;
   body: string;
   data: Record<string, string | null>;
-  sound: "default" | null;
+  /** "ring.wav" is in the app, and rings for half a minute. */
+  sound: "default" | "ring.wav" | null;
   badge: number;
   /** iPhone: messages of one chat are stacked. */
   threadId: string;
   /** The same news twice (a retried job) shows once. */
   collapseId: string;
   tag: string;
-  /** Android: "messages" makes a sound, "quiet" doesn't. The app makes both. */
-  channelId: "messages" | "quiet";
+  /** Android: "messages" makes a sound, "calls" rings, "quiet" doesn't. The app makes them. */
+  channelId: "messages" | "calls" | "quiet";
   /** iPhone: "passive" waits in the list without lighting up the screen. */
   interruptionLevel: "active" | "passive";
   priority: "high" | "normal";

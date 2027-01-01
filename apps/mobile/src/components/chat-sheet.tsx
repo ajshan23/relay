@@ -11,6 +11,7 @@ import {
   Clock,
   Contact,
   Phone,
+  PhoneCall,
   Search,
   Star,
   UserRound,
@@ -19,6 +20,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Platform, ScrollView, View } from "react-native";
 import { errorText } from "@/lib/api";
+import { callCustomer } from "@/lib/calls";
 import { useAssignees, useChangeChat } from "@/lib/inbox";
 import { useMe } from "@/lib/me";
 import { snoozeChoices, snoozeDays, snoozeTimes, whenLabel } from "@/lib/snooze";
@@ -166,6 +168,21 @@ export function ChatSheet({
             onClose();
             // The sheet has to be gone before another screen comes up.
             setTimeout(onPerson, Platform.OS === "ios" ? 450 : 50);
+          }}
+        />
+      ) : null}
+      {d.channel.calling && d.canWork ? (
+        <Choice
+          icon={PhoneCall}
+          title="Call on WhatsApp"
+          detail={`From ${d.channel.name}`}
+          onPress={() => {
+            onClose();
+            // The sheet has to be gone before the phone asks.
+            setTimeout(
+              () => void callCustomer({ conversationId: id, name: d.conversation.title }),
+              Platform.OS === "ios" ? 450 : 50,
+            );
           }}
         />
       ) : null}

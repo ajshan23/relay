@@ -3,7 +3,7 @@ import type { ConversationDetail, Message as Msg } from "@relay/core/inbox-types
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { router, useLocalSearchParams } from "expo-router";
-import { ArrowDown, ChevronLeft, Sparkles, Workflow } from "lucide-react-native";
+import { ArrowDown, ChevronLeft, Phone, Sparkles, Workflow } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -31,6 +31,7 @@ import { OfflinePill } from "@/components/offline-pill";
 import { PlannedBar } from "@/components/planned-bar";
 import { Text } from "@/components/text";
 import { ApiError, errorText } from "@/lib/api";
+import { callCustomer, useCalls } from "@/lib/calls";
 import { openFile } from "@/lib/files";
 import { useChat, useHandler, useMarkRead, useMessages, useReact, useRetry, useTakeOver } from "@/lib/inbox";
 import { useBranch, useMe } from "@/lib/me";
@@ -492,24 +493,55 @@ function Header({
               </Text>
             </Glass>
           </Pressable>
-          <Pressable
-            // Without a page of their own it does what the name next to it does already.
-            accessibilityElementsHidden={!onPerson}
-            importantForAccessibility={onPerson ? "yes" : "no-hide-descendants"}
-            accessibilityRole="button"
-            accessibilityLabel={onPerson ? "Customer details" : undefined}
-            onPress={onPerson ?? onPress}
-          >
-            <Avatar
-              name={d.conversation.title}
-              group={d.conversation.kind === "group"}
-              channel={d.channel.type}
-              size={BAR}
-            />
-          </Pressable>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {d.channel.calling && d.canWork ? (
+              <CallButton id={d.conversation.id} name={d.conversation.title} />
+            ) : null}
+            <Pressable
+              // Without a page of their own it does what the name next to it does already.
+              accessibilityElementsHidden={!onPerson}
+              importantForAccessibility={onPerson ? "yes" : "no-hide-descendants"}
+              accessibilityRole="button"
+              accessibilityLabel={onPerson ? "Customer details" : undefined}
+              onPress={onPerson ?? onPress}
+            >
+              <Avatar
+                name={d.conversation.title}
+                group={d.conversation.kind === "group"}
+                channel={d.channel.type}
+                size={BAR}
+              />
+            </Pressable>
+          </View>
         </>
       ) : null}
     </View>
+  );
+}
+
+/** Calls them on WhatsApp, or asks if that's all right. */
+function CallButton({ id, name }: { id: string; name: string }) {
+  const colors = useColors();
+  const [asking, setAsking] = useState(false);
+  if (useCalls().live) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Call ${name} on WhatsApp`}
+      disabled={asking}
+      onPress={() => {
+        setAsking(true);
+        void callCustomer({ conversationId: id, name }).finally(() => setAsking(false));
+      }}
+    >
+      <Glass radius={BAR / 2} interactive style={{ width: BAR, height: BAR, ...middle }}>
+        {asking ? (
+          <ActivityIndicator size="small" color={colors.foreground} />
+        ) : (
+          <Phone size={20} color={colors.foreground} />
+        )}
+      </Glass>
+    </Pressable>
   );
 }
 

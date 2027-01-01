@@ -26,6 +26,7 @@ import { ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, TextInput
 import Animated, { ZoomIn, ZoomOut } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { errorText } from "@/lib/api";
+import { useCalls } from "@/lib/calls";
 import { draftOf, keepDraft } from "@/lib/drafts";
 import { NotAllowed, type Picked, pickDocument, pickPhotos, takePhoto, uploadFile } from "@/lib/files";
 import {
@@ -99,6 +100,7 @@ export function Composer({
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const keyboardUp = useKeyboardUp();
+  const talking = !!useCalls().live;
   const now = useNow();
   const me = useMe().data;
   const { branches } = useBranch();
@@ -514,8 +516,8 @@ export function Composer({
                       onPress={askForDraft}
                     />
                   ) : null}
-                  {/* A recording goes out at once, so not while writing for later. */}
-                  {canRecord && !later ? (
+                  {/* A recording goes out at once, so not while writing for later; and a call needs the microphone. */}
+                  {canRecord && !later && !talking ? (
                     <RoundButton
                       label="Record a voice message"
                       icon={Mic}
