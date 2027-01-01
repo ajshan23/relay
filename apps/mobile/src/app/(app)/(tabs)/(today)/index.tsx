@@ -44,6 +44,7 @@ export default function Today() {
   const d = today.data;
   const error = me.error ?? today.error;
   const now = new Date();
+  const manages = !!branch?.permissions.includes("agent.manage");
   return (
     <>
       <Stack.Screen options={{ title: "Today" }} />
@@ -167,8 +168,28 @@ export default function Today() {
                   hint={d.mira.chats ? `${d.mira.aiOnly} of ${d.mira.chats}` : undefined}
                 />
                 <Figure label="Handed to your team" value={count(d.mira.handedOver)} />
-                <Figure label="Questions it couldn't answer" value={count(d.mira.questions)} />
+                <Row
+                  title="Questions it couldn't answer"
+                  onPress={d.mira.questions && manages ? () => router.push("/agent/questions") : undefined}
+                  end={
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <Text weight="semibold" style={{ fontVariant: ["tabular-nums"] }}>
+                        {count(d.mira.questions)}
+                      </Text>
+                      {d.mira.questions && manages ? (
+                        <ChevronRight size={18} color={colors.mutedForeground} />
+                      ) : null}
+                    </View>
+                  }
+                />
                 {d.mira.bookings ? <Figure label="Bookings it made" value={count(d.mira.bookings)} /> : null}
+                {manages ? (
+                  <Row
+                    title="Pause or teach it"
+                    onPress={() => router.push("/agent")}
+                    end={<ChevronRight size={18} color={colors.mutedForeground} />}
+                  />
+                ) : null}
               </Rows>
             ) : null}
 

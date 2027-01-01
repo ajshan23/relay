@@ -6,7 +6,10 @@ import { ActivityIndicator, Alert, Linking, Platform, RefreshControl, ScrollView
 import { Avatar } from "@/components/avatar";
 import { Button } from "@/components/button";
 import { Row, Rows } from "@/components/rows";
+import { Tag } from "@/components/tag";
 import { Text } from "@/components/text";
+import { useAgents } from "@/lib/agent";
+import { doing, STATUS } from "@/lib/agent-words";
 import { errorText } from "@/lib/api";
 import { signOut } from "@/lib/auth";
 import { useBranch, useMe } from "@/lib/me";
@@ -27,6 +30,9 @@ export default function You() {
   const me = useMe();
   const push = usePush();
   const { branch, branches, choose } = useBranch();
+  const agents = useAgents(branch?.id ?? "", !!branch?.permissions.includes("agent.view")).data?.agents;
+  // The one that answers customers, when a branch has more.
+  const agent = agents?.find((a) => a.status === "live") ?? agents?.[0];
   const [refreshing, setRefreshing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const user = me.data?.user;
@@ -111,6 +117,22 @@ export default function You() {
                 }
               />
             ))}
+          </Rows>
+        ) : null}
+
+        {agent ? (
+          <Rows title="AI agent">
+            <Row
+              title={agent.name}
+              detail={doing(agent)}
+              onPress={() => router.push("/agent")}
+              end={
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Tag {...STATUS[agent.status]} />
+                  <ChevronRight size={18} color={colors.mutedForeground} />
+                </View>
+              }
+            />
           </Rows>
         ) : null}
 
