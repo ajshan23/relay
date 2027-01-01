@@ -2,7 +2,17 @@ import { showUsername } from "@relay/core";
 import { messagePreview } from "@relay/core/inbox";
 import { type Access, can, canSeeChat } from "@relay/core/permissions";
 import { howToTell, type PushNews, pushWords } from "@relay/core/push";
-import { and, countUnreadChats, type createDb, eq, inArray, loadAccessFor, schema, sql } from "@relay/db";
+import {
+  and,
+  countUnreadChats,
+  countWaiting,
+  type createDb,
+  eq,
+  inArray,
+  loadAccessFor,
+  schema,
+  sql,
+} from "@relay/db";
 import { reportError } from "@relay/errors";
 import type { Job, Queue } from "bullmq";
 import type { ExpoPush, PushMessage } from "./expo";
@@ -323,6 +333,7 @@ export function createPushProcessor({
       if (!access || !canSeeChat(access, chat)) continue;
       const mayReply =
         canAnswerHere && can(access, "chats.reply", { branchId: chat.branchId, channelId: chat.channelId });
+      const waiting = chat.branchId ? await countWaiting(db, access, chat.branchId) : null;
       for (const { device, way } of ways) {
         const words = theirs
           ? { title: `Not sent to ${title}`, body: news.reason ?? "What you planned didn't go out." }
@@ -343,7 +354,13 @@ export function createPushProcessor({
           message: {
             to: device.token,
             ...words,
-            data: { conversationId: chat.id, messageId: news.messageId },
+            data: {
+              conversationId: chat.id,
+              messageId: news.messageId,
+              // For the widget on the home screen: how many wait in this branch now.
+              ...(waiting === null ? {} : { branchId: chat.branchId, waiting: String(waiting) }),
+            },
+            _contentAvailable: true,
             sound: silent ? null : "default",
             badge: await badge(access, device),
             threadId: chat.id,

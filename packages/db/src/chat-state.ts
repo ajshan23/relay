@@ -1,4 +1,5 @@
-import { schema, sql } from "@relay/db";
+import { sql } from "drizzle-orm";
+import * as schema from "./schema";
 
 /*
  * Who has a chat right now, as SQL on the conversation row: shared by the inbox (tags, the Needs you and

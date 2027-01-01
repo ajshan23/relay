@@ -70,7 +70,8 @@
           "icon": "./assets/notification.png",
           "color": "#6941c6",
           "defaultChannel": "messages",
-          "sounds": ["./assets/ring.wav"]
+          "sounds": ["./assets/ring.wav"],
+          "enableBackgroundRemoteNotifications": true
         }
       ],
       [
@@ -105,6 +106,29 @@
         "expo-local-authentication",
         {
           "faceIDPermission": "Relay needs Face ID so only you can open your customers' chats on this phone."
+        }
+      ],
+      [
+        "expo-widgets",
+        {
+          "groupIdentifier": "group.pro.operium.relay",
+          "widgets": [
+            {
+              "name": "RelayWaiting",
+              "displayName": "Who waits",
+              "description": "How many customers wait for an answer, and since when.",
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall",
+                  "systemMedium",
+                  "accessoryCircular",
+                  "accessoryRectangular",
+                  "accessoryInline"
+                ]
+              },
+              "android": null
+            }
+          ]
         }
       ],
       [

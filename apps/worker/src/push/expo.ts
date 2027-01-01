@@ -25,6 +25,8 @@ export type PushMessage = {
   /** The buttons under it (the app makes the category "reply"). */
   categoryId?: "reply";
   ttl: number;
+  /** iPhone: also wakes the app for a moment without showing it, to keep its widget right. */
+  _contentAvailable?: boolean;
 };
 
 type Outcome = { status: "ok"; id?: string } | { status: "error"; message: string; error: string | null };

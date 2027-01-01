@@ -29,6 +29,7 @@ export * from "./bookings";
 export * from "./calendar-meetings";
 export * from "./catalog";
 export * from "./catalog-present";
+export { chatState } from "./chat-state";
 export * from "./client";
 export * from "./contact-filter";
 export * from "./direct-chat";

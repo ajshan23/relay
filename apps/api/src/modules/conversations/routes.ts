@@ -11,6 +11,7 @@ import {
   AttachmentTaken,
   and,
   asc,
+  chatState,
   createCatalogPresenter,
   desc,
   eq,
@@ -46,7 +47,6 @@ import { composeEmail, emailBody } from "./email";
 import { registerPlannedRoutes } from "./planned";
 import { composeReply, sendBody } from "./reply";
 import { startBody, startConversation } from "./start";
-import { chatState } from "./state";
 import { registerTranslateRoutes } from "./translate";
 
 export { reachableBranches } from "./access";

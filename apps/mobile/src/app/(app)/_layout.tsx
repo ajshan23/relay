@@ -2,6 +2,7 @@ import { Stack } from "expo-router";
 import { CallsLayer } from "@/components/calls-layer";
 import { PushPresses } from "@/components/push-presses";
 import { SharedToRelay } from "@/components/shared-to-relay";
+import { WidgetFeed } from "@/components/widget-feed";
 import { LiveUpdates } from "@/lib/live";
 import { LockProvider } from "@/lib/lock";
 import { BranchProvider } from "@/lib/me";
@@ -19,6 +20,7 @@ export default function AppLayout() {
         <LiveUpdates>
           <PushPresses />
           <SharedToRelay />
+          <WidgetFeed />
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
             {/* Pulling a message to the right answers it, so going back starts at the edge of the screen. */}
             <Stack.Screen name="chat/[id]" options={{ fullScreenGestureEnabled: false }} />

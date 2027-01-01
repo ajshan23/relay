@@ -1,11 +1,10 @@
-import { and, desc, eq, schema, sql } from "@relay/db";
+import { and, chatState, desc, eq, schema, sql } from "@relay/db";
 import { type Context, Hono } from "hono";
 import type { AppContext } from "../../context";
 import { requireSession } from "../auth/session";
 import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
 import { type BranchEnv, requireBranch } from "../contacts/shared";
 import { visibleTo } from "../conversations/access";
-import { chatState } from "../conversations/state";
 import {
   addDays,
   aiAgentReport,

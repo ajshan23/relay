@@ -187,7 +187,12 @@ describe("A customer writes", () => {
     assert.equal(m?.body, "It hurts a lot");
     assert.equal(m?.sound, "default");
     assert.equal(m?.categoryId, "reply");
-    assert.deepEqual(m?.data, { conversationId: chat, messageId: message });
+    assert.deepEqual(m?.data, {
+      conversationId: chat,
+      messageId: message,
+      branchId: branch,
+      waiting: "2",
+    });
     assert.equal(m?.badge, 2);
   });
 
@@ -251,6 +256,27 @@ describe("Phones that are gone", () => {
     assert.equal(queued[0]?.name, "receipts");
     await run({ name: "receipts", data: queued[0]?.data } as never);
     assert.equal(await left(), 0);
+  });
+});
+
+describe("the widget on the home screen", () => {
+  it("is told how many wait in that branch, as this person sees it", async () => {
+    const waiting = { status: "open" as const, lastReal: "inbound:contact", lastRealAt: new Date() };
+    await db.update(schema.conversation).set(waiting).where(eq(schema.conversation.organizationId, org));
+    await phone(owner);
+    await phone(agent);
+    await tell();
+    const counts = Object.fromEntries(sent.map((m) => [m.to, m.data.waiting]));
+    assert.equal(counts[token(owner)], "2");
+    assert.ok(sent.every((m) => m.data.branchId === branch && m._contentAvailable === true));
+    // Answered: one fewer, with the next message.
+    sent = [];
+    await db
+      .update(schema.conversation)
+      .set({ lastReal: "outbound:user" })
+      .where(eq(schema.conversation.id, assigned));
+    await tell();
+    assert.equal(sent[0]?.data.waiting, "1");
   });
 });
 

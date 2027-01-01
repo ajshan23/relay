@@ -1,5 +1,6 @@
 import { type Access, canSeeChat } from "@relay/core/permissions";
 import { and, eq, sql } from "drizzle-orm";
+import { chatState } from "./chat-state";
 import type { createDb } from "./client";
 import * as schema from "./schema";
 
@@ -34,4 +35,22 @@ export async function countUnreadChats(
     .limit(MOST);
   return rows.filter((x) => canSeeChat(access, x) && !(x.branchId && mutedBranchIds.includes(x.branchId)))
     .length;
+}
+
+/** How many customers of a branch wait for a person, in the chats this one sees: what Today counts. */
+export async function countWaiting(db: Db, access: Access, branchId: string): Promise<number> {
+  const c = schema.conversation;
+  const rows = await db
+    .select({ branchId: c.branchId, channelId: c.channelAccountId, assignedUserId: c.assignedUserId })
+    .from(c)
+    .where(
+      and(
+        eq(c.organizationId, access.orgId),
+        eq(c.branchId, branchId),
+        eq(c.status, "open"),
+        sql`${chatState.aiState} = 'needs_you'`,
+      ),
+    )
+    .limit(MOST);
+  return rows.filter((x) => canSeeChat(access, x)).length;
 }

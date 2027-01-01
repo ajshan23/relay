@@ -1,8 +1,7 @@
 import { automationWorkflows } from "@relay/core/automations";
 import { localTime, nextDate, zonedTime } from "@relay/core/bookings";
-import { type SQL, schema, sql } from "@relay/db";
+import { chatState, type SQL, schema, sql } from "@relay/db";
 import type { AppContext } from "../../context";
-import { chatState } from "../conversations/state";
 
 /*
  * The numbers behind Today and Insights, as plain SQL over a business's messages, chats, bookings,

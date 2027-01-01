@@ -53,11 +53,15 @@ export type Today = {
   canSeeReports: boolean;
 };
 
+export const todayQuery = (branch: string) => ({
+  queryKey: keys.today(branch),
+  queryFn: () => api<Today>(`/today${query({ branch })}`),
+  enabled: !!branch,
+});
+
 export function useToday(branch: string) {
   return useQuery({
-    queryKey: keys.today(branch),
-    queryFn: () => api<Today>(`/today${query({ branch })}`),
-    enabled: !!branch,
+    ...todayQuery(branch),
     // The waiting times grow, also when nothing happens.
     refetchInterval: 60_000,
   });
