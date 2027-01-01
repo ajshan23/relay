@@ -107,7 +107,8 @@ chats and a teammate with a **password** (a code by email won't reach them), and
 
 > Relay is a shared customer inbox for businesses. Accounts are made on our website by the business; the app has no
 > sign-up and sells nothing. Sign in with the account below. Open a chat to reply, record a voice message (microphone)
-> or send a photo (camera, photos). Notifications are optional.
+> or send a photo (camera, photos). In Contacts, press + and "Import from this phone" to add customers from the
+> phone's contacts (contacts). Notifications are optional.
 
 **Account deletion.** Apple asks it in the app when an app can create accounts. This one can't, but You > Delete your
 account explains how anyway.
@@ -121,7 +122,8 @@ is linked to the person, and used only to make the app work:
 | Phone number | Yes, the customers' |
 | Messages, photos, videos, audio, files | Yes, the chats |
 | User and device ids | Yes: the account, and the address notifications go to |
-| Location, contacts on the phone, health, payments, browsing | No |
+| Contacts on the phone | Yes, only the people somebody picks to import. The phone's other contacts are never sent |
+| Location, health, payments, browsing | No |
 | Encrypted on the way | Yes |
 | Can people ask for deletion | Yes, at the link above |
 
@@ -135,3 +137,8 @@ It's in the other repo, `relay-site`. Two things to change there:
 
   > **Expo, Apple and Google**, to deliver notifications to team members who turn them on in the phone app. A
   > notification holds the contact's name and the start of the message, unless the team member turns that off.
+
+  And under what is collected:
+
+  > **Contacts you import.** In the phone app a team member can pick people from their phone's contacts. We get the
+  > name, number and email address of those people only, and keep them as the business's contacts.

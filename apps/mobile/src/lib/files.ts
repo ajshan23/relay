@@ -140,3 +140,34 @@ export async function uploadFile(
   }
   return readAnswer<{ upload: Upload }>(answer.status, body).upload;
 }
+
+/** Sends a list of people to Relay as a spreadsheet. It's only on this phone while it's on its way. */
+export async function uploadSheet<T>(path: string, name: string, text: string): Promise<T> {
+  const dir = folder();
+  dir.create({ idempotent: true, intermediates: true });
+  const file = new File(dir, name);
+  try {
+    file.create({ overwrite: true });
+    file.write(text);
+    const answer = await file
+      .upload(`${SERVER_URL}/api${path}`, {
+        uploadType: UploadType.MULTIPART,
+        fieldName: "file",
+        mimeType: "text/csv",
+        headers: await sessionHeaders(),
+        sessionType: "foreground",
+      })
+      .catch((err) => {
+        throw new Unreachable(String(err));
+      });
+    let body: unknown = null;
+    try {
+      body = JSON.parse(answer.body);
+    } catch {
+      // An answer that isn't Relay's: judged by its status.
+    }
+    return readAnswer<T>(answer.status, body);
+  } finally {
+    if (file.exists) file.delete();
+  }
+}

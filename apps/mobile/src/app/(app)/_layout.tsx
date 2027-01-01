@@ -19,6 +19,8 @@ export default function AppLayout() {
           <Stack.Screen name="chat/[id]" options={{ fullScreenGestureEnabled: false }} />
           <Stack.Screen name="template/[id]" options={{ presentation: "modal" }} />
           <Stack.Screen name="new-chat" options={{ presentation: "modal" }} />
+          <Stack.Screen name="edit-contact" options={{ presentation: "modal" }} />
+          <Stack.Screen name="import-contacts" options={{ presentation: "modal" }} />
           <Stack.Screen name="forward" options={{ presentation: "modal" }} />
           <Stack.Screen name="starred" options={{ presentation: "modal" }} />
         </Stack>

@@ -1,4 +1,5 @@
 import type { ConversationDetail } from "@relay/core/inbox-types";
+import { showPhone } from "@relay/core/phone";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import {
@@ -8,6 +9,7 @@ import {
   CalendarClock,
   Check,
   Clock,
+  Contact,
   Phone,
   Search,
   Star,
@@ -35,6 +37,7 @@ export function ChatSheet({
   onClose,
   onPutAway,
   onFind,
+  onPerson,
 }: {
   detail: ConversationDetail;
   open: boolean;
@@ -43,6 +46,8 @@ export function ChatSheet({
   onPutAway: () => void;
   /** Look for words in this chat. */
   onFind: () => void;
+  /** Shows the customer's own page, for those who may see contacts. */
+  onPerson?: () => void;
 }) {
   const colors = useColors();
   const me = useMe().data?.user;
@@ -152,10 +157,22 @@ export function ChatSheet({
         </View>
       }
     >
+      {onPerson ? (
+        <Choice
+          icon={Contact}
+          title="Customer details"
+          detail="Tags, notes and all their chats"
+          onPress={() => {
+            onClose();
+            // The sheet has to be gone before another screen comes up.
+            setTimeout(onPerson, Platform.OS === "ios" ? 450 : 50);
+          }}
+        />
+      ) : null}
       {phone ? (
         <Choice
           icon={Phone}
-          title={phone.startsWith("+") ? phone : `+${phone}`}
+          title={showPhone(phone.replace(/\D/g, ""))}
           detail="Call from this phone"
           onPress={() => void Linking.openURL(`tel:+${phone.replace(/\D/g, "")}`).catch(() => undefined)}
         />

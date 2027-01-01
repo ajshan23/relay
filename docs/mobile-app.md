@@ -13,12 +13,14 @@ people who already have a Relay account; signing up, billing and settings stay o
 | 4 | Photos, camera, files and voice messages, both ways; videos and documents open in the app | Done |
 | 5 | Finish a chat: assign, close, open again, quick replies, notes with mentions | Done |
 | 6 | Better chats: answer one message, reactions, templates, new chats, drafts by the AI agent, snooze, search | Done |
-| 7 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
+| 7 | Forwarding, starred messages | Done |
+| 8 | Contacts: list, customer page, tags, notes, adding, importing from the phone | Done |
+| 9 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
 
 Everything was tried in a browser (`pnpm preview`) against a real server. Not yet on a real phone: the glass, the
-keyboard, the camera, the microphone and real notifications.
+keyboard, the camera, the microphone, the phone's own contacts and real notifications.
 
-Next, in this order; the server has all of it already, as the website uses it: contacts; Today and bookings; controls
+Next, in this order; the server has all of it already, as the website uses it: Today and bookings; controls
 for Mira and sending catalogue items; broadcasts, automations and reports. Not built anywhere yet: a rating after a
 chat, sending a message later, payment links, scanning a business card, blocking a customer, a Face ID lock. Voice
 calls work on the website; on a phone they need native code that Expo Go doesn't have.
@@ -78,6 +80,13 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   the reactions on a piece of glass over it, and reply, copy and save on another under it. A tall message keeps its
   size and the menu lies over it. Everything grows and shrinks; nothing fades, because of the glass.
 - **Pulling a message** (`components/swipe-row.tsx`) to the right answers it.
+- **Contacts** (`app/(app)/(tabs)/contacts`, `contact/[id].tsx`, `edit-contact.tsx`, `lib/contacts.ts`) are the
+  website's: one branch's people with their tags, the business's own fields and notes, through `/api/contacts`. In a chat
+  the customer's picture opens their page.
+- **Importing from the phone** (`import-contacts.tsx`, `lib/phone-contacts.ts`, `lib/phone-people.ts`) reads the phone's
+  contacts on the phone and sends only who is picked, as a spreadsheet through the import the website has. That one
+  matches by number, so nobody is there twice. Numbers without a country code are read as the country of the branch's
+  own number, which can be changed. The app never writes to the phone's contacts, and doesn't keep them.
 - **Forwarding** (`app/(app)/forward.tsx`, `lib/forward.ts`) sends a message on to up to five chats. Its files aren't
   loaded to the phone: `POST /api/uploads/copy` makes them ready for the other chat, and checks that it takes them
   before anything goes out. A chat past WhatsApp's 24 hours can't be picked. Notes never go on, and the server

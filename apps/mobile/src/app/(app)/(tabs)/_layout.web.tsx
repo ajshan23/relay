@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { Tabs } from "expo-router/js-tabs";
-import { CircleUser, type LucideIcon, MessagesSquare, Search } from "lucide-react-native";
+import { CircleUser, Contact, type LucideIcon, MessagesSquare, Search } from "lucide-react-native";
 import { Pressable, View } from "react-native";
 import { Glass } from "@/components/glass";
 import { Text } from "@/components/text";
@@ -8,7 +8,12 @@ import { useCounts } from "@/lib/inbox";
 import { useBranch } from "@/lib/me";
 import { fade, radius, useColors } from "@/lib/theme";
 
-const icons: Record<string, LucideIcon> = { "(chats)": MessagesSquare, you: CircleUser, search: Search };
+const icons: Record<string, LucideIcon> = {
+  "(chats)": MessagesSquare,
+  contacts: Contact,
+  you: CircleUser,
+  search: Search,
+};
 
 /** `pnpm preview` only: draws a bar like iOS 26's. The phone uses its own (_layout.tsx). */
 export default function PreviewTabs() {
@@ -29,12 +34,12 @@ export default function PreviewTabs() {
               accessibilityRole="tab"
               accessibilityLabel={label}
               accessibilityState={{ selected: on }}
-              onPress={() => router.navigate(name === "(chats)" ? "/" : name === "you" ? "/you" : "/search")}
+              onPress={() => router.navigate(name === "(chats)" ? "/" : (`/${name}` as "/you"))}
               style={{
                 alignItems: "center",
                 justifyContent: "center",
                 gap: 2,
-                width: name === "search" ? 60 : 92,
+                width: name === "search" ? 60 : 84,
                 height: name === "search" ? 60 : 52,
                 borderRadius: radius.full,
                 backgroundColor: on && name !== "search" ? fade(colors.foreground, 0.07) : "transparent",
@@ -81,7 +86,7 @@ export default function PreviewTabs() {
             }}
           >
             <Glass radius={radius.full} style={{ flexDirection: "row", padding: 4 }}>
-              {[button("(chats)", "Chats"), button("you", "You")]}
+              {[button("(chats)", "Chats"), button("contacts", "Contacts"), button("you", "You")]}
             </Glass>
             <Glass radius={radius.full}>{button("search", "Search")}</Glass>
           </View>
@@ -89,6 +94,7 @@ export default function PreviewTabs() {
       }}
     >
       <Tabs.Screen name="(chats)" />
+      <Tabs.Screen name="contacts" />
       <Tabs.Screen name="you" />
       <Tabs.Screen name="search" />
     </Tabs>

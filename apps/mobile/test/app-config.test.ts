@@ -18,7 +18,12 @@ it("asks for what it uses, says why, and for nothing else", () => {
     Object.keys(plist)
       .filter((k) => k.endsWith("UsageDescription"))
       .sort(),
-    ["NSCameraUsageDescription", "NSMicrophoneUsageDescription", "NSPhotoLibraryUsageDescription"],
+    [
+      "NSCameraUsageDescription",
+      "NSContactsUsageDescription",
+      "NSMicrophoneUsageDescription",
+      "NSPhotoLibraryUsageDescription",
+    ],
   );
   for (const [k, v] of Object.entries(plist))
     if (k.endsWith("UsageDescription")) assert.match(String(v), /^Relay needs/);
@@ -33,5 +38,7 @@ it("asks for what it uses, says why, and for nothing else", () => {
   assert.ok(wanted.includes("android.permission.RECORD_AUDIO"));
   assert.ok(!gone.includes("android.permission.RECORD_AUDIO"));
   assert.ok(gone.includes("android.permission.SYSTEM_ALERT_WINDOW"));
+  assert.ok(wanted.includes("android.permission.READ_CONTACTS"));
+  assert.ok(gone.includes("android.permission.WRITE_CONTACTS"), "Relay never changes the phone's contacts");
   assert.ok(!wanted.some((p) => p?.includes("FOREGROUND_SERVICE")), "Google asks for a video about these");
 });

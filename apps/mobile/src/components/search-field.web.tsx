@@ -8,6 +8,7 @@ export function SearchField({
 }: {
   placeholder: string;
   onChange: (text: string) => void;
+  placement?: "automatic" | "stacked";
 }) {
   return (
     <View style={{ marginHorizontal: 18, marginBottom: 8 }}>

@@ -44,3 +44,8 @@ export async function uploadFile(
   form.set("file", new File([await (await fetch(file.uri)).blob()], file.name, { type: file.mimeType }));
   return (await api<{ upload: Upload }>("/uploads", { method: "POST", body: form, signal: o.signal })).upload;
 }
+export function uploadSheet<T>(path: string, name: string, text: string): Promise<T> {
+  const form = new FormData();
+  form.set("file", new File([text], name, { type: "text/csv" }));
+  return api<T>(path, { method: "POST", body: form });
+}

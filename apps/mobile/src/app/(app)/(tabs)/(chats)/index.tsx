@@ -1,5 +1,6 @@
 import type { InboxView } from "@relay/core/inbox-types";
-import { Stack } from "expo-router";
+import { router, Stack } from "expo-router";
+import { SquarePen } from "lucide-react-native";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { ChatList } from "@/components/chat-list";
@@ -33,7 +34,22 @@ export default function Chats() {
   return (
     <>
       <Stack.Screen options={{ title: "Chats" }} />
-      <ListMenu />
+      <ListMenu
+        label="New chat"
+        icon="write"
+        choices={
+          branch?.permissions.includes("chats.start")
+            ? [
+                {
+                  title: "New chat",
+                  icon: SquarePen,
+                  sf: "square.and.pencil",
+                  onPress: () => router.push("/new-chat"),
+                },
+              ]
+            : []
+        }
+      />
       <ChatList
         filter={{ view, q: "" }}
         empty={views.find((v) => v.view === view)?.empty ?? ""}

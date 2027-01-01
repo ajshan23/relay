@@ -32,7 +32,7 @@ import { Text } from "@/components/text";
 import { ApiError, errorText } from "@/lib/api";
 import { openFile } from "@/lib/files";
 import { useChat, useHandler, useMarkRead, useMessages, useReact, useRetry, useTakeOver } from "@/lib/inbox";
-import { useMe } from "@/lib/me";
+import { useBranch, useMe } from "@/lib/me";
 import { replyLock } from "@/lib/message-words";
 import { lookingAt } from "@/lib/phone-push";
 import { whenLabel } from "@/lib/snooze";
@@ -87,6 +87,13 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
   const items = useMemo(() => timeline(all, visit), [all, visit]);
 
   const reach = useReach(all, messages);
+  // Contacts belong to a branch, which may not be the one on screen in the lists.
+  const person = d?.contact?.id;
+  const home = useBranch().branches.find((b) => b.id === d?.branch?.id);
+  const openPerson =
+    person && home?.permissions.includes("contacts.view")
+      ? () => router.push({ pathname: "/contact/[id]", params: { id: person, branch: home.id, from: id } })
+      : undefined;
   const ready = !!messages.data && !!d;
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per request, as soon as the chat is there
   useEffect(() => {
@@ -273,7 +280,7 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
                 }}
               />
             ) : (
-              <Header detail={d} onPress={() => setAbout(true)} />
+              <Header detail={d} onPress={() => setAbout(true)} onPerson={openPerson} />
             )}
             {d?.conversation.kind === "direct" && !finding ? (
               <HandlerBar id={id} branch={d.branch?.id ?? ""} />
@@ -319,6 +326,7 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
             onClose={() => setAbout(false)}
             onPutAway={back}
             onFind={() => setFinding(true)}
+            onPerson={openPerson}
           />
         ) : null}
         <MediaViewer shown={shown} onClose={() => setShown(null)} />
@@ -422,7 +430,16 @@ function useReading(id: string, newestInbound: string | undefined): Visit | null
 const BAR = 46;
 
 /** Back, who this is, and their face, each on its own piece of glass. */
-function Header({ detail: d, onPress }: { detail: ConversationDetail | undefined; onPress: () => void }) {
+function Header({
+  detail: d,
+  onPress,
+  onPerson,
+}: {
+  detail: ConversationDetail | undefined;
+  onPress: () => void;
+  /** Their own page, behind their picture. */
+  onPerson?: () => void;
+}) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const about = d
@@ -474,9 +491,12 @@ function Header({ detail: d, onPress }: { detail: ConversationDetail | undefined
             </Glass>
           </Pressable>
           <Pressable
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            onPress={onPress}
+            // Without a page of their own it does what the name next to it does already.
+            accessibilityElementsHidden={!onPerson}
+            importantForAccessibility={onPerson ? "yes" : "no-hide-descendants"}
+            accessibilityRole="button"
+            accessibilityLabel={onPerson ? "Customer details" : undefined}
+            onPress={onPerson ?? onPress}
           >
             <Avatar
               name={d.conversation.title}

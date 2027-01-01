@@ -4,13 +4,16 @@ import { Stack } from "expo-router";
 export function SearchField({
   placeholder,
   onChange,
+  placement = "automatic",
 }: {
   placeholder: string;
+  /** "stacked": under the title, for a list with its own search. */
+  placement?: "automatic" | "stacked";
   onChange: (text: string) => void;
 }) {
   return (
     <Stack.SearchBar
-      placement="automatic"
+      placement={placement}
       placeholder={placeholder}
       autoCapitalize="none"
       hideWhenScrolling={false}

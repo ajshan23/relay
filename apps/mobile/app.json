@@ -42,7 +42,7 @@
         "foregroundImage": "./assets/icon-android.png",
         "monochromeImage": "./assets/icon-android-mono.png"
       },
-      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"]
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.WRITE_CONTACTS"]
     },
     "web": {
       "output": "single"
@@ -96,7 +96,13 @@
           "enableBackgroundPlayback": false
         }
       ],
-      "expo-video"
+      "expo-video",
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "Relay needs your contacts so you can pick the customers to add. Only the people you pick are sent to Relay."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

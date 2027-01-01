@@ -1,20 +1,42 @@
-import { router, Stack } from "expo-router";
-import { Check, ChevronDown, SquarePen } from "lucide-react-native";
+import { Stack } from "expo-router";
+import type { SFSymbol } from "expo-symbols";
+import { Check, ChevronDown, type LucideIcon, Plus, SquarePen } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useBranch } from "@/lib/me";
 import { radius, useColors } from "@/lib/theme";
+import { Choice } from "./choice";
 import { Row } from "./rows";
 import { Sheet } from "./sheet";
 import { Text } from "./text";
 
-/** Over the chats: a new chat, and which branch is on screen, with a sheet to choose another. */
-export function ListMenu() {
+/** Something to add from over a list. */
+export type AddChoice = {
+  title: string;
+  detail?: string;
+  icon: LucideIcon;
+  sf: SFSymbol;
+  onPress: () => void;
+};
+
+/** Over a list: adding something, and which branch is on screen, with a sheet to choose another. */
+export function ListMenu({
+  label,
+  icon,
+  choices,
+}: {
+  /** What the button does, for who can't see it. */
+  label: string;
+  icon: "write" | "add";
+  /** One is done at once; more are shown first. None: no button. */
+  choices: AddChoice[];
+}) {
   const colors = useColors();
   const { branch, branches, choose } = useBranch();
   const [picking, setPicking] = useState(false);
+  const [adding, setAdding] = useState(false);
   if (!branch) return null;
-  const starts = branch.permissions.includes("chats.start");
+  const Icon = icon === "write" ? SquarePen : Plus;
   return (
     <>
       <Stack.Screen
@@ -45,12 +67,12 @@ export function ListMenu() {
                   <ChevronDown size={16} color={colors.mutedForeground} />
                 </Pressable>
               ) : null}
-              {starts ? (
+              {choices.length ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="New chat"
+                  accessibilityLabel={label}
                   hitSlop={8}
-                  onPress={() => router.push("/new-chat")}
+                  onPress={() => (choices.length > 1 ? setAdding(true) : choices[0]?.onPress())}
                   style={({ pressed }) => ({
                     width: 38,
                     height: 38,
@@ -61,7 +83,7 @@ export function ListMenu() {
                     transform: [{ scale: pressed ? 0.94 : 1 }],
                   })}
                 >
-                  <SquarePen size={18} color={colors.primaryForeground} />
+                  <Icon size={icon === "write" ? 18 : 21} color={colors.primaryForeground} />
                 </Pressable>
               ) : null}
             </View>
@@ -80,6 +102,20 @@ export function ListMenu() {
               setPicking(false);
             }}
             end={b.id === branch.id ? <Check size={20} color={colors.primary} /> : null}
+          />
+        ))}
+      </Sheet>
+      <Sheet title={label} open={adding} onClose={() => setAdding(false)}>
+        {choices.map((c) => (
+          <Choice
+            key={c.title}
+            icon={c.icon}
+            title={c.title}
+            detail={c.detail}
+            onPress={() => {
+              setAdding(false);
+              c.onPress();
+            }}
           />
         ))}
       </Sheet>

@@ -30,7 +30,7 @@ export type FoundContact = {
 /** Contacts of this branch by name, number or email; without words, the ones who wrote last. */
 export function useFindContacts(branch: string, q: string, allowed: boolean) {
   return useQuery({
-    queryKey: ["contacts", branch, q],
+    queryKey: ["contacts", branch, "find", q],
     queryFn: async () =>
       (
         await api<{ contacts: FoundContact[] }>(`/contacts/query${query({ branch })}`, {
