@@ -32,13 +32,11 @@ export function fromToday(
     signedIn: true,
     branchId,
     waiting: waiting.length,
-    chats: waiting
-      .slice(0, MOST)
-      .map((w) => ({
-        id: w.id,
-        name: showNames ? w.title : "",
-        since: Date.parse(w.waitingSince ?? "") || now,
-      })),
+    chats: waiting.slice(0, MOST).map((w) => ({
+      id: w.id,
+      name: showNames ? w.title : "",
+      since: Date.parse(w.waitingSince ?? "") || now,
+    })),
     showNames,
     at: now,
   };

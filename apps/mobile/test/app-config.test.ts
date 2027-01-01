@@ -32,7 +32,11 @@ it("asks for what it uses, says why, and for nothing else", () => {
     if (k.endsWith("UsageDescription")) assert.match(String(v), /^Relay needs/);
   // A call goes on when the phone is locked. Apple refuses apps that say more than they do.
   // remote-notification keeps the widget right when a message comes in; expo-task-manager, which does that, adds fetch.
-  assert.deepEqual([...(plist.UIBackgroundModes as string[])].sort(), ["audio", "fetch", "remote-notification"]);
+  assert.deepEqual([...(plist.UIBackgroundModes as string[])].sort(), [
+    "audio",
+    "fetch",
+    "remote-notification",
+  ]);
 
   const asked = (android.manifest.manifest["uses-permission"] as { $: Record<string, string> }[]).map(
     (p) => p.$,

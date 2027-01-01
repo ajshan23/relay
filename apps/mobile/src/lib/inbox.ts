@@ -14,7 +14,9 @@ import type { Pin } from "@relay/core/places";
 import { templateMessageContent } from "@relay/core/templates";
 import {
   type InfiniteData,
+  infiniteQueryOptions,
   type QueryClient,
+  queryOptions,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -77,22 +79,22 @@ export function useCounts(branch: string) {
   });
 }
 
-export function useChat(id: string) {
-  return useQuery({
+export const chatQuery = (id: string) =>
+  queryOptions({
     queryKey: keys.chat(id),
     queryFn: () => api<ConversationDetail>(`/conversations/${id}`),
   });
-}
+export const useChat = (id: string) => useQuery(chatQuery(id));
 
-export function useMessages(id: string) {
-  return useInfiniteQuery({
+export const messagesQuery = (id: string) =>
+  infiniteQueryOptions({
     queryKey: keys.messages(id),
     queryFn: ({ pageParam }) =>
       api<MessagePage>(`/conversations/${id}/messages${query({ before: pageParam })}`),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextBefore,
   });
-}
+export const useMessages = (id: string) => useInfiniteQuery(messagesQuery(id));
 
 const refreshing = new Set<string>();
 const again = new Map<string, string[]>();

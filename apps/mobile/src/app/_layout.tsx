@@ -15,6 +15,7 @@ import { ApiError } from "@/lib/api";
 import { authClient, useSession } from "@/lib/auth";
 import { forgetDrafts } from "@/lib/drafts";
 import { forgetFiles } from "@/lib/files";
+import { useKeptInbox } from "@/lib/offline";
 import { useColors, useIsDark } from "@/lib/theme";
 import { forgetTranslating } from "@/lib/translate";
 import { stopVoice } from "@/lib/voice-player";
@@ -79,7 +80,9 @@ export default function RootLayout() {
 
   // The logo stays until we know which screen to show. With no session kept here that's at once; otherwise
   // the last known one opens the app right away and Relay is asked in the background if it still counts.
-  const ready = (fontsLoaded || !!fontsFailed) && (!!userId || kept === false || !session.isPending);
+  // With what was kept of the chats, so the first screen is there without a signal too.
+  const inbox = useKeptInbox(queryClient, userId);
+  const ready = (fontsLoaded || !!fontsFailed) && inbox && (!!userId || kept === false || !session.isPending);
   useEffect(() => {
     if (ready) SplashScreen.hide();
   }, [ready]);

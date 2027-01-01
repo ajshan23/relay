@@ -54,6 +54,11 @@ Gives a link to install the app straight on phones (each iPhone has to be regist
 - [ ] call a customer from a chat who allowed it
 - [ ] turn on the lock in the You tab, leave Relay and come back
 - [ ] plan a message for a few minutes later and close Relay
+- [ ] set your place in the You tab by standing there, and send it to a customer
+- [ ] translate a chat in another language, and a reply
+- [ ] share a photo (also one taken as HEIC) and a PDF from other apps to Relay
+- [ ] put the widget on the home and the lock screen; close Relay, let a customer write, and see the number change
+- [ ] flight mode, then start Relay: the newest chats open
 - [ ] play a customer's voice message with the phone on silent; play a video; open a PDF
 - [ ] the keyboard never covers the reply box; the glass looks right in light and dark
 - [ ] switch to flight mode and back
@@ -90,6 +95,9 @@ For a next version, raise `version` in `app.json`; build numbers go up by themse
 > • See every customer chat, and who is handling it
 > • Reply with text, photos, files and voice messages, now or at the time you choose
 > • Answer WhatsApp voice calls and call customers who allowed it
+> • Read a chat in your own language and answer in theirs
+> • Share photos and files to a customer from any app
+> • See on your home screen who waits for an answer
 > • Get a notification for every message, or only when your team is needed
 > • Take over from Mira, the AI agent, whenever you want to
 > • Give a chat to a teammate, leave a note only your team sees, and close it when it's done
@@ -117,7 +125,8 @@ chats and a teammate with a **password** (a code by email won't reach them), and
 > phone's contacts (contacts). Notifications are optional.
 > Background audio is only used to keep a voice call going when the phone is locked: customers call the business on
 > WhatsApp, and a team member answers in Relay (press the phone button in a chat to call). Face ID is an optional lock
-> in the You tab; the app only learns yes or no from the phone.
+> in the You tab; the app only learns yes or no from the phone. The location is only asked for when a team member sends
+> one (press + in a chat, then Location) or saves where the business is.
 
 If Apple asks to see a call: a short video of one, filmed on a real phone, is the quickest answer.
 
@@ -134,7 +143,8 @@ is linked to the person, and used only to make the app work:
 | Messages, photos, videos, audio, files | Yes, the chats |
 | User and device ids | Yes: the account, and the address notifications go to |
 | Contacts on the phone | Yes, only the people somebody picks to import. The phone's other contacts are never sent |
-| Location, health, payments, browsing | No |
+| Precise location | Yes, only when somebody sends where they are, or saves the business's place while there |
+| Health, payments, browsing | No |
 | Encrypted on the way | Yes |
 | Can people ask for deletion | Yes, at the link above |
 
@@ -153,3 +163,10 @@ It's in the other repo, `relay-site`. Two things to change there:
 
   > **Contacts you import.** In the phone app a team member can pick people from their phone's contacts. We get the
   > name, number and email address of those people only, and keep them as the business's contacts.
+
+  And under "Who we share it with", where the AI providers are:
+
+  > **Translations.** When a team member translates a chat, the messages to translate go to the same AI provider as the AI
+  > agent's. Nobody trains on them.
+
+  Check that last sentence against the providers' terms for your own accounts before you publish it.

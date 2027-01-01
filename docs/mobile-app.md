@@ -21,15 +21,24 @@ people who already have a Relay account; signing up, billing and settings stay o
 | 12 | A lock with Face ID, a fingerprint or the phone's code | Done |
 | 13 | Sending a message later | Done |
 | 14 | WhatsApp voice calls: answering and calling | Done; only in the finished app, not in Expo Go |
-| 15 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
+| 15 | The list of calls, each with its recording, summary and words | Done |
+| 16 | Quick replies: making, changing and deleting them | Done |
+| 17 | Sending a location: the branch's place, or where the phone is | Done |
+| 18 | Translating a chat, both ways | Done |
+| 19 | All photos, files and links of a chat or customer | Done |
+| 20 | Sharing to Relay from other apps | Done; only in the finished app |
+| 21 | A widget that shows who waits | Done for iPhones; only in the finished app |
+| 22 | Reading the newest chats without a signal | Done |
+| 23 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
 
 Everything was tried in a browser (`pnpm preview`) against a real server. Not yet on a real phone: the glass, the
-keyboard, the camera, the microphone, the phone's own contacts, Face ID, real notifications, and the sound of a call
-(earpiece, speaker, headphones, with the phone locked).
+keyboard, the camera, the microphone, the phone's own contacts, Face ID, the location, real notifications, the sound of
+a call (earpiece, speaker, headphones, with the phone locked), sharing from other apps and the widget.
 
 Next; the server has all of it already, as the website uses it: bookings (adding, moving, cancelling); broadcasts,
 automations and reports. Not built anywhere yet: a rating after a chat, payment links, scanning a business card,
-blocking a customer. The website doesn't show messages planned on a phone yet. Calls on the iPhone's own call screen,
+blocking a customer. The website doesn't show messages planned on a phone yet, nor
+translations. Calls on the iPhone's own call screen,
 also with the phone locked, need a VoIP key from Apple (see "Voice calls").
 
 ## Try it on your phone
@@ -101,6 +110,28 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   secure storage either way. A call can be answered without unlocking, as on WhatsApp; Relay itself stays locked.
 - **The AI agent** (`app/(app)/agent`, `teach.tsx`, `lib/agent.ts`): turning her on and off, and answering what she
   couldn't. How she's set up stays on the website.
+- **The list of calls** (`app/(app)/calls.tsx`, `call/[id].tsx`, `lib/call-log.ts`) is `GET /api/calls`: the calls in the
+  chats a person sees. What was kept of one is only for who may reply there, as on the website.
+- **Quick replies** (`quick-replies.tsx`, `quick-reply.tsx`) are the website's.
+- **Locations** (`send-location/[id].tsx`, `place.tsx`, `lib/phone-place.ts`): a branch has one place (`branch.place`), set by
+  who may change the branch. Short map links are followed by `POST /api/places/read`, from one map address to the next only.
+  A link that only names a place has no point in it, and the page behind it shows the surroundings of whoever asks: it's
+  never guessed from. Then the phone's own map looks the address up, and the person checks it.
+- **Translating** (`lib/translate.ts`, `/api/conversations/:id/translate` and `/translate-reply`) uses the AI that is there for
+  Mira: `AI_TRANSLATE_MODEL` when set, then Claude, then GPT. What a customer wrote is kept in `message.content.translations`,
+  so the team pays for it once: one AI credit per chat and day. A reply is shown in the customer's language before it
+  goes, and when a number in it changed the app says so.
+- **Photos, files and links** (`media.tsx`, `GET /api/media`) come from the chats a person sees.
+- **Sharing to Relay** (`share.tsx`, `lib/shared-in.ts`, `src/app/+native-intent.tsx`) uses expo-sharing: a share extension on
+  iPhones, an intent on Android. Opening an app from a share extension is something Apple doesn't document; many apps do
+  it. If a review ever refuses it, take `expo-sharing`'s `ios` part out of `app.json`.
+- **The widget** (`src/widgets/waiting.tsx`, `lib/waiting.ts`, `lib/widget.ios.ts`) can't ask for anything: the app gives it what
+  Today has. With Relay closed a message's notification carries how many wait in its branch and wakes the app for a moment
+  (`lib/widget-task.ts`, loaded first in `index.ts`). The iPhone may skip some of these; opening Relay sets it right. The
+  widget's function runs by itself, without this app's code: `test/widget.test.ts` packs and runs it the same way.
+- **Without a signal** (`lib/offline.ts`, `kept-chats.ts`, `kept.ts`) the lists, Today and the newest thirty chats are there, with
+  the last fifty messages each. The newest fifteen are loaded without opening them. They're in one file, encrypted with a
+  key in the phone's safe, not in any backup, and gone after signing out.
 - **Products** (`app/(app)/send-items/[id].tsx`, `lib/catalog.ts`): one goes as a card with its photo, several as a row of
   cards. Several need file storage that gives links (S3, as on the live server).
 - **Holding a message** (`components/held-message.tsx`) works like WhatsApp on iOS 26: the message stays in its place,
