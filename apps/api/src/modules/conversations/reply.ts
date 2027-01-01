@@ -1,3 +1,4 @@
+import { pinSchema } from "@relay/core/places";
 import { type TemplateContent, templateMessageContent, templateVariables } from "@relay/core/templates";
 import { and, eq, isNull, schema } from "@relay/db";
 import { z } from "zod";
@@ -19,11 +20,15 @@ export const sendBody = z
     /** Send a ready template, with a value for each of its details. Allowed outside the window. */
     templateId: z.string().optional(),
     values: z.record(z.string(), z.string().max(1000)).optional(),
+    /** A pin on the map. */
+    location: pinSchema.optional(),
     replyToMessageId: z.string().optional(),
     /** Sent on from another chat: the team sees it marked. WhatsApp shows the customer no such mark. */
     forwarded: z.boolean().optional(),
   })
-  .refine((b) => b.uploadId || b.text || b.templateId, { message: "Write a message or attach a file" });
+  .refine((b) => b.uploadId || b.text || b.templateId || b.location, {
+    message: "Write a message or attach a file",
+  });
 
 type Refused = { ok: false; status: 409 | 422; code: string; message: string };
 export type ComposedReply = {
@@ -67,7 +72,10 @@ export async function composeReply(
   const allowed =
     conversation.kind === "group"
       ? (caps.groups?.outboundTypes ?? [])
-      : ["text", "image", "video", "audio", "document", "sticker", "template"];
+      : [
+          ...["text", "image", "video", "audio", "document", "sticker", "template"],
+          ...(account.type === "whatsapp" ? ["location"] : []),
+        ];
 
   const { text, uploadId } = body;
   if (text && text.length > caps.maxTextLength)
@@ -124,7 +132,8 @@ export async function composeReply(
     templateContent = templateMessageContent(row.template, values);
   }
 
-  const type = templateContent ? "template" : upload ? upload.kind : "text";
+  const pin = templateContent || upload ? undefined : body.location;
+  const type = templateContent ? "template" : upload ? upload.kind : pin ? "location" : "text";
   if (!allowed.includes(type))
     return refuse(422, "unsupported_type", `This conversation can't receive ${type} messages.`);
 
@@ -156,6 +165,8 @@ export async function composeReply(
             caption: text ?? null,
           },
         }
-      : { type: "text", text };
+      : pin
+        ? { type, ...pin }
+        : { type: "text", text };
   return { ok: true, type, content, attachmentIds: upload ? [upload.id] : [], replyToMessageId };
 }

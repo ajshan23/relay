@@ -10,6 +10,7 @@ import type {
   Person,
   Upload,
 } from "@relay/core/inbox-types";
+import type { Pin } from "@relay/core/places";
 import { templateMessageContent } from "@relay/core/templates";
 import {
   type InfiniteData,
@@ -184,6 +185,8 @@ export type Outgoing = {
   replyTo?: Message | null;
   /** A ready template with its details filled in, instead of words of your own. */
   template?: { template: Template; values: Record<string, string> };
+  /** A place on the map, instead of words. */
+  pin?: Pin;
 };
 
 /** Sends a reply. It shows at once with a clock, and goes away again if the server doesn't take it. */
@@ -191,7 +194,7 @@ export function useSend(id: string, options: { email: boolean; myName: string })
   const qc = useQueryClient();
   const key = keys.messages(id);
   return useMutation({
-    mutationFn: ({ text, uploads, replyTo, template }: Outgoing) =>
+    mutationFn: ({ text, uploads, replyTo, template, pin }: Outgoing) =>
       options.email
         ? api<{ message: { id: string } }>(`/conversations/${id}/emails`, {
             method: "POST",
@@ -209,11 +212,18 @@ export function useSend(id: string, options: { email: boolean; myName: string })
               replyToMessageId: replyTo?.id,
               templateId: template?.template.id,
               values: template?.values,
+              location: pin,
             },
           }),
-    onMutate: async ({ text, uploads, replyTo, template }) => {
+    onMutate: async ({ text, uploads, replyTo, template, pin }) => {
       await qc.cancelQueries({ queryKey: key });
-      const type = options.email ? "email" : template ? "template" : (uploads[0]?.kind ?? "text");
+      const type = options.email
+        ? "email"
+        : template
+          ? "template"
+          : pin
+            ? "location"
+            : (uploads[0]?.kind ?? "text");
       const standIn: Message = {
         id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         direction: "outbound",
@@ -222,13 +232,15 @@ export function useSend(id: string, options: { email: boolean; myName: string })
         type,
         content: template
           ? templateMessageContent(template.template, template.values)
-          : type === "text" || type === "email"
-            ? { type, text }
-            : {
-                type,
-                caption: text || null,
-                ...(uploads[0]?.voice ? { voice: true, transcriptSeconds: uploads[0].seconds } : {}),
-              },
+          : pin
+            ? { type, ...pin }
+            : type === "text" || type === "email"
+              ? { type, text }
+              : {
+                  type,
+                  caption: text || null,
+                  ...(uploads[0]?.voice ? { voice: true, transcriptSeconds: uploads[0].seconds } : {}),
+                },
         status: "queued",
         error: null,
         sentAt: new Date().toISOString(),

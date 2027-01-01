@@ -24,6 +24,8 @@ export default function AppLayout() {
             <Stack.Screen name="new-chat" options={{ presentation: "modal" }} />
             <Stack.Screen name="send-items/[id]" options={{ presentation: "modal" }} />
             <Stack.Screen name="quick-reply" options={{ presentation: "modal" }} />
+            <Stack.Screen name="send-location/[id]" options={{ presentation: "modal" }} />
+            <Stack.Screen name="place" options={{ presentation: "modal" }} />
             <Stack.Screen name="teach" options={{ presentation: "modal" }} />
             <Stack.Screen name="edit-contact" options={{ presentation: "modal" }} />
             <Stack.Screen name="import-contacts" options={{ presentation: "modal" }} />

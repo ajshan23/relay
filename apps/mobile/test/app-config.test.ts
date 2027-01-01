@@ -23,6 +23,7 @@ it("asks for what it uses, says why, and for nothing else", () => {
       "NSContactsUsageDescription",
       // Without it an iPhone asks for the code instead of the face.
       "NSFaceIDUsageDescription",
+      "NSLocationWhenInUseUsageDescription",
       "NSMicrophoneUsageDescription",
       "NSPhotoLibraryUsageDescription",
     ],
@@ -41,6 +42,7 @@ it("asks for what it uses, says why, and for nothing else", () => {
   assert.ok(!gone.includes("android.permission.RECORD_AUDIO"));
   assert.ok(gone.includes("android.permission.SYSTEM_ALERT_WINDOW"));
   assert.ok(wanted.includes("android.permission.READ_CONTACTS"));
+  assert.ok(!wanted.some((p) => p?.includes("BACKGROUND_LOCATION")), "only where they are when they say so");
   assert.ok(gone.includes("android.permission.WRITE_CONTACTS"), "Relay never changes the phone's contacts");
   assert.ok(!wanted.some((p) => p?.includes("FOREGROUND_SERVICE")), "Google asks for a video about these");
 });

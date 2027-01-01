@@ -1,4 +1,5 @@
-import { index, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import type { Place } from "@relay/core/places";
+import { index, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { organization, user } from "./auth";
 import { storedFile } from "./messaging";
 
@@ -15,6 +16,8 @@ export const branch = pgTable(
     timezone: text("timezone").notNull().default("UTC"),
     /** The branch's logo (a square image, at most 512 px), or null for its initials. */
     logoFileId: text("logo_file_id").references(() => storedFile.id, { onDelete: "set null" }),
+    /** Where it is, for sending customers the way: see @relay/core/places. */
+    place: jsonb("place").$type<Place>(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
     /** Set when a branch is closed. Its history stays; it no longer appears in pickers. */

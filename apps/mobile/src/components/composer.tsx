@@ -12,6 +12,7 @@ import {
   LayoutTemplate,
   Lock,
   type LucideIcon,
+  MapPin,
   MessageSquareText,
   Mic,
   Package,
@@ -583,6 +584,19 @@ export function Composer({
               />
             ) : null}
             <Choice icon={MessageSquareText} title="Quick reply" onPress={() => openMenu("quick")} />
+            {d.channel.type === "whatsapp" && d.conversation.kind === "direct" ? (
+              <Choice
+                icon={MapPin}
+                title="Location"
+                onPress={() => {
+                  setMenu("closed");
+                  setTimeout(
+                    () => router.push({ pathname: "/send-location/[id]", params: { id } }),
+                    Platform.OS === "ios" ? 450 : 50,
+                  );
+                }}
+              />
+            ) : null}
             {canSendItems ? (
               <Choice
                 icon={Package}

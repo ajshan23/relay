@@ -108,6 +108,16 @@
         }
       ],
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Relay needs your location so you can send a customer where you are. Only when you choose it.",
+          "locationAlwaysPermission": false,
+          "locationAlwaysAndWhenInUsePermission": false,
+          "motionUsagePermission": false,
+          "locationFullAccuracyPermission": false
+        }
+      ],
+      [
         "expo-contacts",
         {
           "contactsPermission": "Relay needs your contacts so you can pick the customers to add. Only the people you pick are sent to Relay."

@@ -277,7 +277,7 @@ describe("a customer calls", () => {
       });
   const ring = () => tell({ conversationId: assigned, messageId: null, why: "call", callId });
   const look = () => {
-    const job = queued.findLast((q) => q.name === "call");
+    const job = queued.filter((q) => q.name === "call").at(-1);
     queued = [];
     sent = [];
     return run({ name: "call", data: job?.data } as never);

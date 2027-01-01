@@ -1,4 +1,5 @@
 import { fileStorage, newId } from "@relay/core";
+import { placeSchema } from "@relay/core/places";
 import { and, count, deleteFileIfUnused, ensureBuiltInRoles, eq, isNull, schema, storeFile } from "@relay/db";
 import { type Context, Hono } from "hono";
 import sharp from "sharp";
@@ -27,7 +28,11 @@ const LOGO_SIDE = 512;
 const name = z.string().trim().min(1, "name is required").max(80, "name is too long");
 const timezone = z.string().refine(isTimezone, "unknown timezone");
 const createBody = z.object({ name, timezone: timezone.optional() });
-const updateBody = z.object({ name: name.optional(), timezone: timezone.optional() });
+const updateBody = z.object({
+  name: name.optional(),
+  timezone: timezone.optional(),
+  place: placeSchema.nullable().optional(),
+});
 /** Someone's access in one branch: a role (or a built-in one by key), on all or some of its numbers. */
 const memberBody = z.object({
   roleId: z.string().optional(),

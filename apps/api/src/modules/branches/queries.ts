@@ -34,6 +34,8 @@ export function toBranch(row: BranchRow, access: Access, memberCount: number) {
     timezone: row.timezone,
     /** Changes with each new logo (?v=), so browsers can cache it. Null: show the initials. */
     logoUrl: row.logoFileId ? `/api/branches/${row.id}/logo?v=${row.logoFileId}` : null,
+    /** Where it is on the map, to send to customers. */
+    place: row.place,
     role: branchRoleName(access, row.id),
     permissions: branchPermissions(access, row.id),
     createdAt: row.createdAt.toISOString(),

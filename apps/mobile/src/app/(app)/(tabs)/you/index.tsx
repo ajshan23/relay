@@ -101,6 +101,21 @@ export default function You() {
                 ) : null
               }
             />
+            {branch?.permissions.includes("branches.edit") ? (
+              <Row
+                title="Your place"
+                detail={
+                  branch.place ? (branch.place.address ?? branch.place.name) : "To send customers the way"
+                }
+                onPress={() => router.push({ pathname: "/place", params: { branch: branch.id } })}
+                end={
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    {branch.place ? null : <Text color="mutedForeground">Add</Text>}
+                    <ChevronRight size={18} color={colors.mutedForeground} />
+                  </View>
+                }
+              />
+            ) : null}
           </Rows>
         ) : me.data ? (
           <Text color="mutedForeground">

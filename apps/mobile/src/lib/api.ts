@@ -1,4 +1,5 @@
 import type { Permission } from "@relay/core/permissions";
+import type { Place } from "@relay/core/places";
 import { Platform } from "react-native";
 import { authClient, signOut } from "./auth";
 import { SERVER_URL } from "./server";
@@ -10,6 +11,8 @@ export type BranchSummary = {
   name: string;
   timezone: string;
   logoUrl: string | null;
+  /** Where it is on the map. */
+  place?: Place | null;
   /** Their role name(s) in this branch, or "Owner". */
   role: string | null;
   permissions: Permission[];
