@@ -286,6 +286,47 @@ export const message = pgTable(
   ],
 );
 
+export const plannedStatus = pgEnum("planned_status", ["planned", "sending", "failed"]);
+
+/**
+ * A reply somebody wrote to go out later. It isn't a message yet: a row in `message` is read by the AI agent as
+ * said and counted as sent. When it's time the worker makes the message of it and this row goes.
+ */
+export const plannedMessage = pgTable(
+  "planned_message",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversation.id, { onDelete: "cascade" }),
+    /** Who wrote it, and who it's from when it goes. */
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    sendAt: timestamp("send_at", { withTimezone: true }).notNull(),
+    /** Stays here when the customer writes first. */
+    onlyIfSilent: boolean("only_if_silent").notNull().default(false),
+    /** What the message will be, checked and ready: as `message` has it. */
+    type: text("type").notNull(),
+    content: jsonb("content").$type<Record<string, unknown>>().notNull(),
+    attachmentIds: text("attachment_ids").array().notNull().default(sql`'{}'::text[]`),
+    replyToMessageId: text("reply_to_message_id"),
+    status: plannedStatus("status").notNull().default("planned"),
+    /** Why it didn't go, in words, when status is failed. */
+    reason: text("reason"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("planned_message_conversation_idx").on(t.conversationId, t.sendAt),
+    // The worker asks what's due every few seconds.
+    index("planned_message_due_idx").on(t.sendAt).where(sql`${t.status} <> 'failed'`),
+  ],
+);
+
 /** A teammate @mentioned in an internal note. Read when they open the conversation. */
 export const mention = pgTable(
   "mention",

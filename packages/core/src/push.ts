@@ -39,9 +39,14 @@ export type PushNews = {
   conversationId: string;
   /** The customer's message; null when the AI agent handed the chat over. */
   messageId: string | null;
-  /** "message": a customer wrote. "needed": and nobody but the team will answer. */
-  why: "message" | "needed";
-  /** Why the AI agent handed over. */
+  /**
+   * "message": a customer wrote. "needed": and nobody but the team will answer. "not_sent": what `userId` planned
+   * didn't go out.
+   */
+  why: "message" | "needed" | "not_sent";
+  /** Only for this person. */
+  userId?: string;
+  /** Why the AI agent handed over, or why it didn't go. */
   reason?: string;
 };
 
@@ -79,6 +84,7 @@ export function howToTell(
   now: Date,
 ): "sound" | "silent" | null {
   if (s.when === "off" || (branchId && s.mutedBranchIds.includes(branchId))) return null;
+  if (news.why === "not_sent") return isQuiet(s, now) ? "silent" : "sound";
   if (s.when === "needed" && news.why !== "needed") return null;
   // Every message was told already when it came in; "and it's yours to answer" would say it twice.
   if (s.when === "all" && news.why === "needed" && news.messageId) return null;

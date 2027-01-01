@@ -69,6 +69,7 @@ import { createChatStateCheck } from "./maintenance/chat-state";
 import { createRequeue, redisMemory } from "./maintenance/requeue";
 import { createSystemHealth } from "./maintenance/system-health";
 import { createWebhookCopySweep } from "./maintenance/webhook-copies";
+import { createPlannedSender } from "./planned/send";
 import { createExpoPush } from "./push/expo";
 import { createTellPhones, type PushJob } from "./push/news";
 import { createPushProcessor } from "./push/send";
@@ -352,6 +353,26 @@ watchJobs(onboarding, {
   area: "connecting numbers",
   about: (d: OnboardingJob) => ({ ids: { channelId: d.channelAccountId } }),
 });
+
+/* Replies people wrote for later (planned/send.ts). */
+const sendPlanned = createPlannedSender({
+  db,
+  redis: connection,
+  outbox: automationOutbox,
+  outboxJobOptions,
+  kairos: automations.kairos,
+  tellPhones,
+});
+const plannedQueue = new Queue(queues.planned, { connection });
+void plannedQueue
+  .upsertJobScheduler(
+    "tick",
+    { every: 10_000 },
+    { name: "tick", opts: { removeOnComplete: 10, removeOnFail: 50 } },
+  )
+  .catch(notScheduled("planned messages"));
+const planned = new Worker(queues.planned, () => sendPlanned(), { connection, concurrency: 1 });
+watchJobs(planned, { area: "planned messages" });
 
 /* Housekeeping on a timer. One scheduler entry per job, so several workers never double up. */
 const maintenanceQueue = new Queue(queues.maintenance, { connection });
@@ -728,6 +749,8 @@ async function shutdown() {
     emails.close(),
     push.close(),
     pushQueue.close(),
+    planned.close(),
+    plannedQueue.close(),
     webhooks.close(),
     outbox.close(),
     outboxBulk.close(),

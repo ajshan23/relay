@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Camera,
   CircleAlert,
+  Clock,
   FileText,
   Images,
   LayoutTemplate,
@@ -38,11 +39,13 @@ import {
 } from "@/lib/inbox";
 import { useBranch, useMe } from "@/lib/me";
 import { canSendTemplate, quoteWords, replyLock } from "@/lib/message-words";
+import { type Later, usePlan } from "@/lib/planned";
 import { fonts, radius, useColors } from "@/lib/theme";
 import { tokenAt, withMentions } from "@/lib/tokens";
 import { type Attached, AttachmentTray, useAttachments } from "./attachments";
 import { Choice } from "./choice";
 import { Glass } from "./glass";
+import { LaterSheet } from "./later-sheet";
 import { Recorder } from "./recorder";
 import { Sheet } from "./sheet";
 import { Text } from "./text";
@@ -106,6 +109,7 @@ export function Composer({
   const lock = replyLock(d, now);
 
   const send = useSend(id, { email, myName });
+  const plan = usePlan(id, { email });
   const addNote = useAddNote(id);
   const typing = useTypingSignal(id);
   const files = useAttachments(id);
@@ -118,6 +122,9 @@ export function Composer({
     setPage(next);
     setMenu(next);
   };
+  /** Writing something for later: the button then asks when. */
+  const [later, setLater] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -186,6 +193,7 @@ export function Composer({
     setNote(on);
     setError(null);
     setDrafted(null);
+    setLater(false);
     if (on) onAnswering(null);
     // A half-written reply waits while the note is written.
     setText(on ? "" : draftOf(id));
@@ -209,14 +217,24 @@ export function Composer({
     }
   }
 
-  async function submit() {
+  /** Asks when this goes out. Without words yet, the button waits for them. */
+  function sendLater() {
+    setLater(true);
+    setError(null);
+    if (!ready) return input.current?.focus();
+    Keyboard.dismiss();
+    setAsking(true);
+  }
+
+  async function submit(when?: Later) {
     if (!ready) return;
     buzz();
-    onSent();
+    if (!when) onSent();
     if (note) return submitNote();
     const reply = text.trim();
     const items = files.items;
     const replyTo = answering;
+    setLater(false);
     change("");
     files.clear();
     setDrafted(null);
@@ -228,13 +246,16 @@ export function Composer({
         : items.map((item, i) => ({ text: i ? "" : reply, items: [item] }));
     for (const [i, m] of messages.entries()) {
       try {
-        await send.mutateAsync({
+        const message = {
           text: m.text,
           uploads: m.items.flatMap((x) => (x.upload ? [x.upload] : [])),
           replyTo: i ? null : replyTo,
-        });
+        };
+        if (when) await plan.mutateAsync({ ...message, later: when });
+        else await send.mutateAsync(message);
       } catch (err) {
-        setError(`Not sent. ${errorText(err)}`);
+        setError(`${when ? "Not planned" : "Not sent"}. ${errorText(err)}`);
+        setLater(!!when);
         // Give back what didn't go, unless something new was started meanwhile.
         files.restore(messages.slice(i).flatMap((x) => x.items));
         if (!i) onAnswering(replyTo);
@@ -407,6 +428,15 @@ export function Composer({
                 }}
               />
             ) : null}
+            {later ? (
+              <Strip
+                icon={Clock}
+                title="For later"
+                detail="Write it, then choose when it goes."
+                end="Send it now instead"
+                onEnd={() => setLater(false)}
+              />
+            ) : null}
             <AttachmentTray items={files.items} onRetry={files.retry} onRemove={files.remove} />
           </>
         )}
@@ -465,11 +495,12 @@ export function Composer({
               {text.trim() || files.items.length ? (
                 <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)}>
                   <RoundButton
-                    label={note ? "Save the note" : "Send"}
-                    icon={ArrowUp}
+                    label={note ? "Save the note" : later ? "Choose when it goes" : "Send"}
+                    icon={later ? Clock : ArrowUp}
                     main
                     disabled={!ready}
-                    onPress={() => void submit()}
+                    onPress={() => (later ? sendLater() : void submit())}
+                    onHold={note ? undefined : sendLater}
                   />
                 </Animated.View>
               ) : note ? null : (
@@ -483,7 +514,8 @@ export function Composer({
                       onPress={askForDraft}
                     />
                   ) : null}
-                  {canRecord ? (
+                  {/* A recording goes out at once, so not while writing for later. */}
+                  {canRecord && !later ? (
                     <RoundButton
                       label="Record a voice message"
                       icon={Mic}
@@ -574,6 +606,15 @@ export function Composer({
                 }}
               />
             ) : null}
+            <Choice
+              icon={Clock}
+              title="Send later"
+              detail="Write it now and choose when it goes"
+              onPress={() => {
+                setMenu("closed");
+                setTimeout(sendLater, Platform.OS === "ios" ? 450 : 50);
+              }}
+            />
             {d.canNote ? (
               <Choice
                 icon={StickyNote}
@@ -585,6 +626,24 @@ export function Composer({
           </>
         )}
       </Sheet>
+      <LaterSheet
+        open={asking}
+        until={email || !d.conversation.windowExpiresAt ? null : new Date(d.conversation.windowExpiresAt)}
+        askSilent
+        onClose={() => setAsking(false)}
+        onPick={(when) => {
+          setAsking(false);
+          void submit(when);
+        }}
+        onTemplate={
+          templates
+            ? () => {
+                setAsking(false);
+                setTimeout(openTemplates, Platform.OS === "ios" ? 450 : 50);
+              }
+            : undefined
+        }
+      />
     </View>
   );
 }
@@ -594,12 +653,14 @@ function Strip({
   title,
   detail,
   ai = false,
+  icon: Icon = Reply,
   end,
   onEnd,
 }: {
   title: string;
   detail: string | null;
   ai?: boolean;
+  icon?: LucideIcon;
   /** What the cross does, for a screen reader. */
   end: string;
   onEnd: () => void;
@@ -624,7 +685,7 @@ function Strip({
       {ai ? (
         <Sparkles size={16} color={colors.aiForeground} />
       ) : (
-        <Reply size={16} color={colors.accentForeground} />
+        <Icon size={16} color={colors.accentForeground} />
       )}
       <View style={{ flex: 1 }}>
         <Text size="caption" weight="semibold" color={ai ? "aiForeground" : "accentForeground"}>
@@ -651,6 +712,7 @@ function RoundButton({
   busy = false,
   color,
   onPress,
+  onHold,
 }: {
   label: string;
   icon: LucideIcon;
@@ -659,6 +721,7 @@ function RoundButton({
   busy?: boolean;
   color?: string;
   onPress: () => void;
+  onHold?: () => void;
 }) {
   const colors = useColors();
   const shown = color ?? (main ? colors.primaryForeground : colors.foreground);
@@ -669,6 +732,7 @@ function RoundButton({
       accessibilityState={{ disabled, busy }}
       disabled={disabled || busy}
       onPress={onPress}
+      onLongPress={onHold}
       hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
       style={({ pressed }) => ({
         width: 36,

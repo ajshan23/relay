@@ -255,3 +255,18 @@ export type StarredMessage = {
   preview: Preview;
   chat: { id: string; title: string; kind: "direct" | "group"; channelType: string };
 };
+
+/** A reply that goes out later. */
+export type PlannedMessage = {
+  id: string;
+  sendAt: string;
+  /** Stays when the customer writes first. */
+  onlyIfSilent: boolean;
+  /** failed: it was time and it didn't go; `reason` says why. */
+  status: "planned" | "failed";
+  reason: string | null;
+  /** A template goes out at any time; anything else only while WhatsApp's 24 hours last. */
+  template: boolean;
+  preview: Preview;
+  by: { id: string; name: string };
+};

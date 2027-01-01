@@ -14,7 +14,7 @@ export function createTellPhones(queue: Queue<PushJob>): TellPhones {
   return async (news) => {
     const about = news.messageId
       ? `${news.why}_${news.messageId}`
-      : `handoff_${news.conversationId}_${Math.floor(Date.now() / 10_000)}`;
+      : `${news.why === "not_sent" ? "not_sent" : "handoff"}_${news.conversationId}_${Math.floor(Date.now() / 10_000)}`;
     await queue
       .add("tell", news, {
         // A retried webhook tells the same news: once is enough.

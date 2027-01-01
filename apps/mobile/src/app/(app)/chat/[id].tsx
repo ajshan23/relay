@@ -28,6 +28,7 @@ import { type Frame, HeldMessage, hasActions } from "@/components/held-message";
 import { MediaViewer, type Shown } from "@/components/media-viewer";
 import { Bubble, Message } from "@/components/message";
 import { OfflinePill } from "@/components/offline-pill";
+import { PlannedBar } from "@/components/planned-bar";
 import { Text } from "@/components/text";
 import { ApiError, errorText } from "@/lib/api";
 import { openFile } from "@/lib/files";
@@ -294,6 +295,7 @@ function Chat({ id, goTo, goAt }: { id: string; goTo?: string; goAt?: string }) 
             onLayout={(e) => setBottom(e.nativeEvent.layout.height)}
             style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
           >
+            {d && !broken && !finding ? <PlannedBar detail={d} /> : null}
             {d && !broken && !finding ? (
               <Composer
                 detail={d}

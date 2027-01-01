@@ -174,7 +174,13 @@ export function createPushProcessor({
     const to: { device: Device; message: PushMessage }[] = [];
     for (const [userId, devices] of people) {
       // Somebody's chat is theirs to answer, so only they hear about it.
-      if (looking.has(userId) || (chat.assignedUserId && chat.assignedUserId !== userId)) continue;
+      const theirs = news.why === "not_sent";
+      if (
+        theirs
+          ? userId !== news.userId
+          : looking.has(userId) || (chat.assignedUserId && chat.assignedUserId !== userId)
+      )
+        continue;
       const ways = devices.flatMap((device) => {
         const way = howToTell(device.settings, news, chat.branchId, now());
         return way ? [{ device, way }] : [];
@@ -185,18 +191,20 @@ export function createPushProcessor({
       const mayReply =
         canAnswerHere && can(access, "chats.reply", { branchId: chat.branchId, channelId: chat.channelId });
       for (const { device, way } of ways) {
-        const words = pushWords({
-          title,
-          kind: chat.kind,
-          preview: message
-            ? messagePreview(message.type, message.content, "inbound", message.senderName)
-            : null,
-          agentName: chat.agentName,
-          reason: news.reason ?? null,
-          showText: device.settings.showText,
-        });
+        const words = theirs
+          ? { title: `Not sent to ${title}`, body: news.reason ?? "What you planned didn't go out." }
+          : pushWords({
+              title,
+              kind: chat.kind,
+              preview: message
+                ? messagePreview(message.type, message.content, "inbound", message.senderName)
+                : null,
+              agentName: chat.agentName,
+              reason: news.reason ?? null,
+              showText: device.settings.showText,
+            });
         const silent = way === "silent";
-        const id = news.messageId ?? `handoff-${chat.id}`;
+        const id = news.messageId ?? `${theirs ? "not-sent" : "handoff"}-${chat.id}`;
         to.push({
           device,
           message: {

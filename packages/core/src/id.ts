@@ -16,6 +16,7 @@ export const idPrefixes = {
   contactIdentity: "cid",
   conversation: "conv",
   message: "msg",
+  plannedMessage: "plan",
   attachment: "att",
   webhookEvent: "whe",
   outbox: "out",

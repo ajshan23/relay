@@ -77,6 +77,7 @@ export function LiveUpdates({ children }: { children: ReactNode }) {
         void refreshNewest(qc, id, messageIds);
         void qc.invalidateQueries({ queryKey: keys.chat(id) });
         void qc.invalidateQueries({ queryKey: keys.handler(id) });
+        void qc.invalidateQueries({ queryKey: keys.planned(id) });
       }
       changed.clear();
     };

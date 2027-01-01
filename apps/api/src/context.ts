@@ -41,6 +41,7 @@ export function createContext() {
   const catalogMediaQueue = new Queue(queues.catalogMedia, { connection });
   const calendarQueue = new Queue(queues.calendar, { connection });
   const pushQueue = new Queue(queues.push, { connection });
+  const plannedQueue = new Queue(queues.planned, { connection });
 
   // Automation runs live in Kairos (schema "kairos", migrated by the worker). The API starts, stops and
   // lists them; it never executes steps.
@@ -66,6 +67,7 @@ export function createContext() {
       catalog: catalogQueue,
       catalogMedia: catalogMediaQueue,
       push: pushQueue,
+      planned: plannedQueue,
     },
     async close() {
       await Promise.all([
@@ -81,6 +83,7 @@ export function createContext() {
         learnQueue.close(),
         calendarQueue.close(),
         pushQueue.close(),
+        plannedQueue.close(),
       ]);
       redis.disconnect();
       queueConnection.disconnect();

@@ -6,7 +6,6 @@ import {
   type SignalJob,
   showUsername,
 } from "@relay/core";
-import { type TemplateContent, templateMessageContent, templateVariables } from "@relay/core/templates";
 import { webchatOnlineKey } from "@relay/core/webchat";
 import {
   AttachmentTaken,
@@ -44,6 +43,8 @@ import {
 } from "./access";
 import { draftReply } from "./draft";
 import { composeEmail, emailBody } from "./email";
+import { registerPlannedRoutes } from "./planned";
+import { composeReply, sendBody } from "./reply";
 import { startBody, startConversation } from "./start";
 import { chatState } from "./state";
 
@@ -93,21 +94,6 @@ type View = (typeof views)[number];
  * decides when (a real word, renewed every 20 s while typing); this only stops duplicates.
  */
 const TYPING_EVERY_MS = 5_000;
-
-const sendBody = z
-  .object({
-    text: z.string().trim().max(4096, "Messages can be up to 4096 characters").optional(),
-    uploadId: z.string().optional(),
-    /** The uploaded audio is a voice note recorded in Relay (sent as a WhatsApp voice message). */
-    voice: z.boolean().optional(),
-    /** Send a ready template, with a value for each of its details. Allowed outside the window. */
-    templateId: z.string().optional(),
-    values: z.record(z.string(), z.string().max(1000)).optional(),
-    replyToMessageId: z.string().optional(),
-    /** Sent on from another chat: the team sees it marked. WhatsApp shows the customer no such mark. */
-    forwarded: z.boolean().optional(),
-  })
-  .refine((b) => b.uploadId || b.text || b.templateId, { message: "Write a message or attach a file" });
 
 const patchBody = z.object({
   assignedUserId: z.string().nullable().optional(),
@@ -1053,6 +1039,8 @@ export function conversationRoutes(ctx: AppContext) {
     return c.json({ draft: result.draft });
   });
 
+  registerPlannedRoutes(app, ctx, announce);
+
   // Reply with text or a file uploaded first through POST /api/uploads. Sent by the worker.
   app.post("/:id/messages", async (c) => {
     const access = c.var.access;
@@ -1062,127 +1050,10 @@ export function conversationRoutes(ctx: AppContext) {
     if (!conversation) return fail(c, 404, "not_found");
     if (!(await canWork(ctx, access, conversation)))
       return fail(c, 403, "forbidden", "Viewers can read conversations but not reply.");
-    const templateId = parsed.data.templateId;
-    if (!templateId && (!conversation.windowExpiresAt || conversation.windowExpiresAt <= new Date())) {
-      return fail(
-        c,
-        409,
-        "window_closed",
-        "The reply window has closed. Only an approved template can be sent now.",
-      );
-    }
-    const [account] = await ctx.db
-      .select()
-      .from(schema.channelAccount)
-      .where(eq(schema.channelAccount.id, conversation.channelAccountId))
-      .limit(1);
-    const caps = account ? channels().get(account.type)?.capabilities : null;
-    if (!account || !caps)
-      return fail(c, 409, "unsupported_channel", "Replies on this channel aren't built yet.");
-    const allowed =
-      conversation.kind === "group"
-        ? (caps.groups?.outboundTypes ?? [])
-        : ["text", "image", "video", "audio", "document", "sticker", "template"];
-
-    const { text, uploadId } = parsed.data;
-    if (text && text.length > caps.maxTextLength)
-      return fail(
-        c,
-        422,
-        "too_long",
-        `Messages on this channel can be up to ${caps.maxTextLength} characters.`,
-      );
-
-    let upload: typeof schema.attachment.$inferSelect | null = null;
-    if (uploadId) {
-      const [row] = await ctx.db
-        .select()
-        .from(schema.attachment)
-        .where(
-          and(
-            eq(schema.attachment.id, uploadId),
-            eq(schema.attachment.organizationId, conversation.organizationId),
-            isNull(schema.attachment.messageId),
-          ),
-        )
-        .limit(1);
-      if (!row) return fail(c, 422, "invalid_upload", "That file was not found or was already sent.");
-      upload = row;
-    }
-    // A template: it must be ready on this conversation's channel, with every detail filled in.
-    let templateContent: Record<string, unknown> | null = null;
-    if (templateId) {
-      const [row] = await ctx.db
-        .select({ template: schema.messageTemplate, copy: schema.templateChannel })
-        .from(schema.messageTemplate)
-        .innerJoin(
-          schema.templateChannel,
-          and(
-            eq(schema.templateChannel.templateId, schema.messageTemplate.id),
-            eq(schema.templateChannel.channelAccountId, conversation.channelAccountId),
-          ),
-        )
-        .where(
-          and(
-            eq(schema.messageTemplate.id, templateId),
-            eq(schema.messageTemplate.organizationId, conversation.organizationId),
-          ),
-        )
-        .limit(1);
-      if (!row)
-        return fail(c, 422, "template_not_on_channel", "That template isn't published on this channel.");
-      if (row.copy.status !== "ready")
-        return fail(c, 409, "template_not_ready", "That template isn't approved on this channel yet.");
-      const tc = row.template.content as unknown as TemplateContent;
-      const values: Record<string, string> = {};
-      const missing: string[] = [];
-      for (const name of templateVariables(tc)) {
-        const v = parsed.data.values?.[name]?.trim();
-        if (v) values[name] = v;
-        else missing.push(name.replace(/_/g, " "));
-      }
-      if (missing.length) return fail(c, 422, "missing_values", `Fill in: ${missing.join(", ")}.`);
-      templateContent = templateMessageContent(row.template, values);
-    }
-
-    const type = templateContent ? "template" : upload ? upload.kind : "text";
-    if (!allowed.includes(type))
-      return fail(c, 422, "unsupported_type", `This conversation can't receive ${type} messages.`);
-
-    let replyToMessageId: string | null = null;
-    if (parsed.data.replyToMessageId) {
-      const [target] = await ctx.db
-        .select({ id: schema.message.id })
-        .from(schema.message)
-        .where(
-          and(
-            eq(schema.message.id, parsed.data.replyToMessageId),
-            eq(schema.message.conversationId, conversation.id),
-          ),
-        )
-        .limit(1);
-      if (!target) return fail(c, 422, "invalid_input", "replyToMessageId is not in this conversation");
-      replyToMessageId = target.id;
-    }
-
+    const composed = await composeReply(ctx, conversation, parsed.data);
+    if (!composed.ok) return fail(c, composed.status, composed.code, composed.message);
     const now = new Date();
     const id = newId("message");
-    const content: Record<string, unknown> = templateContent
-      ? templateContent
-      : upload
-        ? {
-            type,
-            caption: text ?? null,
-            ...(type === "audio" && parsed.data.voice ? { voice: true } : {}),
-            media: {
-              providerMediaId: null,
-              mimeType: upload.mimeType,
-              fileName: upload.fileName,
-              sha256: upload.sha256,
-              caption: text ?? null,
-            },
-          }
-        : { type: "text", text };
     const [user] = await ctx.db
       .select({ name: schema.user.name })
       .from(schema.user)
@@ -1194,14 +1065,14 @@ export function conversationRoutes(ctx: AppContext) {
       ({ message } = await insertOutboundMessage(ctx.db, {
         id,
         conversation,
-        type,
-        content,
+        type: composed.type,
+        content: composed.content,
         senderType: "user",
         senderUserId: access.userId,
         senderName: user?.name ?? null,
-        replyToMessageId,
+        replyToMessageId: composed.replyToMessageId,
         forwarded: parsed.data.forwarded,
-        attachmentId: upload?.id ?? null,
+        attachmentIds: composed.attachmentIds,
         now,
       }));
     } catch (err) {

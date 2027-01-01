@@ -7,6 +7,7 @@ import { ChevronLeft } from "lucide-react-native";
 import { useState } from "react";
 import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, View } from "react-native";
 import { Button } from "@/components/button";
+import { LaterSheet } from "@/components/later-sheet";
 import { Message } from "@/components/message";
 import { ModalScreen } from "@/components/modal-screen";
 import { SearchBox } from "@/components/search-box";
@@ -15,6 +16,7 @@ import { TextField } from "@/components/text-field";
 import { errorText } from "@/lib/api";
 import { useChat, useSend } from "@/lib/inbox";
 import { useMe } from "@/lib/me";
+import { usePlan } from "@/lib/planned";
 import {
   bodyWords,
   knownValues,
@@ -130,6 +132,9 @@ function FillIn({
   const names = templateVariables(t.content);
   const [values, setValues] = useState(() => knownValues(d, t, me?.organization?.name ?? ""));
   const [tried, setTried] = useState(false);
+  const plan = usePlan(d.conversation.id, { email: false });
+  const [later, setLater] = useState(false);
+  const problem = send.error ?? plan.error;
   const empty = names.filter((n) => !values[n]?.trim());
 
   // Drawn by the same component as in the chat, so it looks the way it will.
@@ -173,12 +178,19 @@ function FillIn({
       }
       footer={
         <View style={{ gap: 10 }}>
-          {send.isError ? (
+          {problem ? (
             <Text size="small" color="destructive" accessibilityRole="alert">
-              Not sent. {errorText(send.error)}
+              {send.isError ? "Not sent." : "Not planned."} {errorText(problem)}
             </Text>
           ) : null}
-          <Button label="Send" loading={send.isPending} onPress={submit} />
+          <Button label="Send" loading={send.isPending} disabled={plan.isPending} onPress={submit} />
+          <Button
+            label="Send later"
+            kind="plain"
+            loading={plan.isPending}
+            disabled={send.isPending}
+            onPress={() => (empty.length ? setTried(true) : setLater(true))}
+          />
         </View>
       }
     >
@@ -218,6 +230,21 @@ function FillIn({
           />
         ))}
       </ScrollView>
+      <LaterSheet
+        open={later}
+        until={null}
+        askSilent
+        onClose={() => setLater(false)}
+        onPick={(when) => {
+          setLater(false);
+          send.reset();
+          plan.mutate(
+            { text: "", uploads: [], template: { template: t, values }, later: when },
+            // The sheet has to be gone before this screen goes.
+            { onSuccess: () => setTimeout(back, Platform.OS === "ios" ? 450 : 50) },
+          );
+        }}
+      />
     </ModalScreen>
   );
 }

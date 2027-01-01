@@ -30,6 +30,8 @@ export const queues = {
    * which phones are gone.
    */
   push: "push",
+  /** Replies written to go out later: "tick" every 10 s sends what's due, and at once for "send it now". */
+  planned: "planned",
   /** Housekeeping on a timer: "wake-snoozed" every minute. */
   maintenance: "maintenance",
   /** The broadcast engine's timers: "tick" every 10 s, "reconcile" every minute. */
