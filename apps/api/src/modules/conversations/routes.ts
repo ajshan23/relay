@@ -44,8 +44,8 @@ import {
 } from "./access";
 import { draftReply } from "./draft";
 import { composeEmail, emailBody } from "./email";
-import { startBody, startConversation } from "./start";
 import { starredAmong } from "./stars";
+import { startBody, startConversation } from "./start";
 import { chatState } from "./state";
 
 export { reachableBranches } from "./access";
