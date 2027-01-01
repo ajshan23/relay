@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ActivityIndicator, Alert, Linking, Platform, RefreshControl, ScrollView, View } from "react-native";
 import { Avatar } from "@/components/avatar";
 import { Button } from "@/components/button";
+import { LockSheet } from "@/components/lock-sheet";
 import { Row, Rows } from "@/components/rows";
 import { Tag } from "@/components/tag";
 import { Text } from "@/components/text";
@@ -12,6 +13,8 @@ import { useAgents } from "@/lib/agent";
 import { doing, STATUS } from "@/lib/agent-words";
 import { errorText } from "@/lib/api";
 import { signOut } from "@/lib/auth";
+import { useLock } from "@/lib/lock";
+import { LOCK_AFTER } from "@/lib/lock-rules";
 import { useBranch, useMe } from "@/lib/me";
 import { usePush } from "@/lib/push";
 import { HELP_EMAIL, IS_LIVE, SERVER_URL, SITE_URL } from "@/lib/server";
@@ -33,6 +36,8 @@ export default function You() {
   const agents = useAgents(branch?.id ?? "", !!branch?.permissions.includes("agent.view")).data?.agents;
   // The one that answers customers, when a branch has more.
   const agent = agents?.find((a) => a.status === "live") ?? agents?.[0];
+  const lock = useLock();
+  const [locking, setLocking] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const user = me.data?.user;
@@ -163,6 +168,19 @@ export default function You() {
               </View>
             }
           />
+          <Row
+            title="Lock"
+            detail={lock.setting ? "Only you can open Relay here" : null}
+            onPress={() => setLocking(true)}
+            end={
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text color="mutedForeground">
+                  {LOCK_AFTER.find((x) => x.seconds === lock.setting?.after)?.label ?? "Off"}
+                </Text>
+                <ChevronRight size={18} color={colors.mutedForeground} />
+              </View>
+            }
+          />
         </Rows>
 
         <Rows title="Relay">
@@ -196,6 +214,7 @@ export default function You() {
           </Text>
         </View>
       </ScrollView>
+      <LockSheet open={locking} onClose={() => setLocking(false)} />
     </>
   );
 }

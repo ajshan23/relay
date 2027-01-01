@@ -5,3 +5,5 @@ export const storage = {
   setItem: (key: string, value: string) => window.localStorage.setItem(key, value),
   setItemAsync: async (key: string, value: string) => window.localStorage.setItem(key, value),
 };
+
+export const LOCK_KEY = "relay.lock";

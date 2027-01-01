@@ -21,6 +21,8 @@ it("asks for what it uses, says why, and for nothing else", () => {
     [
       "NSCameraUsageDescription",
       "NSContactsUsageDescription",
+      // Without it an iPhone asks for the code instead of the face.
+      "NSFaceIDUsageDescription",
       "NSMicrophoneUsageDescription",
       "NSPhotoLibraryUsageDescription",
     ],

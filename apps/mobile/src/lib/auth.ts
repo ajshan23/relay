@@ -3,7 +3,7 @@ import { emailOTPClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { stopPhone } from "./phone-push";
 import { SERVER_URL } from "./server";
-import { storage } from "./storage";
+import { LOCK_KEY, storage } from "./storage";
 
 /**
  * Sign-in and the session, against the same /api/auth as the web app. A phone has no browser cookies, so
@@ -37,5 +37,7 @@ export async function attempt(step: () => Promise<{ error: AuthError | null }>):
 /** Signs this phone out. What's kept here goes first, so it works without a connection too. */
 export async function signOut() {
   await stopPhone();
+  // The next person on this phone chooses for themselves.
+  storage.setItem(LOCK_KEY, "");
   return attempt(() => authClient.signOut());
 }

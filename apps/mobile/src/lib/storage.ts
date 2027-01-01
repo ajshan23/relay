@@ -7,3 +7,6 @@ export const storage = {
   setItem: (key: string, value: string) => SecureStore.setItem(key, value),
   setItemAsync: (key: string, value: string) => SecureStore.setItemAsync(key, value),
 };
+
+/** The lock on this phone: after how many seconds away, or nothing. Goes when somebody signs out. */
+export const LOCK_KEY = "relay.lock";

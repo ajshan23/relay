@@ -57,7 +57,7 @@
       [
         "expo-secure-store",
         {
-          "faceIDPermission": false
+          "faceIDPermission": "Relay needs Face ID so only you can open your customers' chats on this phone."
         }
       ],
       "expo-font",
@@ -97,6 +97,12 @@
         }
       ],
       "expo-video",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Relay needs Face ID so only you can open your customers' chats on this phone."
+        }
+      ],
       [
         "expo-contacts",
         {
