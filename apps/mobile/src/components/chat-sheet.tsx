@@ -1,13 +1,28 @@
 import type { ConversationDetail } from "@relay/core/inbox-types";
 import * as Haptics from "expo-haptics";
-import { Archive, ArchiveRestore, Check, Phone, UserRound, UserRoundX } from "lucide-react-native";
-import { ActivityIndicator, Alert, Linking, Platform, View } from "react-native";
+import {
+  Archive,
+  ArchiveRestore,
+  BellRing,
+  CalendarClock,
+  Check,
+  Clock,
+  Phone,
+  Search,
+  UserRound,
+  UserRoundX,
+} from "lucide-react-native";
+import { useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Alert, Linking, Platform, ScrollView, View } from "react-native";
 import { errorText } from "@/lib/api";
 import { useAssignees, useChangeChat } from "@/lib/inbox";
 import { useMe } from "@/lib/me";
+import { snoozeChoices, snoozeDays, snoozeTimes, whenLabel } from "@/lib/snooze";
 import { useColors } from "@/lib/theme";
 import { Avatar } from "./avatar";
+import { Chip } from "./chip";
 import { Choice } from "./choice";
+import { Row } from "./rows";
 import { Sheet } from "./sheet";
 import { Text } from "./text";
 
@@ -16,13 +31,16 @@ export function ChatSheet({
   detail: d,
   open,
   onClose,
-  onClosedChat,
+  onPutAway,
+  onFind,
 }: {
   detail: ConversationDetail;
   open: boolean;
   onClose: () => void;
-  /** The chat is done: back to the list. */
-  onClosedChat: () => void;
+  /** The chat is closed or put away: back to the list. */
+  onPutAway: () => void;
+  /** Look for words in this chat. */
+  onFind: () => void;
 }) {
   const colors = useColors();
   const me = useMe().data?.user;
@@ -32,6 +50,13 @@ export function ChatSheet({
   const phone = d.contact?.identities.find((i) => i.phone)?.phone ?? null;
   const closed = d.conversation.status === "closed";
   const mine = !!me && d.assignee?.id === me.id;
+  const snoozed = d.conversation.snoozedUntil;
+  const [page, setPage] = useState<"about" | "snooze" | "time">("about");
+  const [day, setDay] = useState(0);
+  const days = useMemo(() => (open ? snoozeDays() : []), [open]);
+  useEffect(() => {
+    if (open) setPage("about");
+  }, [open]);
 
   function apply(what: Parameters<typeof change.mutate>[0], done: () => void) {
     if (Platform.OS !== "web") void Haptics.selectionAsync();
@@ -40,8 +65,59 @@ export function ChatSheet({
       onError: (err) => Alert.alert("That didn't work", errorText(err)),
     });
   }
+  const snooze = (until: Date | null) =>
+    apply({ snoozedUntil: until?.toISOString() ?? null }, () => {
+      onClose();
+      if (until) onPutAway();
+    });
   const give = (userId: string | null) => apply({ assignedUserId: userId }, onClose);
   const tick = <Check size={20} color={colors.primary} strokeWidth={2.5} />;
+
+  if (page !== "about")
+    return (
+      <Sheet open={open} onClose={onClose} title={page === "snooze" ? "Snooze until" : "Pick a time"}>
+        {page === "snooze" ? (
+          <>
+            <Text size="small" color="mutedForeground" style={{ paddingHorizontal: 20, paddingBottom: 6 }}>
+              The chat leaves the list until then. It comes back sooner if they write.
+            </Text>
+            {snoozeChoices().map((c) => (
+              <Choice
+                key={c.label}
+                icon={Clock}
+                title={c.label}
+                detail={c.detail}
+                onPress={() => snooze(c.at)}
+              />
+            ))}
+            <Choice icon={CalendarClock} title="Another time" onPress={() => setPage("time")} />
+            {snoozed ? (
+              <Choice
+                icon={BellRing}
+                title="Bring it back now"
+                detail={`Snoozed until ${whenLabel(snoozed)}`}
+                onPress={() => snooze(null)}
+              />
+            ) : null}
+          </>
+        ) : (
+          <>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8, paddingHorizontal: 20, paddingBottom: 10 }}
+            >
+              {days.map((x, i) => (
+                <Chip key={x.label} label={x.label} selected={i === day} onPress={() => setDay(i)} />
+              ))}
+            </ScrollView>
+            {snoozeTimes(days[day]?.date ?? new Date()).map((t) => (
+              <Row key={t.label} title={t.label} onPress={() => snooze(t.at)} />
+            ))}
+          </>
+        )}
+      </Sheet>
+    );
 
   return (
     <Sheet
@@ -61,7 +137,14 @@ export function ChatSheet({
               {d.conversation.title}
             </Text>
             <Text size="small" color="mutedForeground" align="center">
-              {[d.channel.name, d.branch?.name, closed ? "Closed" : null].filter(Boolean).join(" · ")}
+              {[
+                d.channel.name,
+                d.branch?.name,
+                closed ? "Closed" : null,
+                snoozed ? `Snoozed until ${whenLabel(snoozed)}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </Text>
           </View>
         </View>
@@ -92,11 +175,31 @@ export function ChatSheet({
           onPress={() =>
             apply({ status: closed ? "open" : "closed" }, () => {
               onClose();
-              if (!closed) onClosedChat();
+              if (!closed) onPutAway();
             })
           }
         />
       ) : null}
+
+      {d.canAssign && !closed ? (
+        <Choice
+          icon={Clock}
+          title="Snooze"
+          detail={snoozed ? `Until ${whenLabel(snoozed)}` : "Put it away until later"}
+          onPress={() => {
+            setDay(0);
+            setPage("snooze");
+          }}
+        />
+      ) : null}
+      <Choice
+        icon={Search}
+        title="Search in this chat"
+        onPress={() => {
+          onClose();
+          onFind();
+        }}
+      />
 
       {d.canAssign ? (
         <View style={{ marginTop: 14 }}>

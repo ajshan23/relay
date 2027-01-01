@@ -7,14 +7,19 @@ import { useColors } from "@/lib/theme";
 /** Behind a chat opened from a notification or a link there is always the list to go back to. */
 export const unstable_settings = { initialRouteName: "(tabs)" };
 
-/** Everything behind sign-in: the tabs, and a chat on top of them. */
+/** Everything behind sign-in: the tabs, a chat on top of them, and the screens that come up for one job. */
 export default function AppLayout() {
   const colors = useColors();
   return (
     <BranchProvider>
       <LiveUpdates>
         <PushPresses />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+          {/* Pulling a message to the right answers it, so going back starts at the edge of the screen. */}
+          <Stack.Screen name="chat/[id]" options={{ fullScreenGestureEnabled: false }} />
+          <Stack.Screen name="template/[id]" options={{ presentation: "modal" }} />
+          <Stack.Screen name="new-chat" options={{ presentation: "modal" }} />
+        </Stack>
       </LiveUpdates>
     </BranchProvider>
   );

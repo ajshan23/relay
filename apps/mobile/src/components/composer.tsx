@@ -1,30 +1,42 @@
-import type { ConversationDetail } from "@relay/core/inbox-types";
+import type { ConversationDetail, Message } from "@relay/core/inbox-types";
 import { fillQuickReply } from "@relay/core/quick-replies";
 import * as Haptics from "expo-haptics";
+import { router } from "expo-router";
 import {
   ArrowUp,
   Camera,
   CircleAlert,
   FileText,
   Images,
+  LayoutTemplate,
   Lock,
   type LucideIcon,
   MessageSquareText,
   Mic,
   Plus,
+  Reply,
+  Sparkles,
   StickyNote,
   X,
 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
+import { ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 import Animated, { ZoomIn, ZoomOut } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { errorText } from "@/lib/api";
 import { draftOf, keepDraft } from "@/lib/drafts";
 import { NotAllowed, type Picked, pickDocument, pickPhotos, takePhoto, uploadFile } from "@/lib/files";
-import { useAddNote, useAssignees, useQuickReplies, useSend, useTypingSignal } from "@/lib/inbox";
+import {
+  type Draft,
+  useAddNote,
+  useAssignees,
+  useDraft,
+  useQuickReplies,
+  useSend,
+  useTypingSignal,
+} from "@/lib/inbox";
 import { useMe } from "@/lib/me";
-import { replyLock } from "@/lib/message-words";
+import { canSendTemplate, quoteWords, replyLock } from "@/lib/message-words";
 import { fonts, radius, useColors } from "@/lib/theme";
 import { tokenAt, withMentions } from "@/lib/tokens";
 import { type Attached, AttachmentTray, useAttachments } from "./attachments";
@@ -70,10 +82,15 @@ export function Composer({
   detail: d,
   myName,
   onSent,
+  answering,
+  onAnswering,
 }: {
   detail: ConversationDetail;
   myName: string;
   onSent: () => void;
+  /** The message the next reply answers. */
+  answering: Message | null;
+  onAnswering: (m: Message | null) => void;
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -102,12 +119,20 @@ export function Composer({
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const typed = useRef(text);
+  typed.current = text;
+  const draft = useDraft(id);
+  /** The AI agent's words are in the box: whose, its remark, and what was there before. */
+  const [drafted, setDrafted] = useState<(Draft & { before: string }) | null>(null);
+  const templates = canSendTemplate(d);
+  const openTemplates = () => router.push({ pathname: "/template/[id]", params: { id } });
   /** Teammates mentioned in this note, by the name that's in the box. */
   const mentioned = useRef(new Map<string, string>());
 
   const quick = useQuickReplies(branch, !lock);
   const team = useAssignees(id, note);
   const can = (kind: "image" | "audio" | "document") => !!caps?.outboundTypes.includes(kind);
+  const canDraft = d.conversation.kind === "direct";
   const canRecord = !email && can("audio") && !!caps?.media.audio.mimeTypes.includes("audio/ogg");
 
   const limit = caps?.maxTextLength ?? 4096;
@@ -123,10 +148,39 @@ export function Composer({
     if (d.conversation.kind === "direct" && !email) typing(value);
   }
 
+  // Answering a message: the box is for the customer, and ready.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when another message is chosen
+  useEffect(() => {
+    if (!answering) return;
+    if (note) {
+      setNote(false);
+      setText(draftOf(id));
+    }
+    const timer = setTimeout(() => input.current?.focus(), 250);
+    return () => clearTimeout(timer);
+  }, [answering?.id]);
+
+  function askForDraft() {
+    setMenu("closed");
+    setError(null);
+    draft.mutate(undefined, {
+      onSuccess: (written) => {
+        // What was typed meanwhile comes back with Undo.
+        const now = typed.current;
+        setDrafted((was) => ({ ...written, before: was ? was.before : now }));
+        setText(written.text);
+        keepDraft(id, written.text);
+      },
+      onError: (err) => setError(`No draft this time. ${errorText(err)}`),
+    });
+  }
+
   function writeNote(on: boolean) {
     setMenu("closed");
     setNote(on);
     setError(null);
+    setDrafted(null);
+    if (on) onAnswering(null);
     // A half-written reply waits while the note is written.
     setText(on ? "" : draftOf(id));
     mentioned.current.clear();
@@ -145,7 +199,7 @@ export function Composer({
       writeNote(false);
     } catch (err) {
       setText(written);
-      setError(errorText(err));
+      setError(`Not sent. ${errorText(err)}`);
     }
   }
 
@@ -156,8 +210,11 @@ export function Composer({
     if (note) return submitNote();
     const reply = text.trim();
     const items = files.items;
+    const replyTo = answering;
     change("");
     files.clear();
+    setDrafted(null);
+    onAnswering(null);
     // An email carries everything at once. A chat message carries one file, the first one with the words.
     const messages: { text: string; items: Attached[] }[] =
       email || !items.length
@@ -168,11 +225,13 @@ export function Composer({
         await send.mutateAsync({
           text: m.text,
           uploads: m.items.flatMap((x) => (x.upload ? [x.upload] : [])),
+          replyTo: i ? null : replyTo,
         });
       } catch (err) {
-        setError(errorText(err));
+        setError(`Not sent. ${errorText(err)}`);
         // Give back what didn't go, unless something new was started meanwhile.
         files.restore(messages.slice(i).flatMap((x) => x.items));
+        if (!i) onAnswering(replyTo);
         if (m.text && !draftOf(id)) {
           setText(m.text);
           keepDraft(id, m.text);
@@ -188,10 +247,11 @@ export function Composer({
       setRecording(false);
       buzz();
       onSent();
-      await send.mutateAsync({ text: "", uploads: [upload] });
+      onAnswering(null);
+      await send.mutateAsync({ text: "", uploads: [upload], replyTo: answering });
     } catch (err) {
       setRecording(false);
-      setError(errorText(err));
+      setError(`Not sent. ${errorText(err)}`);
     }
   }
 
@@ -256,12 +316,34 @@ export function Composer({
               {lock}
             </Text>
           </View>
-          {d.canNote ? (
-            <Pressable accessibilityRole="button" hitSlop={8} onPress={() => writeNote(true)}>
-              <Text size="small" weight="semibold" color="primary" style={{ paddingLeft: 29 }}>
-                Write a note for the team
-              </Text>
-            </Pressable>
+          {templates || d.canNote ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 18 }}>
+              {templates ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={openTemplates}
+                  style={({ pressed }) => ({
+                    height: 40,
+                    justifyContent: "center",
+                    paddingHorizontal: 18,
+                    borderRadius: 20,
+                    backgroundColor: colors.primary,
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                  })}
+                >
+                  <Text size="small" weight="semibold" color="primaryForeground">
+                    Send a template
+                  </Text>
+                </Pressable>
+              ) : null}
+              {d.canNote ? (
+                <Pressable accessibilityRole="button" hitSlop={10} onPress={() => writeNote(true)}>
+                  <Text size="small" weight="semibold" color="primary">
+                    Write a note
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           ) : null}
         </Glass>
       </View>
@@ -270,9 +352,7 @@ export function Composer({
   return (
     <View style={place}>
       {error || over ? (
-        <Problem
-          text={error ? `Not sent. ${error}` : `${text.length - limit} characters too long for this channel.`}
-        />
+        <Problem text={error ?? `${text.length - limit} characters too long for this channel.`} />
       ) : null}
       {suggestions.length ? <Suggestions items={suggestions.slice(0, 8)} /> : null}
       <Glass radius={HEIGHT / 2} interactive tint={note ? colors.warningSoft : undefined}>
@@ -300,7 +380,29 @@ export function Composer({
             </Pressable>
           </View>
         ) : (
-          <AttachmentTray items={files.items} onRetry={files.retry} onRemove={files.remove} />
+          <>
+            {answering ? (
+              <Strip
+                title={`Reply to ${answering.sender.name ?? (answering.direction === "outbound" ? "your team" : d.conversation.title)}`}
+                detail={quoteWords(answering)}
+                end="Don't answer this message"
+                onEnd={() => onAnswering(null)}
+              />
+            ) : null}
+            {drafted ? (
+              <Strip
+                ai
+                title={`Draft by ${drafted.agentName}. Check it before you send it.`}
+                detail={drafted.note}
+                end="Undo the draft"
+                onEnd={() => {
+                  change(drafted.before);
+                  setDrafted(null);
+                }}
+              />
+            ) : null}
+            <AttachmentTray items={files.items} onRetry={files.retry} onRemove={files.remove} />
+          </>
         )}
         <View
           style={{ flexDirection: "row", alignItems: "flex-end", minHeight: HEIGHT, paddingHorizontal: 6 }}
@@ -327,7 +429,15 @@ export function Composer({
                 onChangeText={change}
                 multiline
                 accessibilityLabel={note ? "Write a note" : email ? "Write an email reply" : "Write a reply"}
-                placeholder={note ? "@ to mention someone" : email ? "Email reply" : "Message"}
+                placeholder={
+                  note
+                    ? "@ to mention someone"
+                    : draft.isPending
+                      ? "Writing a draft…"
+                      : email
+                        ? "Email reply"
+                        : "Message"
+                }
                 placeholderTextColor={colors.mutedForeground}
                 selectionColor={colors.primary}
                 style={{
@@ -356,9 +466,26 @@ export function Composer({
                     onPress={() => void submit()}
                   />
                 </Animated.View>
-              ) : canRecord && !note ? (
-                <RoundButton label="Record a voice message" icon={Mic} onPress={() => setRecording(true)} />
-              ) : null}
+              ) : note ? null : (
+                <>
+                  {canDraft ? (
+                    <RoundButton
+                      label="Draft with AI"
+                      icon={Sparkles}
+                      color={colors.aiForeground}
+                      busy={draft.isPending}
+                      onPress={askForDraft}
+                    />
+                  ) : null}
+                  {canRecord ? (
+                    <RoundButton
+                      label="Record a voice message"
+                      icon={Mic}
+                      onPress={() => setRecording(true)}
+                    />
+                  ) : null}
+                </>
+              )}
             </>
           )}
         </View>
@@ -407,6 +534,25 @@ export function Composer({
               />
             ) : null}
             <Choice icon={MessageSquareText} title="Quick reply" onPress={() => openMenu("quick")} />
+            {canDraft ? (
+              <Choice
+                icon={Sparkles}
+                title="Draft with AI"
+                detail="You check it before it goes. Uses 1 AI credit"
+                onPress={askForDraft}
+              />
+            ) : null}
+            {templates ? (
+              <Choice
+                icon={LayoutTemplate}
+                title="Template"
+                onPress={() => {
+                  setMenu("closed");
+                  // The sheet has to be gone before another screen comes up.
+                  setTimeout(openTemplates, Platform.OS === "ios" ? 450 : 50);
+                }}
+              />
+            ) : null}
             {d.canNote ? (
               <Choice
                 icon={StickyNote}
@@ -422,28 +568,87 @@ export function Composer({
   );
 }
 
+/** What the next message is about, over the box, with a way out of it. */
+function Strip({
+  title,
+  detail,
+  ai = false,
+  end,
+  onEnd,
+}: {
+  title: string;
+  detail: string | null;
+  ai?: boolean;
+  /** What the cross does, for a screen reader. */
+  end: string;
+  onEnd: () => void;
+}) {
+  const colors = useColors();
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        margin: 6,
+        marginBottom: 0,
+        paddingLeft: 14,
+        paddingRight: 10,
+        paddingVertical: 9,
+        borderRadius: HEIGHT / 2 - 6,
+        borderCurve: "continuous",
+        backgroundColor: ai ? colors.ai : colors.accent,
+      }}
+    >
+      {ai ? (
+        <Sparkles size={16} color={colors.aiForeground} />
+      ) : (
+        <Reply size={16} color={colors.accentForeground} />
+      )}
+      <View style={{ flex: 1 }}>
+        <Text size="caption" weight="semibold" color={ai ? "aiForeground" : "accentForeground"}>
+          {title}
+        </Text>
+        {detail ? (
+          <Text size="caption" color="foreground" numberOfLines={ai ? 4 : 2}>
+            {detail}
+          </Text>
+        ) : null}
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={end} hitSlop={12} onPress={onEnd}>
+        <X size={18} color={ai ? colors.aiForeground : colors.accentForeground} />
+      </Pressable>
+    </View>
+  );
+}
+
 function RoundButton({
   label,
   icon: Icon,
   main = false,
   disabled = false,
+  busy = false,
+  color,
   onPress,
 }: {
   label: string;
   icon: LucideIcon;
   main?: boolean;
   disabled?: boolean;
+  busy?: boolean;
+  color?: string;
   onPress: () => void;
 }) {
   const colors = useColors();
+  const shown = color ?? (main ? colors.primaryForeground : colors.foreground);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
+      accessibilityState={{ disabled, busy }}
+      disabled={disabled || busy}
       onPress={onPress}
-      hitSlop={6}
+      hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
       style={({ pressed }) => ({
         width: 36,
         height: 36,
@@ -455,11 +660,11 @@ function RoundButton({
         transform: [{ scale: pressed ? 0.9 : 1 }],
       })}
     >
-      <Icon
-        size={main ? 20 : 23}
-        strokeWidth={main ? 2.6 : 2}
-        color={main ? colors.primaryForeground : colors.foreground}
-      />
+      {busy ? (
+        <ActivityIndicator size="small" color={shown} />
+      ) : (
+        <Icon size={main ? 20 : 23} strokeWidth={main ? 2.6 : 2} color={shown} />
+      )}
     </Pressable>
   );
 }

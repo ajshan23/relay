@@ -4,11 +4,20 @@ import { Check, CheckCheck, CircleAlert, Clock, Megaphone, Sparkles } from "luci
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 import { str } from "@/lib/message-words";
-import { type BubbleColors, radius, useBubbles, useCanvas, useColors, usePersonColors } from "@/lib/theme";
+import {
+  type BubbleColors,
+  fade,
+  radius,
+  useBubbles,
+  useCanvas,
+  useColors,
+  usePersonColors,
+} from "@/lib/theme";
 import { Avatar } from "./avatar";
 import type { Shown } from "./media-viewer";
 import { buttonsOf, MessageBody, standsAlone } from "./message-body";
 import { CallLine, CallPermissionLine, NoteCard } from "./message-lines";
+import { SwipeRow } from "./swipe-row";
 import { Text } from "./text";
 
 /*
@@ -28,22 +37,52 @@ type Props = {
   onOpen: (shown: Shown) => void;
   /** Given while sending again could work. */
   onRetry?: (m: Msg) => void;
+  /** Held: what can be done with it. */
+  onHold?: (m: Msg) => void;
+  /** Pulled to the right: answer it. */
+  onReply?: (m: Msg) => void;
+  /** The one the search went to. */
+  found?: boolean;
 };
 
 export const Message = memo(function Message(props: Props) {
-  const m = props.message;
-  if (m.type === "note") return <NoteCard message={m} />;
-  if (m.type === "call") return <CallLine message={m} />;
-  if (m.type === "interactive" && m.content.kind === "call_permission_reply")
-    return <CallPermissionLine message={m} />;
-  return <Said {...props} />;
+  const { message: m, found, onHold, onReply } = props;
+  const colors = useColors();
+  const line =
+    m.type === "note" ? (
+      <NoteCard message={m} />
+    ) : m.type === "call" ? (
+      <CallLine message={m} />
+    ) : m.type === "interactive" && m.content.kind === "call_permission_reply" ? (
+      <CallPermissionLine message={m} />
+    ) : (
+      <SwipeRow onHold={onHold && (() => onHold(m))} onReply={onReply && (() => onReply(m))}>
+        <Said {...props} />
+      </SwipeRow>
+    );
+  return found ? (
+    <View
+      style={{
+        marginHorizontal: -8,
+        paddingHorizontal: 8,
+        paddingBottom: 8,
+        borderRadius: radius.lg,
+        borderCurve: "continuous",
+        backgroundColor: fade(colors.primary, 0.16),
+      }}
+    >
+      {line}
+    </View>
+  ) : (
+    line
+  );
 });
 
 const ROUND = 20;
 const TIGHT = 6;
 const GROUP_AVATAR = 30;
 
-function Said({ message: m, first, last, isGroup, myId, them, onOpen, onRetry }: Props) {
+function Said({ message: m, first, last, isGroup, myId, them, onOpen, onRetry, onHold }: Props) {
   const bubbles = useBubbles();
   const canvas = useCanvas();
   const out = m.direction === "outbound";
@@ -75,7 +114,7 @@ function Said({ message: m, first, last, isGroup, myId, them, onOpen, onRetry }:
           <Avatar name={m.sender.name ?? "?"} size={GROUP_AVATAR} />
         </View>
       ) : null}
-      <View style={{ maxWidth: "82%", marginBottom: m.reactions.length ? 12 : 0 }}>
+      <View style={{ maxWidth: "82%", marginBottom: m.reactions.length ? 17 : 0 }}>
         <View
           style={{
             overflow: "hidden",
@@ -115,7 +154,7 @@ function Said({ message: m, first, last, isGroup, myId, them, onOpen, onRetry }:
           <View
             style={{
               position: "absolute",
-              bottom: -13,
+              bottom: -18,
               [out ? "right" : "left"]: 10,
               paddingHorizontal: 7,
               paddingVertical: 2,
@@ -129,7 +168,11 @@ function Said({ message: m, first, last, isGroup, myId, them, onOpen, onRetry }:
           </View>
         ) : null}
       </View>
-      {failed ? <Failure message={m} onRetry={onRetry} /> : last ? <Meta message={m} /> : null}
+      {failed ? (
+        <Failure message={m} onRetry={onRetry} />
+      ) : last ? (
+        <Meta message={m} onHold={onHold} />
+      ) : null}
     </View>
   );
 }
@@ -165,7 +208,7 @@ const states: Record<string, [icon: typeof Check, words: string]> = {
 };
 
 /** When, and how far one of ours got. Once under a block. */
-function Meta({ message: m }: { message: Msg }) {
+function Meta({ message: m, onHold }: { message: Msg; onHold?: (m: Msg) => void }) {
   const colors = useColors();
   const [Icon, words] = (m.direction === "outbound" ? states[m.status] : null) ?? [null, null];
   const seen = m.status === "read" || m.status === "played";
@@ -173,6 +216,9 @@ function Meta({ message: m }: { message: Msg }) {
     <View
       accessible
       accessibilityLabel={[clockTime(m.sentAt), words?.toLowerCase()].filter(Boolean).join(", ")}
+      // Holding and pulling a message are for fingers; a screen reader offers the same from here.
+      accessibilityActions={onHold ? [{ name: "options", label: "React, reply or copy" }] : undefined}
+      onAccessibilityAction={() => onHold?.(m)}
       style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4, paddingHorizontal: 12 }}
     >
       <Text size="tiny" color="mutedForeground">

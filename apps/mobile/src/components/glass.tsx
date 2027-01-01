@@ -65,6 +65,8 @@ export function Glass({
           style={{
             position: "absolute",
             inset: 0,
+            // A browser (`pnpm preview`) would draw this over words and icons; a phone goes by order.
+            ...(Platform.OS === "web" ? { zIndex: -1 } : {}),
             backgroundColor: tint ? fade(tint, 0.85) : fade(colors.card, isDark ? 0.5 : 0.62),
           }}
         />

@@ -10,6 +10,7 @@ import type {
   Person,
   Upload,
 } from "@relay/core/inbox-types";
+import { templateMessageContent } from "@relay/core/templates";
 import {
   type InfiniteData,
   type QueryClient,
@@ -20,7 +21,8 @@ import {
 } from "@tanstack/react-query";
 import { useRef } from "react";
 import { ApiError, api } from "./api";
-import { addStandIn, type Chat, mergeNewest, moveTick, settleStandIn } from "./chat-cache";
+import { addStandIn, type Chat, mergeNewest, moveTick, setReaction, settleStandIn } from "./chat-cache";
+import type { Template } from "./templates";
 
 /** Every inbox read and write. Keys start with "inbox", so live updates can refresh them (live.tsx). */
 
@@ -40,7 +42,7 @@ export const keys = {
 /** "all" is every chat, open or not: for searching. */
 export type ListFilter = { branch: string; view: InboxView | "all"; q: string };
 
-const query = (params: Record<string, string | null | undefined>) => {
+export const query = (params: Record<string, string | null | undefined>) => {
   const s = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v) s.set(k, v);
   const out = s.toString();
@@ -172,6 +174,10 @@ export type Outgoing = {
   text: string;
   /** Sent to Relay before (files.ts). An email takes several, a chat message one. */
   uploads: Upload[];
+  /** The message this one answers. */
+  replyTo?: Message | null;
+  /** A ready template with its details filled in, instead of words of your own. */
+  template?: { template: Template; values: Record<string, string> };
 };
 
 /** Sends a reply. It shows at once with a clock, and goes away again if the server doesn't take it. */
@@ -179,7 +185,7 @@ export function useSend(id: string, options: { email: boolean; myName: string })
   const qc = useQueryClient();
   const key = keys.messages(id);
   return useMutation({
-    mutationFn: ({ text, uploads }: Outgoing) =>
+    mutationFn: ({ text, uploads, replyTo, template }: Outgoing) =>
       options.email
         ? api<{ message: { id: string } }>(`/conversations/${id}/emails`, {
             method: "POST",
@@ -194,19 +200,23 @@ export function useSend(id: string, options: { email: boolean; myName: string })
               text: text || undefined,
               uploadId: uploads[0]?.id,
               voice: uploads[0]?.voice || undefined,
+              replyToMessageId: replyTo?.id,
+              templateId: template?.template.id,
+              values: template?.values,
             },
           }),
-    onMutate: async ({ text, uploads }) => {
+    onMutate: async ({ text, uploads, replyTo, template }) => {
       await qc.cancelQueries({ queryKey: key });
-      const type = options.email ? "email" : (uploads[0]?.kind ?? "text");
+      const type = options.email ? "email" : template ? "template" : (uploads[0]?.kind ?? "text");
       const standIn: Message = {
         id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         direction: "outbound",
         senderType: "user",
         sender: { kind: "user", id: null, name: options.myName },
         type,
-        content:
-          type === "text" || type === "email"
+        content: template
+          ? templateMessageContent(template.template, template.values)
+          : type === "text" || type === "email"
             ? { type, text }
             : {
                 type,
@@ -220,7 +230,12 @@ export function useSend(id: string, options: { email: boolean; myName: string })
         readAt: null,
         attachments: uploads.map((u) => ({ ...u, status: "stored" as const })),
         reactions: [],
-        replyTo: null,
+        replyTo: replyTo
+          ? {
+              ...messagePreview(replyTo.type, replyTo.content, replyTo.direction, replyTo.sender.name),
+              id: replyTo.id,
+            }
+          : null,
         receipts: null,
         pending: true,
       };
@@ -244,6 +259,51 @@ export function useSend(id: string, options: { email: boolean; myName: string })
   });
 }
 
+/** Reacts to a message, or takes the reaction away with "". The business has one per message. */
+export function useReact(id: string) {
+  const qc = useQueryClient();
+  const key = keys.messages(id);
+  return useMutation({
+    mutationFn: ({ messageId, emoji }: { messageId: string; emoji: string }) =>
+      api(`/conversations/${id}/messages/${messageId}/react`, { method: "POST", json: { emoji } }),
+    onMutate: async ({ messageId, emoji }) => {
+      await qc.cancelQueries({ queryKey: key });
+      const before = qc.getQueryData<Chat>(key);
+      qc.setQueryData<Chat>(key, (chat) => chat && setReaction(chat, messageId, emoji));
+      return { before };
+    },
+    onError: (_err, _sent, was) => qc.setQueryData(key, was?.before),
+    onSettled: (_r, _err, { messageId }) => refreshNewest(qc, id, [messageId]),
+  });
+}
+
+export type Draft = {
+  text: string;
+  agentName: string;
+  /** Said when the AI agent would rather a person answered. */
+  note: string | null;
+};
+
+/** The AI agent writes the next reply, for a person to check and send. Uses one AI credit. */
+export const useDraft = (id: string) =>
+  useMutation({
+    mutationFn: async () =>
+      (await api<{ draft: Draft }>(`/conversations/${id}/draft`, { method: "POST" })).draft,
+  });
+
+export type Match = { id: string; sentAt: string; snippet: string };
+
+/** Messages in this chat with these words, newest first, from its whole history (50 at most). */
+export function useFind(id: string, q: string) {
+  return useQuery({
+    queryKey: ["inbox", "find", id, q],
+    queryFn: async () =>
+      (await api<{ matches: Match[] }>(`/conversations/${id}/messages/search${query({ q })}`)).matches,
+    enabled: q.length >= 2,
+    staleTime: 10_000,
+  });
+}
+
 /** Adds a note only the team sees. A mention is written "@[Name](their id)". */
 export function useAddNote(id: string) {
   const qc = useQueryClient();
@@ -263,12 +323,15 @@ export function useAssignees(id: string, enabled: boolean) {
   });
 }
 
-/** Gives the chat to someone, closes or reopens it. */
+/** Gives the chat to someone, closes or reopens it, or puts it away until later. */
 export function useChangeChat(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (change: { assignedUserId?: string | null; status?: "open" | "closed" }) =>
-      api(`/conversations/${id}`, { method: "PATCH", json: change }),
+    mutationFn: (change: {
+      assignedUserId?: string | null;
+      status?: "open" | "closed";
+      snoozedUntil?: string | null;
+    }) => api(`/conversations/${id}`, { method: "PATCH", json: change }),
     onSettled: () => qc.invalidateQueries({ queryKey: keys.all }),
   });
 }

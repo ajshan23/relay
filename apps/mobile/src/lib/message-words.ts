@@ -1,4 +1,5 @@
-import { callLabel } from "@relay/core/inbox";
+import { callLabel, messagePreview } from "@relay/core/inbox";
+import { kindWord } from "@relay/core/inbox-format";
 import type { ConversationDetail, Message } from "@relay/core/inbox-types";
 
 /** Words for messages that aren't plain text. The same wording as the web's inbox/message-bubble.tsx. */
@@ -99,8 +100,21 @@ export function replyLock(d: ConversationDetail, now = Date.now()): string | nul
   if (d.group && d.group.status !== "active")
     return `This group is ${d.group.status}. Messages can't be sent to it.`;
   if (!c.windowExpiresAt || Date.parse(c.windowExpiresAt) <= now)
-    return caps.replyWindowHours
-      ? `The ${caps.replyWindowHours}-hour reply window has closed. Send a template from the Relay website; once they answer, you can write here again.`
-      : "Replies aren't open for this chat.";
+    return !caps.replyWindowHours
+      ? "Replies aren't open for this chat."
+      : canSendTemplate(d)
+        ? `The ${caps.replyWindowHours}-hour reply window has closed. Send a template; once they answer, you can write here again.`
+        : `The ${caps.replyWindowHours}-hour reply window has closed. You can write here again once they do.`;
   return null;
 }
+
+/** Ready-made messages the channel approved: they can go out at any time, also after the reply window. */
+export const canSendTemplate = (d: ConversationDetail) =>
+  !!d.canWork &&
+  d.channel.status === "active" &&
+  !!d.capabilities?.templates &&
+  d.capabilities.outboundTypes.includes("template");
+
+/** What a message says in one line, for where it's quoted. */
+export const quoteWords = (m: Message) =>
+  messagePreview(m.type, m.content, m.direction).text ?? kindWord(m.type);

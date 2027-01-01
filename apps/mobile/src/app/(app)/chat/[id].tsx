@@ -21,16 +21,19 @@ import { Button } from "@/components/button";
 import { ChatSheet } from "@/components/chat-sheet";
 import { Composer } from "@/components/composer";
 import { EdgeFade } from "@/components/fade";
+import { FindBar } from "@/components/find-bar";
 import { Glass } from "@/components/glass";
 import { MediaViewer, type Shown } from "@/components/media-viewer";
 import { Message } from "@/components/message";
+import { hasActions, MessageActions } from "@/components/message-actions";
 import { OfflinePill } from "@/components/offline-pill";
 import { Text } from "@/components/text";
 import { ApiError, errorText } from "@/lib/api";
-import { useChat, useHandler, useMarkRead, useMessages, useRetry, useTakeOver } from "@/lib/inbox";
+import { useChat, useHandler, useMarkRead, useMessages, useReact, useRetry, useTakeOver } from "@/lib/inbox";
 import { useMe } from "@/lib/me";
 import { replyLock } from "@/lib/message-words";
 import { lookingAt } from "@/lib/phone-push";
+import { whenLabel } from "@/lib/snooze";
 import { radius, useCanvas, useColors } from "@/lib/theme";
 import { type TimelineItem, timeline, type Visit } from "@/lib/timeline";
 import { stopVoice } from "@/lib/voice-player";
@@ -54,6 +57,11 @@ function Chat({ id }: { id: string }) {
   const [shown, setShown] = useState<Shown | null>(null);
   const [away, setAway] = useState(false);
   const [about, setAbout] = useState(false);
+  /** The message being held, and the one being answered. */
+  const [held, setHeld] = useState<Msg | null>(null);
+  const [answering, setAnswering] = useState<Msg | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [found, setFound] = useState<string | null>(null);
   // How much the floating pieces cover, so the first and the last message come clear of them.
   const [top, setTop] = useState(112);
   const [bottom, setBottom] = useState(90);
@@ -75,7 +83,15 @@ function Chat({ id }: { id: string }) {
   const items = useMemo(() => timeline(all, visit), [all, visit]);
 
   const retry = useRetry(id);
+  const react = useReact(id);
   const canRetry = !!d && !replyLock(d);
+  // An email answers the whole thread; and a number WhatsApp doesn't react on gets no smileys.
+  const canReply = canRetry && d.channel.type !== "email";
+  const canReact = canReply && !!d.capabilities?.reactions;
+  const hold = useCallback(
+    (m: Msg) => hasActions(m, { react: canReact, reply: canReply }) && setHeld(m),
+    [canReact, canReply],
+  );
   const sendAgain = useCallback(
     (m: Msg, confirm = false) =>
       retry.mutate(
@@ -97,6 +113,19 @@ function Chat({ id }: { id: string }) {
       ),
     [retry.mutate],
   );
+
+  // The search found one: bring it to the middle of the screen.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new message doesn't pull the screen back to it
+  useEffect(() => {
+    if (!found) return;
+    const index = items.findIndex((i) => i.kind === "message" && i.message.id === found);
+    if (index < 0) return;
+    const timer = setTimeout(
+      () => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true }),
+      60,
+    );
+    return () => clearTimeout(timer);
+  }, [found]);
 
   const failed = chat.error ?? messages.error;
   const broken = failed && !(d && messages.data) ? failed : null;
@@ -139,6 +168,9 @@ function Chat({ id }: { id: string }) {
                   them={d.conversation.title}
                   onOpen={setShown}
                   onRetry={canRetry ? sendAgain : undefined}
+                  onHold={item.message.pending ? undefined : hold}
+                  onReply={canReply && !item.message.pending ? setAnswering : undefined}
+                  found={item.message.id === found}
                 />
               ) : item.kind === "day" ? (
                 <Text
@@ -165,6 +197,14 @@ function Chat({ id }: { id: string }) {
             maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
             scrollEventThrottle={64}
             onScroll={(e) => setAway(e.nativeEvent.contentOffset.y > 400)}
+            // Far away rows aren't drawn yet: go near it first, then to it.
+            onScrollToIndexFailed={({ index, averageItemLength }) => {
+              list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+              setTimeout(
+                () => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true }),
+                150,
+              );
+            }}
             onEndReachedThreshold={0.8}
             onEndReached={() => {
               if (messages.hasNextPage && !messages.isFetchingNextPage) void messages.fetchNextPage();
@@ -188,8 +228,27 @@ function Chat({ id }: { id: string }) {
           onLayout={(e) => setTop(e.nativeEvent.layout.height)}
           style={{ position: "absolute", top: 0, left: 0, right: 0, gap: 8, paddingBottom: 6 }}
         >
-          <Header detail={d} onPress={() => setAbout(true)} />
-          {d?.conversation.kind === "direct" ? <HandlerBar id={id} branch={d.branch?.id ?? ""} /> : null}
+          {finding ? (
+            <FindBar
+              chatId={id}
+              messages={all}
+              loadOlder={async () => {
+                if (!messages.hasNextPage) return false;
+                const r = await messages.fetchNextPage();
+                return !r.isError;
+              }}
+              onFound={setFound}
+              onClose={() => {
+                setFinding(false);
+                setFound(null);
+              }}
+            />
+          ) : (
+            <Header detail={d} onPress={() => setAbout(true)} />
+          )}
+          {d?.conversation.kind === "direct" && !finding ? (
+            <HandlerBar id={id} branch={d.branch?.id ?? ""} />
+          ) : null}
           <OfflinePill />
         </View>
 
@@ -199,7 +258,15 @@ function Chat({ id }: { id: string }) {
           onLayout={(e) => setBottom(e.nativeEvent.layout.height)}
           style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
         >
-          {d && !broken ? <Composer detail={d} myName={me?.name ?? ""} onSent={toEnd} /> : null}
+          {d && !broken && !finding ? (
+            <Composer
+              detail={d}
+              myName={me?.name ?? ""}
+              onSent={toEnd}
+              answering={answering}
+              onAnswering={setAnswering}
+            />
+          ) : null}
         </View>
 
         {away ? (
@@ -216,7 +283,29 @@ function Chat({ id }: { id: string }) {
           </View>
         ) : null}
       </View>
-      {d ? <ChatSheet detail={d} open={about} onClose={() => setAbout(false)} onClosedChat={back} /> : null}
+      {d ? (
+        <ChatSheet
+          detail={d}
+          open={about}
+          onClose={() => setAbout(false)}
+          onPutAway={back}
+          onFind={() => setFinding(true)}
+        />
+      ) : null}
+      <MessageActions
+        message={held}
+        onReact={
+          canReact
+            ? (m, emoji) =>
+                react.mutate(
+                  { messageId: m.id, emoji },
+                  { onError: (err) => Alert.alert("No reaction sent", errorText(err)) },
+                )
+            : undefined
+        }
+        onReply={canReply ? setAnswering : undefined}
+        onClose={() => setHeld(null)}
+      />
       <MediaViewer shown={shown} onClose={() => setShown(null)} />
     </KeyboardAvoidingView>
   );
@@ -259,6 +348,7 @@ function Header({ detail: d, onPress }: { detail: ConversationDetail | undefined
         d.visitor?.online ? "On your website now" : d.visitor?.online === false ? "Left your website" : null,
         d.group ? members(d.group.participantCount) : null,
         d.conversation.status === "closed" ? "Closed" : null,
+        d.conversation.snoozedUntil ? `Snoozed until ${whenLabel(d.conversation.snoozedUntil)}` : null,
         d.channel.name,
         d.assignee?.name,
       ].filter(Boolean)

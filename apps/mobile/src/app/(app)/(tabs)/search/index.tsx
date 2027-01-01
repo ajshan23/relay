@@ -1,20 +1,11 @@
 import { Stack } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ScrollView } from "react-native";
 import { ChatList } from "@/components/chat-list";
 import { SearchField } from "@/components/search-field";
 import { Text } from "@/components/text";
 import { useBranch } from "@/lib/me";
-
-/** What was typed, once the typing stops for a moment. */
-function useSettled(value: string) {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), 300);
-    return () => clearTimeout(timer);
-  }, [value]);
-  return settled;
-}
+import { useSettled } from "@/lib/use-settled";
 
 /** Finds a chat by name, number or group in every view of the branch, closed ones too. */
 export default function Search() {

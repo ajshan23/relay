@@ -1,15 +1,14 @@
 import type { InboxView } from "@relay/core/inbox-types";
 import { Stack } from "expo-router";
 import { useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
-import { BranchMenu } from "@/components/branch-menu";
+import { ScrollView, View } from "react-native";
 import { ChatList } from "@/components/chat-list";
+import { Chip } from "@/components/chip";
+import { ListMenu } from "@/components/list-menu";
 import { OfflinePill } from "@/components/offline-pill";
 import { PushPrompt } from "@/components/push-prompt";
-import { Text } from "@/components/text";
 import { useCounts } from "@/lib/inbox";
 import { useBranch } from "@/lib/me";
-import { radius, useColors } from "@/lib/theme";
 
 /** The website's views in the order a phone needs them, with what an empty one says. */
 const views: { view: InboxView; label: string; empty: string }[] = [
@@ -34,7 +33,7 @@ export default function Chats() {
   return (
     <>
       <Stack.Screen options={{ title: "Chats" }} />
-      <BranchMenu />
+      <ListMenu />
       <ChatList
         filter={{ view, q: "" }}
         empty={views.find((v) => v.view === view)?.empty ?? ""}
@@ -62,47 +61,5 @@ export default function Chats() {
         }
       />
     </>
-  );
-}
-
-function Chip({
-  label,
-  count,
-  selected,
-  onPress,
-}: {
-  label: string;
-  count: number;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const colors = useColors();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      accessibilityLabel={count ? `${label}, ${count}` : label}
-      onPress={onPress}
-      hitSlop={{ top: 6, bottom: 6 }}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 7,
-        height: 36,
-        paddingHorizontal: 15,
-        borderRadius: radius.full,
-        backgroundColor: selected ? colors.primary : colors.muted,
-        transform: [{ scale: pressed ? 0.96 : 1 }],
-      })}
-    >
-      <Text size="small" weight="medium" color={selected ? "primaryForeground" : "foreground"}>
-        {label}
-      </Text>
-      {count ? (
-        <Text size="caption" weight="medium" color={selected ? "primaryForeground" : "mutedForeground"}>
-          {count}
-        </Text>
-      ) : null}
-    </Pressable>
   );
 }

@@ -12,12 +12,16 @@ people who already have a Relay account; signing up, billing and settings stay o
 | 3 | Notifications: every message or only when the team is needed, quiet hours, per branch | Done |
 | 4 | Photos, camera, files and voice messages, both ways; videos and documents open in the app | Done |
 | 5 | Finish a chat: assign, close, open again, quick replies, notes with mentions | Done |
-| 6 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
+| 6 | Better chats: answer one message, reactions, templates, new chats, drafts by the AI agent, snooze, search | Done |
+| 7 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
 
 Everything was tried in a browser (`pnpm preview`) against a real server. Not yet on a real phone: the glass, the
 keyboard, the camera, the microphone and real notifications.
 
-On the website only: templates (for a closed reply window), snoozing a chat, contacts, settings.
+Next, in this order; the server has all of it already, as the website uses it: contacts; Today and bookings; controls
+for Mira and sending catalogue items; broadcasts, automations and reports. Not built anywhere yet: a rating after a
+chat, sending a message later, payment links, scanning a business card, blocking a customer, a Face ID lock. Voice
+calls work on the website; on a phone they need native code that Expo Go doesn't have.
 
 ## Try it on your phone
 
@@ -70,6 +74,12 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   or when the phone changes network. Without it, the inbox is refreshed every 30 seconds.
 - **A reply either goes out now or comes back.** Without a signal the app says so and gives the words back; it
   never keeps a message to send later.
+- **Holding and pulling a message** (`components/swipe-row.tsx`): hold it to react, answer or copy; pull it to the
+  right to answer. So in a chat, swiping back starts at the edge of the screen (`fullScreenGestureEnabled: false`).
+  Who may do what follows the website: reactions and answers need an open reply window, and not on email.
+- **Templates** (`app/(app)/template/[id].tsx`, `lib/templates.ts`) show only what's approved for the chat's channel,
+  drawn by the same component as in the chat. Writing and publishing them stays on the website.
+- **A draft by the AI agent** lands in the reply box and is never sent by itself. It uses one AI credit.
 - **Files.** `lib/files.ts` is the only place that touches them. Photos and files go up as soon as they're picked
   and are sent with the message; a chat message carries one file, so three photos are three messages, the words
   with the first. A customer's file is asked for with `GET /api/attachments/:id?link=1`: it answers with a short
