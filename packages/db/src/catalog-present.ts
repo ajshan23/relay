@@ -116,14 +116,16 @@ export function createCatalogPresenter(deps: { db: Db }) {
       [text, `*${card.title}*`, card.priceText ?? "Price on request", detail].filter(Boolean).join("\n"),
       1024,
     );
-    return send(stepKey, "interactive", {
+    const content = {
       type: "interactive",
       kind: "buttons",
       body,
       options: buttonsFor(stepKey, 0, action),
       ...(header ? { header: { kind: primary?.kind, attachmentId: header.attachmentId } } : {}),
       items: shownItems([card]),
-    });
+    };
+    // The photo belongs to the message, or nobody could see it in the chat afterwards.
+    return send(stepKey, "interactive", content, header?.attachmentId);
   }
 
   /** Shows 1–10 items in the best format their media allow. */

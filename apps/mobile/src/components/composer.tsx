@@ -13,6 +13,7 @@ import {
   type LucideIcon,
   MessageSquareText,
   Mic,
+  Package,
   Plus,
   Reply,
   Sparkles,
@@ -35,7 +36,7 @@ import {
   useSend,
   useTypingSignal,
 } from "@/lib/inbox";
-import { useMe } from "@/lib/me";
+import { useBranch, useMe } from "@/lib/me";
 import { canSendTemplate, quoteWords, replyLock } from "@/lib/message-words";
 import { fonts, radius, useColors } from "@/lib/theme";
 import { tokenAt, withMentions } from "@/lib/tokens";
@@ -97,6 +98,7 @@ export function Composer({
   const keyboardUp = useKeyboardUp();
   const now = useNow();
   const me = useMe().data;
+  const { branches } = useBranch();
   const id = d.conversation.id;
   const branch = d.branch?.id ?? "";
   const email = d.channel.type === "email";
@@ -133,6 +135,10 @@ export function Composer({
   const team = useAssignees(id, note);
   const can = (kind: "image" | "audio" | "document") => !!caps?.outboundTypes.includes(kind);
   const canDraft = d.conversation.kind === "direct";
+  const canSendItems =
+    !email &&
+    d.conversation.kind === "direct" &&
+    !!branches.find((b) => b.id === d.branch?.id)?.permissions.includes("catalogue.view");
   const canRecord = !email && can("audio") && !!caps?.media.audio.mimeTypes.includes("audio/ogg");
 
   const limit = caps?.maxTextLength ?? 4096;
@@ -534,6 +540,21 @@ export function Composer({
               />
             ) : null}
             <Choice icon={MessageSquareText} title="Quick reply" onPress={() => openMenu("quick")} />
+            {canSendItems ? (
+              <Choice
+                icon={Package}
+                title="Product"
+                detail="With its photo and price"
+                onPress={() => {
+                  setMenu("closed");
+                  // The sheet has to be gone before another screen comes up.
+                  setTimeout(
+                    () => router.push({ pathname: "/send-items/[id]", params: { id } }),
+                    Platform.OS === "ios" ? 450 : 50,
+                  );
+                }}
+              />
+            ) : null}
             {canDraft ? (
               <Choice
                 icon={Sparkles}

@@ -28,7 +28,8 @@ import type { BranchEnv } from "../contacts/shared";
  *   PATCH  /:id               { caption?, isPrimary? }
  *   POST   /reorder           { itemId, ids } in the new order
  *   DELETE /:id
- *   GET    /:id/file          the file (?preview=1 for the small preview)
+ *   GET    /:id/file          the file (?preview=1 for the small preview, ?link=1 only where to get it:
+ *                             { url }, or null for "right here")
  * The upload's size is held against the business's storage from the start, so a full business is told
  * before it uploads, and two big uploads at once can't both pass the limit.
  */
@@ -267,6 +268,8 @@ export function catalogMediaRoutes(ctx: AppContext) {
       fileName: row.media.fileName,
       inline: true,
     });
+    // The phone app follows a link itself: a redirect would take the session along to the storage provider.
+    if (c.req.query("link")) return c.json({ url });
     if (url) {
       c.header("Cache-Control", "private, max-age=3000");
       return c.redirect(url, 302);
