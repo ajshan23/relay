@@ -340,6 +340,11 @@ export default function ContactPage() {
                 end={<ChevronRight size={18} color={colors.mutedForeground} />}
               />
             ))}
+            <Row
+              title="Photos, files and links"
+              onPress={() => router.push({ pathname: "/media", params: { contact: id, title: name } })}
+              end={<ChevronRight size={18} color={colors.mutedForeground} />}
+            />
           </Rows>
         ) : null}
 

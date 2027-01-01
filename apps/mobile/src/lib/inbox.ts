@@ -40,6 +40,7 @@ export const keys = {
   badge: () => ["inbox", "badge"] as const,
   /** Who answers in the chat right now: the AI agent or an automation. */
   handler: (id: string) => ["inbox", "handler", id] as const,
+  media: (of: string, show: string) => ["inbox", "media", of, show] as const,
   callLog: (branch: string, show: string) => ["inbox", "calls", branch, show] as const,
   call: (id: string) => ["inbox", "call", id] as const,
   /** What goes out later in the chat. */

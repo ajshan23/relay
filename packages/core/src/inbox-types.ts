@@ -297,3 +297,23 @@ export type CallEntry = {
   canOpen: boolean;
   chat: { id: string; title: string; channelType: string; channelName: string };
 };
+
+/** A photo, video, file or link from a chat, in the list of all of them. */
+export type MediaItem = {
+  kind: "photo" | "video" | "file" | "link";
+  /** The attachment's id; a link has its message and address. */
+  id: string;
+  messageId: string;
+  chatId: string;
+  at: string;
+  /** Sent by the business. */
+  ours: boolean;
+  /** The file at Relay, or where the link goes. */
+  url: string;
+  /** The file's name, or what was written around the link. */
+  words: string | null;
+  mimeType?: string | null;
+  sizeBytes?: number | null;
+  /** A small one exists at `${url}?preview=1`. */
+  hasPreview?: boolean;
+};

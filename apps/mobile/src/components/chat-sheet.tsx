@@ -11,6 +11,7 @@ import {
   Check,
   Clock,
   Contact,
+  Images,
   Languages,
   Phone,
   PhoneCall,
@@ -286,6 +287,18 @@ export function ChatSheet({
         onPress={() => {
           onClose();
           onFind();
+        }}
+      />
+      <Choice
+        icon={Images}
+        title="Photos, files and links"
+        onPress={() => {
+          onClose();
+          // The sheet has to be gone before another screen comes up.
+          setTimeout(
+            () => router.push({ pathname: "/media", params: { chat: id, title: d.conversation.title } }),
+            Platform.OS === "ios" ? 450 : 50,
+          );
         }}
       />
       <Choice

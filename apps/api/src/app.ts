@@ -25,6 +25,7 @@ import { conversationRoutes } from "./modules/conversations/routes";
 import { starRoutes } from "./modules/conversations/stars";
 import { developerGraphRoutes } from "./modules/developers/graph";
 import { developerKeyRoutes } from "./modules/developers/keys";
+import { mediaRoutes } from "./modules/files/media";
 import { fileRoutes } from "./modules/files/routes";
 import { groupRoutes } from "./modules/groups/routes";
 import { healthRoutes } from "./modules/health/routes";
@@ -117,6 +118,7 @@ export function createApp(ctx: AppContext) {
   app.route("/api/channels", channelRoutes(ctx));
   app.route("/api/calls", callRoutes(ctx));
   app.route("/api/places", placeRoutes(ctx));
+  app.route("/api/media", mediaRoutes(ctx));
   app.route("/api/groups", groupRoutes(ctx));
   app.route("/api/templates", templateRoutes(ctx));
   app.route("/api/quick-replies", quickReplyRoutes(ctx));

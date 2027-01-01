@@ -48,7 +48,7 @@ export function MediaViewer({ shown, onClose }: { shown: Shown | null; onClose: 
   );
 }
 
-function Video({ path }: { path: string }) {
+export function Video({ path }: { path: string }) {
   const [uri, setUri] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
