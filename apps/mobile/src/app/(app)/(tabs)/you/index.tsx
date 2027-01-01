@@ -143,6 +143,11 @@ export default function You() {
 
         <Rows title="Chats">
           <Row
+            title="Calls"
+            onPress={() => router.push("/calls")}
+            end={<ChevronRight size={18} color={colors.mutedForeground} />}
+          />
+          <Row
             title="Starred messages"
             onPress={() => router.push("/starred")}
             end={<ChevronRight size={18} color={colors.mutedForeground} />}

@@ -7,10 +7,12 @@ export function ListMenu({
   label,
   icon,
   choices,
+  more,
 }: {
   label: string;
   icon: "write" | "add";
   choices: AddChoice[];
+  more?: AddChoice;
 }) {
   const { branch, branches, choose } = useBranch();
   if (!branch) return null;
@@ -27,6 +29,9 @@ export function ListMenu({
             </Stack.Toolbar.MenuAction>
           ))}
         </Stack.Toolbar.Menu>
+      ) : null}
+      {more ? (
+        <Stack.Toolbar.Button icon={more.sf} accessibilityLabel={more.title} onPress={more.onPress} />
       ) : null}
       {only ? <Stack.Toolbar.Button icon={sf} accessibilityLabel={label} onPress={only.onPress} /> : null}
       {choices.length > 1 ? (

@@ -13,6 +13,7 @@ export function VoiceMessage({
   path,
   label,
   seconds,
+  wide = false,
   colors,
 }: {
   id: string;
@@ -20,6 +21,8 @@ export function VoiceMessage({
   label: string;
   /** Its length, when Relay knows; otherwise once it plays. */
   seconds: number | null;
+  /** As wide as its place, outside a bubble. */
+  wide?: boolean;
   colors: BubbleColors;
 }) {
   const playing = useVoice(id);
@@ -28,7 +31,15 @@ export function VoiceMessage({
   const part = playing && length ? Math.min(1, playing.at / length) : 0;
   const Icon = playing?.state === "playing" ? Pause : Play;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, width: 232, paddingVertical: 2 }}>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        width: wide ? "100%" : 232,
+        paddingVertical: 2,
+      }}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${playing?.state === "playing" ? "Pause" : "Play"}: ${label}`}

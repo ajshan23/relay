@@ -11,6 +11,7 @@ import {
   terminateCall,
 } from "@relay/channels";
 import { type CallStatus, messagePreview, newId, publishInboxEvent, showUsername } from "@relay/core";
+import type { CallEntry } from "@relay/core/inbox-types";
 import { canSeeChat } from "@relay/core/permissions";
 import { and, desc, eq, gt, inArray, insertOutboundMessage, or, planOf, schema, sql } from "@relay/db";
 import { Hono } from "hono";
@@ -21,7 +22,7 @@ import { enqueue } from "../../lib/enqueue";
 import { requireSession } from "../auth/session";
 import { type AccessEnv, can, fail, requireOrg } from "../branches/access";
 import { parseBody } from "../branches/routes";
-import { canWork, findConversation } from "../conversations/access";
+import { canWork, findConversation, visibleTo } from "../conversations/access";
 import { outboxJobOptions } from "../conversations/routes";
 
 /*
@@ -35,6 +36,7 @@ type Access = AccessEnv["Variables"]["access"];
 
 /** A customer's call can only be picked up for about a minute after it started ringing. */
 const RING_MS = 60_000;
+const PAGE = 50;
 
 export function callRoutes(ctx: AppContext) {
   const app = new Hono<AccessEnv>();
@@ -67,6 +69,7 @@ export function callRoutes(ctx: AppContext) {
         username: schema.contactIdentity.username,
         channelName: schema.channelAccount.displayName,
         answeredByName: schema.user.name,
+        agentName: schema.aiAgent.name,
       })
       .from(schema.call)
       .innerJoin(schema.conversation, eq(schema.conversation.id, schema.call.conversationId))
@@ -74,6 +77,7 @@ export function callRoutes(ctx: AppContext) {
       .leftJoin(schema.contact, eq(schema.contact.id, schema.call.contactId))
       .leftJoin(schema.contactIdentity, eq(schema.contactIdentity.id, schema.conversation.contactIdentityId))
       .leftJoin(schema.user, eq(schema.user.id, schema.call.answeredByUserId))
+      .leftJoin(schema.aiAgent, eq(schema.aiAgent.id, schema.call.answeredByAgentId))
       .where(
         inArray(
           schema.call.id,
@@ -99,6 +103,8 @@ export function callRoutes(ctx: AppContext) {
           r?.contactName ?? r?.profileName ?? showUsername(r?.username) ?? r?.contactPhone ?? "Customer",
         contactPhone: r?.contactPhone ?? null,
         channelName: r?.channelName ?? null,
+        agentName: r?.agentName ?? null,
+        messageId: c.messageId,
         ...(withOffer && c.status === "ringing" ? { offerSdp: c.offerSdp } : {}),
         ...(withOffer && c.direction === "outbound" && c.status === "active"
           ? { answerSdp: c.answerSdp }
@@ -182,6 +188,72 @@ export function callRoutes(ctx: AppContext) {
     if (err instanceof GraphUncertainError) return "WhatsApp didn't answer in time.";
     return null;
   }
+
+  /**
+   * The calls in the chats this person sees, newest first, a page at a time: ?branch=, ?show=missed (customers
+   * nobody picked up for), ?before= the last call of the page before.
+   */
+  app.get("/", async (c) => {
+    const access = c.var.access;
+    const v = schema.call;
+    const before = c.req.query("before");
+    const rows = await ctx.db
+      .select({
+        call: v,
+        channelName: schema.channelAccount.displayName,
+        channelType: schema.channelAccount.type,
+        contactName: schema.contact.name,
+        profileName: schema.contactIdentity.profileName,
+        phone: schema.contactIdentity.phone,
+        username: schema.contactIdentity.username,
+        userName: schema.user.name,
+        agentName: schema.aiAgent.name,
+        recorded: sql<boolean>`exists (select 1 from ${schema.attachment} a where a.message_id = ${v.messageId})`,
+      })
+      .from(v)
+      .innerJoin(schema.conversation, eq(schema.conversation.id, v.conversationId))
+      .innerJoin(schema.channelAccount, eq(schema.channelAccount.id, v.channelAccountId))
+      .leftJoin(schema.contact, eq(schema.contact.id, schema.conversation.contactId))
+      .leftJoin(schema.contactIdentity, eq(schema.contactIdentity.id, schema.conversation.contactIdentityId))
+      .leftJoin(schema.user, eq(schema.user.id, v.answeredByUserId))
+      .leftJoin(schema.aiAgent, eq(schema.aiAgent.id, v.answeredByAgentId))
+      .where(
+        and(
+          eq(v.organizationId, access.orgId),
+          visibleTo(access, c.req.query("branch")),
+          c.req.query("show") === "missed"
+            ? and(eq(v.direction, "inbound"), eq(v.status, "missed"))
+            : undefined,
+          before
+            ? sql`(${v.ringingAt}, ${v.id}) < (select x.ringing_at, x.id from ${v} x where x.id = ${before})`
+            : undefined,
+        ),
+      )
+      .orderBy(desc(v.ringingAt), desc(v.id))
+      .limit(PAGE + 1);
+    const calls: CallEntry[] = rows.slice(0, PAGE).map((r) => ({
+      id: r.call.id,
+      messageId: r.call.messageId,
+      direction: r.call.direction,
+      status: r.call.status,
+      at: r.call.ringingAt.toISOString(),
+      durationSec: r.call.durationSec,
+      by: r.userName
+        ? { id: r.call.answeredByUserId, name: r.userName }
+        : r.agentName
+          ? { id: null, name: r.agentName }
+          : null,
+      kept: r.recorded || !!r.call.transcript || !!r.call.summary,
+      canOpen: can(access, "chats.reply", { branchId: r.call.branchId, channelId: r.call.channelAccountId }),
+      chat: {
+        id: r.call.conversationId,
+        title: r.contactName ?? r.profileName ?? r.phone ?? showUsername(r.username) ?? "Customer",
+        channelType: r.channelType,
+        channelName: r.channelName,
+      },
+    }));
+    return c.json({ calls, nextBefore: rows.length > PAGE ? (calls.at(-1)?.id ?? null) : null });
+  });
 
   /** Calls still ringing or talking that the caller may handle (a reload picks them up again). */
   app.get("/live", async (c) => {

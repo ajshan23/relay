@@ -278,3 +278,22 @@ export type PlannedMessage = {
   preview: Preview;
   by: { id: string; name: string };
 };
+
+/** A voice call in the list of calls. */
+export type CallEntry = {
+  id: string;
+  /** Its line in the chat. */
+  messageId: string | null;
+  direction: "inbound" | "outbound";
+  /** ringing, connecting, active, ended, missed, rejected or failed. */
+  status: string;
+  at: string;
+  durationSec: number | null;
+  /** Who talked: a teammate, or the AI agent (without an id). */
+  by: { id: string | null; name: string } | null;
+  /** A recording, its text or a summary was kept. */
+  kept: boolean;
+  /** This person may open what was kept and call back. */
+  canOpen: boolean;
+  chat: { id: string; title: string; channelType: string; channelName: string };
+};

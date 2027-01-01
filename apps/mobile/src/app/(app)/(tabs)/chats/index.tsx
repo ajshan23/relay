@@ -1,6 +1,6 @@
 import type { InboxView } from "@relay/core/inbox-types";
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { SquarePen } from "lucide-react-native";
+import { Phone, SquarePen } from "lucide-react-native";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { ChatList } from "@/components/chat-list";
@@ -47,6 +47,7 @@ export default function Chats() {
       <ListMenu
         label="New chat"
         icon="write"
+        more={{ title: "Calls", icon: Phone, sf: "phone", onPress: () => router.push("/calls") }}
         choices={
           branch?.permissions.includes("chats.start")
             ? [

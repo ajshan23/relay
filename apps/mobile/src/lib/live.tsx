@@ -100,7 +100,10 @@ export function LiveUpdates({ children }: { children: ReactNode }) {
       onState: setState,
       onMissed: () => void qc.invalidateQueries({ queryKey: keys.all }),
       onEvent: (type, data) => {
-        if (type === "call.updated") return callNews(data);
+        if (type === "call.updated") {
+          void qc.invalidateQueries({ queryKey: keys.callLog(branchId, "").slice(0, 3) });
+          return callNews(data);
+        }
         if (type !== "conversation.updated" && type !== "message.updated" && type !== "conversation.read")
           return;
         try {

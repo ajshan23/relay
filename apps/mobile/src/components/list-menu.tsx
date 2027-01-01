@@ -6,6 +6,7 @@ import { Pressable, View } from "react-native";
 import { useBranch } from "@/lib/me";
 import { radius, useColors } from "@/lib/theme";
 import { Choice } from "./choice";
+import { RoundButton } from "./page";
 import { Row } from "./rows";
 import { Sheet } from "./sheet";
 import { Text } from "./text";
@@ -24,12 +25,15 @@ export function ListMenu({
   label,
   icon,
   choices,
+  more,
 }: {
   /** What the button does, for who can't see it. */
   label: string;
   icon: "write" | "add";
   /** One is done at once; more are shown first. None: no button. */
   choices: AddChoice[];
+  /** Another button before it. */
+  more?: AddChoice;
 }) {
   const colors = useColors();
   const { branch, branches, choose } = useBranch();
@@ -67,6 +71,7 @@ export function ListMenu({
                   <ChevronDown size={16} color={colors.mutedForeground} />
                 </Pressable>
               ) : null}
+              {more ? <RoundButton icon={more.icon} label={more.title} onPress={more.onPress} /> : null}
               {choices.length ? (
                 <Pressable
                   accessibilityRole="button"
