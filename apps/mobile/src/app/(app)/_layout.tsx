@@ -1,6 +1,7 @@
 import { Stack } from "expo-router";
 import { CallsLayer } from "@/components/calls-layer";
 import { PushPresses } from "@/components/push-presses";
+import { SharedToRelay } from "@/components/shared-to-relay";
 import { LiveUpdates } from "@/lib/live";
 import { LockProvider } from "@/lib/lock";
 import { BranchProvider } from "@/lib/me";
@@ -17,6 +18,7 @@ export default function AppLayout() {
       <BranchProvider>
         <LiveUpdates>
           <PushPresses />
+          <SharedToRelay />
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
             {/* Pulling a message to the right answers it, so going back starts at the edge of the screen. */}
             <Stack.Screen name="chat/[id]" options={{ fullScreenGestureEnabled: false }} />
@@ -29,6 +31,7 @@ export default function AppLayout() {
             <Stack.Screen name="teach" options={{ presentation: "modal" }} />
             <Stack.Screen name="edit-contact" options={{ presentation: "modal" }} />
             <Stack.Screen name="import-contacts" options={{ presentation: "modal" }} />
+            <Stack.Screen name="share" options={{ presentation: "modal" }} />
             <Stack.Screen name="forward" options={{ presentation: "modal" }} />
             <Stack.Screen name="starred" options={{ presentation: "modal" }} />
           </Stack>

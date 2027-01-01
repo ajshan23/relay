@@ -108,6 +108,27 @@
         }
       ],
       [
+        "expo-sharing",
+        {
+          "ios": {
+            "enabled": true,
+            "appGroupId": "group.pro.operium.relay",
+            "activationRule": {
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 1,
+              "supportsImageWithMaxCount": 10,
+              "supportsMovieWithMaxCount": 5,
+              "supportsFileWithMaxCount": 10
+            }
+          },
+          "android": {
+            "enabled": true,
+            "singleShareMimeTypes": ["text/*", "image/*", "video/*", "audio/*", "application/*"],
+            "multipleShareMimeTypes": ["image/*", "video/*", "audio/*", "application/*"]
+          }
+        }
+      ],
+      [
         "expo-location",
         {
           "locationWhenInUsePermission": "Relay needs your location so you can send a customer where you are. Only when you choose it.",
