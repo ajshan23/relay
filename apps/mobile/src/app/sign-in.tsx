@@ -11,6 +11,7 @@ import { Text } from "@/components/text";
 import { TextField } from "@/components/text-field";
 import { attempt, authClient } from "@/lib/auth";
 import { authErrorMessage, looksLikeEmail } from "@/lib/auth-messages";
+import { startDemo } from "@/lib/demo";
 import { fade, radius, useColors } from "@/lib/theme";
 
 const CODE_LENGTH = 6;
@@ -154,6 +155,12 @@ function EmailStep({ email, onDone }: { email: string; onDone: (email: string) =
       <Text size="small" color="mutedForeground">
         New to Relay? Accounts are made on the Relay website. Come back here once you have one.
       </Text>
+      <View style={{ gap: 10 }}>
+        <Button label="Look around with sample data" kind="outline" onPress={startDemo} />
+        <Text size="caption" color="mutedForeground" align="center">
+          A made-up dental clinic. No account needed, and nothing is sent to anyone.
+        </Text>
+      </View>
     </>
   );
 }

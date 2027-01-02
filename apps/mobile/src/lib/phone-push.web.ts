@@ -15,3 +15,4 @@ export const lookingAt = (_chatId: string | null) => undefined;
 export const forgetCall = (_callId: string) => undefined;
 export const setBadge = (_unread: number) => undefined;
 export const stopPhone = async () => undefined;
+export const showSample = async () => undefined;

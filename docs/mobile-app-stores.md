@@ -117,7 +117,8 @@ For a next version, raise `version` in `app.json`; build numbers go up by themse
 ## 7. What the reviewers ask
 
 **Sign-in for the reviewer.** Both stores need an account that works. Make a demo business with a few made-up
-chats and a teammate with a **password** (a code by email won't reach them), and write:
+chats and a teammate with a **password** (a code by email won't reach them). (The sample data on the
+sign-in page is a second way in, if they can't sign in.) Write:
 
 > Relay is a shared customer inbox for businesses. Accounts are made on our website by the business; the app has no
 > sign-up and sells nothing. Sign in with the account below. Open a chat to reply, record a voice message (microphone)

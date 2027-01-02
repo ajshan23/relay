@@ -3,6 +3,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths, UploadType } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { api, readAnswer, sessionHeaders, Unreachable } from "./api";
+import { askDemo, demoFile, demoUpload, theDemo } from "./demo";
 import { SERVER_URL } from "./server";
 
 /*
@@ -27,6 +28,8 @@ const withQuery = (path: string, query: string) => `${path}${path.includes("?") 
  * session. The session never goes to anyone else.
  */
 export async function fileAddress(path: string): Promise<{ uri: string; headers?: Record<string, string> }> {
+  const demo = theDemo();
+  if (demo) return { uri: await demoFile(demo, path) };
   const { url } = await api<{ url: string | null }>(withQuery(path.replace(/^\/api/, ""), "link=1"));
   return url ? { uri: url } : { uri: `${SERVER_URL}${path}`, headers: await sessionHeaders() };
 }
@@ -40,6 +43,11 @@ export async function localFile(path: string, name: string): Promise<string> {
   const id = path.replace(/^.*\/attachments\//, "").replace(/[^\w.-]/g, "_");
   const file = new File(dir, `${id}-${name.replace(/[^\p{L}\p{N}._ -]/gu, "_").slice(-80)}`);
   if (file.exists) return file.uri;
+  const demo = theDemo();
+  if (demo) {
+    await new File(await demoFile(demo, path)).copy(file);
+    return file.uri;
+  }
   const { uri, headers } = await fileAddress(path);
   try {
     return (await File.downloadFileAsync(uri, file, { headers, idempotent: true })).uri;
@@ -116,6 +124,8 @@ export async function uploadFile(
   file: Picked,
   o: { voice?: boolean; onProgress?: (part: number) => void; signal?: AbortSignal } = {},
 ): Promise<Upload> {
+  const demo = theDemo();
+  if (demo) return demoUpload(demo, file, o);
   const answer = await new File(file.uri)
     .upload(`${SERVER_URL}/api/uploads`, {
       uploadType: UploadType.MULTIPART,
@@ -143,6 +153,11 @@ export async function uploadFile(
 
 /** Sends a list of people to Relay as a spreadsheet. It's only on this phone while it's on its way. */
 export async function uploadSheet<T>(path: string, name: string, text: string): Promise<T> {
+  const demo = theDemo();
+  if (demo) {
+    const { status, body } = await askDemo(demo, "POST", path, { text });
+    return readAnswer<T>(status, body);
+  }
   const dir = folder();
   dir.create({ idempotent: true, intermediates: true });
   const file = new File(dir, name);

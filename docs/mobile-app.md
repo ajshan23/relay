@@ -29,7 +29,8 @@ people who already have a Relay account; signing up, billing and settings stay o
 | 20 | Sharing to Relay from other apps | Done; only in the finished app |
 | 21 | A widget that shows who waits | Done for iPhones; only in the finished app |
 | 22 | Reading the newest chats without a signal | Done |
-| 23 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
+| 23 | Looking around with sample data, without an account or a server | Done |
+| 24 | App Store and Google Play | Ready in the repo; the rest needs the owner's accounts: `docs/mobile-app-stores.md` |
 
 Everything was tried in a browser (`pnpm preview`) against a real server. Not yet on a real phone: the glass, the
 keyboard, the camera, the microphone, the phone's own contacts, Face ID, the location, real notifications, the sound of
@@ -110,6 +111,10 @@ Checks: `pnpm --filter @relay/mobile typecheck` and `pnpm --filter @relay/mobile
   secure storage either way. A call can be answered without unlocking, as on WhatsApp; Relay itself stays locked.
 - **The AI agent** (`app/(app)/agent`, `teach.tsx`, `lib/agent.ts`): turning her on and off, and answering what she
   couldn't. How she's set up stays on the website.
+- **Sample data** (`src/demo`, `lib/demo.ts`): "Look around with sample data" on the sign-in page opens a made-up clinic.
+  `demo/server.ts` answers in place of the API, in the phone's memory; `api()`, the live updates and the files ask it instead
+  of Relay, so nothing leaves the phone. Customers answer by themselves. A new screen that asks the API for something needs
+  an answer there too (`test/demo.test.ts`). Translations of your own words, calls and the AI aren't real in it.
 - **The list of calls** (`app/(app)/calls.tsx`, `call/[id].tsx`, `lib/call-log.ts`) is `GET /api/calls`: the calls in the
   chats a person sees. What was kept of one is only for who may reply there, as on the website.
 - **Quick replies** (`quick-replies.tsx`, `quick-reply.tsx`) are the website's.

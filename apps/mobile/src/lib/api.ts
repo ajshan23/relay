@@ -2,6 +2,7 @@ import type { Permission } from "@relay/core/permissions";
 import type { Place } from "@relay/core/places";
 import { Platform } from "react-native";
 import { authClient, signOut } from "./auth";
+import { askDemo, theDemo } from "./demo";
 import { SERVER_URL } from "./server";
 
 /** Shapes returned by the API: the parts the app uses. Keep in step with apps/web/src/lib/api.ts. */
@@ -71,6 +72,11 @@ export function readAnswer<T>(status: number, body: unknown): T {
 /** Calls Relay's API with the session kept on this phone. Throws ApiError on a non-2xx reply. */
 export async function api<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, headers, ...rest } = init ?? {};
+  const demo = theDemo();
+  if (demo) {
+    const { status, body } = await askDemo(demo, rest.method ?? "GET", path, json);
+    return readAnswer<T>(status, body);
+  }
   const res = await fetch(`${SERVER_URL}/api${path}`, {
     ...rest,
     // The session is sent below; the phone's own cookie jar must not add a second, older one. (In a

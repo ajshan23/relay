@@ -1,3 +1,4 @@
+import { showUsername } from "@relay/core/inbox";
 import { router } from "expo-router";
 import { Mail, MessageCirclePlus } from "lucide-react-native";
 import { useState } from "react";
@@ -51,9 +52,9 @@ export default function NewChat() {
   }
 
   const where = (c: FoundContact) => {
-    const username = c.channels.find((x) => x.username)?.username;
+    const username = showUsername(c.channels.find((x) => x.username)?.username);
     if (email) return c.email ?? "No email address";
-    return c.phone ? `+${c.phone}` : username ? `@${username}` : "No phone number";
+    return c.phone ? `+${c.phone}` : (username ?? "No phone number");
   };
 
   return (

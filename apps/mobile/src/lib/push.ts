@@ -3,7 +3,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { AppState, Platform } from "react-native";
 import { api, errorText } from "./api";
-import { askPermission, type Permission, PushUnavailable, permission, phoneAddress } from "./phone-push";
+import { theDemo } from "./demo";
+import {
+  askPermission,
+  type Permission,
+  PushUnavailable,
+  permission,
+  phoneAddress,
+  showSample,
+} from "./phone-push";
 import { storage } from "./storage";
 
 /** What this phone wants to be told, kept by Relay (GET /api/push/device); null when it gets nothing yet. */
@@ -15,7 +23,7 @@ const register = async () =>
     await api<{ settings: PushSettings }>("/push/device", {
       method: "PUT",
       json: {
-        token: await phoneAddress(),
+        token: theDemo() ? "sample" : await phoneAddress(),
         platform: Platform.OS === "android" ? "android" : "ios",
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
       },
@@ -59,7 +67,9 @@ export function usePush() {
     onSuccess: (r) => qc.setQueryData(keys.settings, r.settings),
     onError: (_err, _part, was) => qc.setQueryData(keys.settings, was?.before),
   });
-  const test = useMutation({ mutationFn: () => api("/push/test", { method: "POST" }) });
+  const test = useMutation({
+    mutationFn: async () => void (await (theDemo() ? showSample() : api("/push/test", { method: "POST" }))),
+  });
 
   return {
     /** Undefined while looking. */

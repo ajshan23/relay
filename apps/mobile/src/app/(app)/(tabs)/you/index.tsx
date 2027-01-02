@@ -13,12 +13,13 @@ import { useAgents } from "@/lib/agent";
 import { doing, STATUS } from "@/lib/agent-words";
 import { errorText } from "@/lib/api";
 import { signOut } from "@/lib/auth";
+import { useDemo } from "@/lib/demo";
 import { useLock } from "@/lib/lock";
 import { LOCK_AFTER } from "@/lib/lock-rules";
 import { useBranch, useMe } from "@/lib/me";
 import { usePush } from "@/lib/push";
 import { HELP_EMAIL, IS_LIVE, SERVER_URL, SITE_URL } from "@/lib/server";
-import { useColors } from "@/lib/theme";
+import { radius, useColors } from "@/lib/theme";
 
 const LINKS = [
   { title: "Get help", url: `mailto:${HELP_EMAIL}` },
@@ -37,6 +38,7 @@ export default function You() {
   // The one that answers customers, when a branch has more.
   const agent = agents?.find((a) => a.status === "live") ?? agents?.[0];
   const lock = useLock();
+  const demo = useDemo();
   const [locking, setLocking] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -66,6 +68,24 @@ export default function You() {
           />
         }
       >
+        {demo ? (
+          <View
+            style={{
+              gap: 3,
+              padding: 16,
+              borderRadius: radius.xl,
+              borderCurve: "continuous",
+              backgroundColor: colors.warningSoft,
+            }}
+          >
+            <Text weight="semibold" color="warning">
+              This is sample data
+            </Text>
+            <Text size="small" color="warning">
+              Try everything. Nothing is sent to anyone, and it starts fresh when you open the app again.
+            </Text>
+          </View>
+        ) : null}
         {me.isPending ? <ActivityIndicator color={colors.mutedForeground} /> : null}
         {me.isError && !me.data ? (
           <View style={{ gap: 14 }}>
@@ -223,7 +243,7 @@ export default function You() {
 
         <View style={{ gap: 14, marginTop: "auto" }}>
           <Button
-            label="Sign out"
+            label={demo ? "Leave the sample data" : "Sign out"}
             kind="quiet"
             tone="danger"
             loading={leaving}
@@ -235,7 +255,7 @@ export default function You() {
           />
           <Text size="caption" color="mutedForeground" align="center">
             Relay {Constants.expoConfig?.version}
-            {IS_LIVE ? "" : ` · ${SERVER_URL}`}
+            {demo ? " · Sample data" : IS_LIVE ? "" : ` · ${SERVER_URL}`}
           </Text>
         </View>
       </ScrollView>

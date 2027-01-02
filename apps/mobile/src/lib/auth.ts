@@ -1,6 +1,7 @@
 import { expoClient } from "@better-auth/expo/client";
 import { emailOTPClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
+import { endDemo, theDemo } from "./demo";
 import { stopPhone } from "./phone-push";
 import { SERVER_URL } from "./server";
 import { LOCK_KEY, storage } from "./storage";
@@ -39,5 +40,6 @@ export async function signOut() {
   await stopPhone();
   // The next person on this phone chooses for themselves.
   storage.setItem(LOCK_KEY, "");
+  if (theDemo()) return endDemo();
   return attempt(() => authClient.signOut());
 }

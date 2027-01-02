@@ -2,14 +2,18 @@ import type { Upload } from "@relay/core/inbox-types";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { api } from "./api";
+import { demoFile, demoUpload, theDemo } from "./demo";
 import type { Picked } from "./files";
 import { SERVER_URL } from "./server";
 
 /** `pnpm preview` only: a browser has its own ways with files. */
-export const fileAddress = async (path: string) => ({ uri: `${SERVER_URL}${path}` });
-export const localFile = async (path: string, _name: string) => `${SERVER_URL}${path}`;
+export const fileAddress = async (path: string) => {
+  const demo = theDemo();
+  return { uri: demo ? await demoFile(demo, path) : `${SERVER_URL}${path}` };
+};
+export const localFile = async (path: string, _name: string) => (await fileAddress(path)).uri;
 export const openFile = async (path: string, _name: string, _mimeType: string | null) =>
-  void window.open(`${SERVER_URL}${path}`, "_blank", "noopener");
+  void window.open((await fileAddress(path)).uri, "_blank", "noopener");
 export const forgetFiles = () => undefined;
 export class NotAllowed extends Error {}
 
@@ -38,6 +42,8 @@ export async function uploadFile(
   file: Picked,
   o: { voice?: boolean; onProgress?: (part: number) => void; signal?: AbortSignal } = {},
 ): Promise<Upload> {
+  const demo = theDemo();
+  if (demo) return demoUpload(demo, file, o);
   const form = new FormData();
   form.set("conversationId", chatId);
   if (o.voice) form.set("use", "voice");
@@ -45,6 +51,7 @@ export async function uploadFile(
   return (await api<{ upload: Upload }>("/uploads", { method: "POST", body: form, signal: o.signal })).upload;
 }
 export function uploadSheet<T>(path: string, name: string, text: string): Promise<T> {
+  if (theDemo()) return api<T>(path, { method: "POST", json: { text } });
   const form = new FormData();
   form.set("file", new File([text], name, { type: "text/csv" }));
   return api<T>(path, { method: "POST", body: form });

@@ -82,6 +82,26 @@ export async function phoneAddress(): Promise<string> {
   return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
 }
 
+/** One from this phone itself, for looking around with sample data. */
+export async function showSample() {
+  await prepare();
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: "Priya Menon",
+      body: "Or should I just wait until tomorrow?",
+      data: { conversationId: "c_priya" },
+      categoryIdentifier: REPLY,
+      sound: true,
+    },
+    // Time to go to the home screen and see it come.
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+      seconds: 5,
+      channelId: "messages",
+    },
+  });
+}
+
 /** Called for every notification pressed, also the one that started the app. */
 export function onPressed(listener: (pressed: Pressed) => void): () => void {
   const tell = (r: Notifications.NotificationResponse) => {

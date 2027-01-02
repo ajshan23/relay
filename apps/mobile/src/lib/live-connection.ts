@@ -2,6 +2,7 @@ import { fetch } from "expo/fetch";
 import * as Network from "expo-network";
 import { AppState, Platform } from "react-native";
 import { authClient, signOut } from "./auth";
+import { theDemo } from "./demo";
 import { createEventReader } from "./event-reader";
 import { SERVER_URL } from "./server";
 
@@ -30,6 +31,11 @@ export function connectLive({
   onMissed: () => void;
   onState: (state: LiveState) => void;
 }): () => void {
+  const demo = theDemo();
+  if (demo) {
+    onState("live");
+    return demo.listen(onEvent);
+  }
   let stopped = false;
   let current: AbortController | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
